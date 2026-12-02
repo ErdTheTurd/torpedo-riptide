@@ -3,6 +3,8 @@ import {
   buyCosmetic,
   cosmeticsBySlot,
   equipCosmetic,
+  isDefaultCosmetic,
+  isEquippedCosmetic,
   loadCosmetics,
   type CosmeticItem,
   type CosmeticSlot,
@@ -84,8 +86,11 @@ export class ShipwrightShop {
       this.selectedId = items[0]?.id ?? null;
     }
     const selected = items.find((i) => i.id === this.selectedId) ?? null;
-    const owned = selected ? this.state.owned.includes(selected.id) : false;
-    const equipped = selected ? this.state.equipped[this.tab] === selected.id : false;
+    const owned = selected
+      ? this.state.owned.includes(selected.id) || isDefaultCosmetic(selected.id)
+      : false;
+    const equipped = selected ? isEquippedCosmetic(this.state, selected) : false;
+    const isFreeDefault = selected ? isDefaultCosmetic(selected.id) || selected.price <= 0 : false;
 
     this.panel.innerHTML = `
       <div class="shop-sheet parchment-scroll">
@@ -118,12 +123,12 @@ export class ShipwrightShop {
                   selected
                     ? `<div class="shop-item-name">${escapeHtml(selected.name)}</div>
                        <div class="shop-item-blurb">${escapeHtml(selected.blurb)}</div>
-                       <div class="shop-item-price">${selected.price} coins</div>
+                       <div class="shop-item-price">${isFreeDefault ? 'Free · Default' : `${selected.price} coins`}</div>
                        <div class="shop-actions">
                          ${
-                           owned
+                           owned || isFreeDefault
                              ? `<button type="button" class="primary-btn" id="shop-equip" ${equipped ? 'disabled' : ''}>${equipped ? 'Equipped' : 'Equip'}</button>
-                                <button type="button" class="ghost-btn" id="shop-unequip" ${equipped ? '' : 'disabled'}>Unequip</button>`
+                                <button type="button" class="ghost-btn" id="shop-unequip" ${equipped && !isFreeDefault ? '' : 'disabled'}>Unequip</button>`
                              : `<button type="button" class="primary-btn" id="shop-buy" ${this.state.coins >= selected.price ? '' : 'disabled'}>Buy · ${selected.price}</button>`
                          }
                        </div>`
@@ -224,10 +229,16 @@ export class ShipwrightShop {
   }
 
   private renderRow(item: CosmeticItem): string {
-    const owned = this.state.owned.includes(item.id);
-    const equipped = this.state.equipped[item.slot] === item.id;
+    const owned = this.state.owned.includes(item.id) || isDefaultCosmetic(item.id);
+    const equipped = isEquippedCosmetic(this.state, item);
     const sel = this.selectedId === item.id ? ' selected' : '';
-    const badge = equipped ? 'Equipped' : owned ? 'Owned' : `${item.price}c`;
+    const badge = equipped
+      ? 'Equipped'
+      : isDefaultCosmetic(item.id) || item.price <= 0
+        ? 'Free'
+        : owned
+          ? 'Owned'
+          : `${item.price}c`;
     return `<button type="button" class="shop-row${sel}${owned ? ' owned' : ''}${equipped ? ' equipped' : ''}" data-id="${item.id}" role="option" aria-selected="${this.selectedId === item.id}">
       <span class="shop-swatch" data-slot="${item.slot}" style="${swatchStyle(item)}"></span>
       <span class="shop-row-text"><strong>${escapeHtml(item.name)}</strong><em>${escapeHtml(item.blurb)}</em></span>
@@ -396,7 +407,7 @@ function swatchStyle(item: CosmeticItem): string {
     item.flagColor ||
     item.trailTint ||
     item.sailTint ||
-    (item.figurehead ? P.mustard : P.paper);
+    (item.figurehead && item.figurehead !== 'none' ? P.mustard : P.paper);
   return `background:${c}`;
 }
 

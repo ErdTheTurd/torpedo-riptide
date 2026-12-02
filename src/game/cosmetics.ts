@@ -29,7 +29,7 @@ export interface EquippedCosmetics {
 }
 
 export interface CosmeticsSave {
-  v: 1;
+  v: 1 | 2;
   coins: number;
   owned: string[];
   equipped: EquippedCosmetics;
@@ -56,17 +56,18 @@ export interface CoinBreakdown {
   total: number;
 }
 
-const emptyEquip = (): EquippedCosmetics => ({
-  hull: null,
-  sails: null,
-  flag: null,
-  trail: null,
-  figurehead: null,
-});
-
-/** ~20 hand-drawn cosmetics. Cheap starters ~50–90; aspirational ~900–1200 (~10 runs). */
+/** ~20 hand-drawn cosmetics. One free default per slot; cheap paid starters ~55–95; aspirational ~900–1200. */
 export const COSMETIC_CATALOG: CosmeticItem[] = [
   // Hull Paint
+  {
+    id: 'hull_chart_rust',
+    slot: 'hull',
+    name: 'Chart Rust',
+    blurb: 'Stock rust planking — harbor default.',
+    price: 0,
+    hull: '#a84b3a',
+    trim: '#e3c77e',
+  },
   {
     id: 'hull_harbor_teal',
     slot: 'hull',
@@ -119,7 +120,7 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
     slot: 'sails',
     name: 'Plain Cream',
     blurb: 'Unmarked parchment canvas.',
-    price: 45,
+    price: 0,
     sailPattern: 'plain',
   },
   {
@@ -164,7 +165,7 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
     slot: 'flag',
     name: 'Rust Pennant',
     blurb: 'Classic rust house colors.',
-    price: 50,
+    price: 0,
     flagColor: '#a84b3a',
   },
   {
@@ -198,7 +199,7 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
     slot: 'trail',
     name: 'Foam Wake',
     blurb: 'Default cream foam ribbon.',
-    price: 40,
+    price: 0,
     trailTint: '#ece2cc',
   },
   {
@@ -227,6 +228,14 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
   },
 
   // Figureheads
+  {
+    id: 'fig_none',
+    slot: 'figurehead',
+    name: 'Bare Stem',
+    blurb: 'No figurehead — clean bow.',
+    price: 0,
+    figurehead: 'none',
+  },
   {
     id: 'fig_serpent',
     slot: 'figurehead',
@@ -271,6 +280,31 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
 
 const byId = new Map(COSMETIC_CATALOG.map((c) => [c.id, c]));
 
+/** Stock look per slot — free, always owned, Unequip falls back here. */
+export const DEFAULT_COSMETIC_IDS: Record<CosmeticSlot, string> = {
+  hull: 'hull_chart_rust',
+  sails: 'sail_plain_cream',
+  flag: 'flag_rust_pennant',
+  trail: 'trail_foam',
+  figurehead: 'fig_none',
+};
+
+/** Pre-free-default catalog prices — used once to refund players who bought them. */
+const LEGACY_DEFAULT_PRICES: Record<string, number> = {
+  sail_plain_cream: 45,
+  flag_rust_pennant: 50,
+  trail_foam: 40,
+};
+
+export function isDefaultCosmetic(id: string | null | undefined): boolean {
+  if (!id) return false;
+  return (Object.values(DEFAULT_COSMETIC_IDS) as string[]).includes(id);
+}
+
+export function defaultIdForSlot(slot: CosmeticSlot): string {
+  return DEFAULT_COSMETIC_IDS[slot];
+}
+
 export function getCosmetic(id: string | null | undefined): CosmeticItem | null {
   if (!id) return null;
   return byId.get(id) ?? null;
@@ -280,8 +314,55 @@ export function cosmeticsBySlot(slot: CosmeticSlot): CosmeticItem[] {
   return COSMETIC_CATALOG.filter((c) => c.slot === slot);
 }
 
+function defaultOwned(): string[] {
+  return Object.values(DEFAULT_COSMETIC_IDS);
+}
+
+function defaultEquipped(): EquippedCosmetics {
+  return {
+    hull: DEFAULT_COSMETIC_IDS.hull,
+    sails: DEFAULT_COSMETIC_IDS.sails,
+    flag: DEFAULT_COSMETIC_IDS.flag,
+    trail: DEFAULT_COSMETIC_IDS.trail,
+    figurehead: DEFAULT_COSMETIC_IDS.figurehead,
+  };
+}
+
 export function defaultSave(): CosmeticsSave {
-  return { v: 1, coins: 0, owned: [], equipped: emptyEquip() };
+  return { v: 2, coins: 0, owned: defaultOwned(), equipped: defaultEquipped() };
+}
+
+function normalizeEquipped(owned: string[], eq: Partial<EquippedCosmetics> | undefined): EquippedCosmetics {
+  const base = defaultEquipped();
+  const slots: CosmeticSlot[] = ['hull', 'sails', 'flag', 'trail', 'figurehead'];
+  for (const slot of slots) {
+    const id = eq?.[slot] ?? null;
+    if (id && owned.includes(id) && byId.get(id)?.slot === slot) {
+      base[slot] = id;
+    } else {
+      base[slot] = DEFAULT_COSMETIC_IDS[slot];
+    }
+  }
+  return base;
+}
+
+/** Ensure free defaults are owned; refund legacy purchases of former paid defaults. */
+function migrateCosmeticsSave(parsed: Partial<CosmeticsSave>): CosmeticsSave {
+  let owned = Array.isArray(parsed.owned)
+    ? parsed.owned.filter((id): id is string => typeof id === 'string' && byId.has(id))
+    : [];
+  let coins = Math.max(0, Math.floor(parsed.coins ?? 0));
+  const needsRefund = parsed.v !== 2;
+
+  if (needsRefund) {
+    for (const [id, legacyPrice] of Object.entries(LEGACY_DEFAULT_PRICES)) {
+      if (owned.includes(id)) coins += legacyPrice;
+    }
+  }
+
+  owned = [...new Set([...owned, ...defaultOwned()])];
+  const equipped = normalizeEquipped(owned, parsed.equipped);
+  return { v: 2, coins, owned, equipped };
 }
 
 export function loadCosmetics(): CosmeticsSave {
@@ -289,24 +370,15 @@ export function loadCosmetics(): CosmeticsSave {
     const raw = localStorage.getItem(COSMETICS_KEY);
     if (!raw) return defaultSave();
     const parsed = JSON.parse(raw) as Partial<CosmeticsSave>;
-    if (!parsed || parsed.v !== 1 || typeof parsed.coins !== 'number') return defaultSave();
-    const owned = Array.isArray(parsed.owned)
-      ? parsed.owned.filter((id): id is string => typeof id === 'string' && byId.has(id))
-      : [];
-    const eq = parsed.equipped ?? emptyEquip();
-    const equipped: EquippedCosmetics = {
-      hull: owned.includes(eq.hull ?? '') ? eq.hull! : null,
-      sails: owned.includes(eq.sails ?? '') ? eq.sails! : null,
-      flag: owned.includes(eq.flag ?? '') ? eq.flag! : null,
-      trail: owned.includes(eq.trail ?? '') ? eq.trail! : null,
-      figurehead: owned.includes(eq.figurehead ?? '') ? eq.figurehead! : null,
-    };
-    return {
-      v: 1,
-      coins: Math.max(0, Math.floor(parsed.coins)),
-      owned: [...new Set(owned)],
-      equipped,
-    };
+    if (!parsed || (parsed.v !== 1 && parsed.v !== 2) || typeof parsed.coins !== 'number') {
+      return defaultSave();
+    }
+    const next = migrateCosmeticsSave(parsed);
+    // Persist migration (refunds + free defaults) so it only happens once.
+    if (parsed.v !== 2 || next.owned.length !== (parsed.owned?.length ?? 0)) {
+      saveCosmetics(next);
+    }
+    return next;
   } catch {
     return defaultSave();
   }
@@ -317,10 +389,13 @@ export function saveCosmetics(state: CosmeticsSave): void {
     localStorage.setItem(
       COSMETICS_KEY,
       JSON.stringify({
-        v: 1,
+        v: 2,
         coins: Math.max(0, Math.floor(state.coins)),
-        owned: state.owned.filter((id) => byId.has(id)),
-        equipped: state.equipped,
+        owned: [...new Set([...state.owned.filter((id) => byId.has(id)), ...defaultOwned()])],
+        equipped: normalizeEquipped(
+          [...new Set([...state.owned, ...defaultOwned()])],
+          state.equipped,
+        ),
       } satisfies CosmeticsSave),
     );
   } catch {
@@ -329,11 +404,11 @@ export function saveCosmetics(state: CosmeticsSave): void {
 }
 
 export function resolveCosmetics(equipped: EquippedCosmetics | null | undefined): ResolvedCosmetics {
-  const hull = getCosmetic(equipped?.hull);
-  const sails = getCosmetic(equipped?.sails);
-  const flag = getCosmetic(equipped?.flag);
-  const trail = getCosmetic(equipped?.trail);
-  const fig = getCosmetic(equipped?.figurehead);
+  const hull = getCosmetic(equipped?.hull ?? DEFAULT_COSMETIC_IDS.hull);
+  const sails = getCosmetic(equipped?.sails ?? DEFAULT_COSMETIC_IDS.sails);
+  const flag = getCosmetic(equipped?.flag ?? DEFAULT_COSMETIC_IDS.flag);
+  const trail = getCosmetic(equipped?.trail ?? DEFAULT_COSMETIC_IDS.trail);
+  const fig = getCosmetic(equipped?.figurehead ?? DEFAULT_COSMETIC_IDS.figurehead);
   return {
     hull: hull?.hull ?? null,
     trim: hull?.trim ?? null,
@@ -348,12 +423,16 @@ export function resolveCosmetics(equipped: EquippedCosmetics | null | undefined)
 export function buyCosmetic(state: CosmeticsSave, id: string): { ok: boolean; reason?: string; state: CosmeticsSave } {
   const item = byId.get(id);
   if (!item) return { ok: false, reason: 'Unknown item', state };
+  if (item.price <= 0 || isDefaultCosmetic(id)) {
+    return { ok: false, reason: 'Default trim is free', state };
+  }
   if (state.owned.includes(id)) return { ok: false, reason: 'Already owned', state };
   if (state.coins < item.price) return { ok: false, reason: 'Not enough coins', state };
   const next: CosmeticsSave = {
     ...state,
+    v: 2,
     coins: state.coins - item.price,
-    owned: [...state.owned, id],
+    owned: [...new Set([...state.owned, ...defaultOwned(), id])],
     equipped: { ...state.equipped, [item.slot]: id },
   };
   saveCosmetics(next);
@@ -361,14 +440,24 @@ export function buyCosmetic(state: CosmeticsSave, id: string): { ok: boolean; re
 }
 
 export function equipCosmetic(state: CosmeticsSave, id: string | null, slot: CosmeticSlot): CosmeticsSave {
-  if (id && (!byId.has(id) || !state.owned.includes(id))) return state;
-  if (id && byId.get(id)!.slot !== slot) return state;
+  const target = id ?? DEFAULT_COSMETIC_IDS[slot];
+  if (!byId.has(target) || byId.get(target)!.slot !== slot) return state;
+  if (!state.owned.includes(target) && !isDefaultCosmetic(target)) return state;
   const next: CosmeticsSave = {
     ...state,
-    equipped: { ...state.equipped, [slot]: id },
+    v: 2,
+    owned: [...new Set([...state.owned, ...defaultOwned()])],
+    equipped: { ...state.equipped, [slot]: target },
   };
   saveCosmetics(next);
   return next;
+}
+
+export function isEquippedCosmetic(state: CosmeticsSave, item: CosmeticItem): boolean {
+  const cur = state.equipped[item.slot];
+  if (cur === item.id) return true;
+  if ((cur === null || cur === undefined) && item.id === DEFAULT_COSMETIC_IDS[item.slot]) return true;
+  return false;
 }
 
 /**
