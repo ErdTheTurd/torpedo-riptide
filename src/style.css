@@ -1266,7 +1266,7 @@ body {
 
 .shop-body {
   display: grid;
-  grid-template-columns: minmax(180px, 240px) 1fr;
+  grid-template-columns: minmax(240px, 320px) 1fr;
   gap: 12px;
   min-height: 0;
   overflow-y: auto;
@@ -1282,20 +1282,15 @@ body {
 
 #shop-preview {
   width: 100%;
-  max-width: 280px;
+  max-width: 320px;
   height: auto;
-  aspect-ratio: 280 / 200;
+  aspect-ratio: 320 / 240;
+  display: block;
+  margin: 0 auto;
   border: 2px solid var(--ink);
   border-radius: 3px;
   background: var(--sea);
   touch-action: none;
-}
-
-#shop-preview {
-  width: 100%;
-  height: auto;
-  display: block;
-  margin: 0 auto;
 }
 
 .shop-preview-caption {
@@ -1339,6 +1334,30 @@ body {
   overflow-y: auto;
   max-height: min(38vh, 280px);
   padding-right: 2px;
+}
+
+
+.shop-overlay,
+.shop-overlay button,
+.shop-overlay input,
+.shop-tag,
+.shop-tab,
+.shop-row,
+.shop-row-text,
+.shop-row-text em,
+.shop-row-badge,
+.shop-item-blurb,
+.shop-item-price,
+.shop-preview-caption,
+.shop-coins {
+  font-family: var(--font-body);
+}
+
+.shop-tab,
+.shop-item-name,
+.shop-title,
+.shop-row-text strong {
+  font-family: var(--font-display);
 }
 
 .shop-row {
@@ -1457,7 +1476,7 @@ body {
   }
 
   #shop-preview {
-    max-width: 220px;
+    max-width: min(320px, 100%);
   }
 
   .shop-list {

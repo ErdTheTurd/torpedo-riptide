@@ -147,6 +147,33 @@ export function drawShip(
     drawChargeAimArc(ctx, ship, stats.cannonRange, isPlayer);
   }
 
+  // Spawn-protection ink ring in world space (readable on mottled sea; ends on fire)
+  if (ship.invuln > 0 && sinkT === 0) {
+    const pulse = reducedMotion ? 1 : 0.82 + 0.18 * Math.sin(time * 3.6 + ship.bobPhase);
+    const fade = Math.min(1, ship.invuln / 1.25);
+    const R = ship.radius * (2.15 + (1 - fade) * 0.25);
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    inkStroke(ctx, P.ink, 2.6, 0.42 * fade * pulse);
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, Math.PI * 2);
+    ctx.stroke();
+    inkStroke(ctx, P.foam, 1.6, 0.55 * fade * pulse);
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 0.9, 0.15, Math.PI * 2 - 0.15);
+    ctx.stroke();
+    // Broken outer tick marks so it reads as hand-inked, not a UI halo
+    inkStroke(ctx, P.inkSoft, 1.4, 0.35 * fade);
+    ctx.beginPath();
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + time * 0.4;
+      ctx.moveTo(Math.cos(a) * R * 1.08, Math.sin(a) * R * 1.08);
+      ctx.lineTo(Math.cos(a) * R * 1.22, Math.sin(a) * R * 1.22);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // 3. Consistent NW->SE cast water shadow of hull & sails (world space)
   ctx.save();
   ctx.globalAlpha = alpha * 0.32;
@@ -192,19 +219,6 @@ export function drawShip(
     inkStroke(ctx, P.mustardLight, 1.5, 0.38);
     ctx.beginPath();
     ctx.ellipse(0, 0, L * 1.15, W * 1.38, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  // Faint ink spawn-protection ring (ends when invuln expires or the ship fires)
-  if (ship.invuln > 0 && sinkT === 0) {
-    const pulse = reducedMotion ? 0.85 : 0.7 + 0.3 * Math.sin(time * 4.2 + ship.bobPhase);
-    const fade = Math.min(1, ship.invuln / 1.1);
-    inkStroke(ctx, P.inkSoft, 2.1, 0.22 * fade * pulse);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, L * 1.55, W * 1.78, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    inkStroke(ctx, P.foam, 1.2, 0.35 * fade * pulse);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, L * 1.42, W * 1.62, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
   if (ship.inCurrent && sinkT === 0) {

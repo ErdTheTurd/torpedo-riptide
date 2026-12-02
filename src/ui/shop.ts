@@ -288,14 +288,14 @@ export class ShipwrightShop {
     const ship = makePreviewShip(previewEquip, this.previewAngle);
     const a = this.previewAngle;
     ctx.save();
-    ctx.translate(w * 0.5, h * 0.55);
-    ctx.scale(2, 2);
-    const sampleWake = Array.from({ length: 12 }, (_, k) => {
-      const back = (11 - k) * 7;
+    ctx.translate(w * 0.5, h * 0.58);
+    ctx.scale(3.1, 3.1);
+    const sampleWake = Array.from({ length: 8 }, (_, k) => {
+      const back = (7 - k) * 5;
       return {
         x: -Math.cos(a) * back,
         y: -Math.sin(a) * back,
-        age: (11 - k) * 0.12,
+        age: (7 - k) * 0.14,
         width: 6,
         angle: a,
         isPlayer: true,
