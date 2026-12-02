@@ -1,7 +1,6 @@
 import { chooseBotPath, computeBotInput } from './ai';
 import {
   BASE_SHIP,
-  BOT_COUNT,
   BOUNTY_BONUS,
   BOUNTY_MIN_SCORE,
   CHARGE_TIME,
@@ -15,6 +14,12 @@ import {
   WORLD_SIZE,
 } from './constants';
 import { generateCurrents, sampleCurrent, stepWind, windSpeedFactor } from './currents';
+import {
+  type DifficultyDef,
+  getDifficulty,
+  loadDifficulty,
+  pickPersonality,
+} from './difficulty';
 import { angleDiff, clamp, wrapCoord, wrapDelta } from './math';
 import { makeBotName, sanitizeNickname } from './names';
 import { consumeArmedBoosts, loadCosmetics, randomBotCosmetics } from './cosmetics';
@@ -22,7 +27,6 @@ import { emptyUpgradeLevels, resolveRunMeta } from './metaProgress';
 import { Rng } from './rng';
 import { applyTierToShip, computeStats, shipClassTitle } from './shipStats';
 import type {
-  BotPersonality,
   InputState,
   Island,
   LootItem,
@@ -34,14 +38,6 @@ import type {
   WorldState,
 } from './types';
 
-const PERSONALITIES: BotPersonality[] = [
-  'raider',
-  'skirmisher',
-  'ironram',
-  'scavenger',
-  'hunter',
-  'bountyhunter',
-];
 const ALL_UPGRADES: UpgradeKind[] = ['reload', 'hull', 'speed', 'torpedo', 'cannon', 'ability'];
 
 function makeIsland(id: number, x: number, y: number, r: number, rng: Rng): Island {
@@ -160,8 +156,9 @@ function makeShip(
   x: number,
   y: number,
   rng: Rng,
-  personality?: BotPersonality,
+  personality?: ShipState['personality'],
   isEventGalleon = false,
+  skillRange?: { min: number; max: number },
 ): ShipState {
   const ship: ShipState = {
     id,
@@ -169,7 +166,9 @@ function makeShip(
     isBot,
     isEventGalleon,
     personality,
-    skill: isBot ? rng.range(0.38, 0.94) : 1,
+    skill: isBot
+      ? rng.range(skillRange?.min ?? 0.38, skillRange?.max ?? 0.94)
+      : 1,
     x,
     y,
     vx: 0,
@@ -273,12 +272,66 @@ function makeLoot(id: number, x: number, y: number, rng: Rng, forcedKind?: LootK
   };
 }
 
+function applyBotHullMult(bot: ShipState, hullMult: number): void {
+  if (hullMult === 1 || bot.isEventGalleon) return;
+  const ratio = bot.maxHull > 0 ? bot.hull / bot.maxHull : 1;
+  bot.maxHull = Math.max(40, Math.round(bot.maxHull * hullMult));
+  bot.hull = Math.max(1, Math.round(bot.maxHull * ratio));
+}
+
+function spawnBotShip(
+  worldLike: { nextId: number; islands: Island[]; ships: ShipState[]; time?: number },
+  rng: Rng,
+  diff: DifficultyDef,
+  botSkillBoost: number,
+  botScoreBoost: number,
+  hullMult: number,
+  opts: { nearPlayerId?: number; clearDist?: number; withProgress?: boolean } = {},
+): ShipState {
+  const pers = pickPersonality(diff, rng);
+  const spot = findClearWater(
+    worldLike.islands,
+    worldLike.ships,
+    rng,
+    95,
+    opts.clearDist ?? SPAWN_CLEAR_DIST,
+    opts.nearPlayerId,
+  );
+  const bot = makeShip(
+    worldLike.nextId++,
+    makeBotName(rng),
+    true,
+    spot.x,
+    spot.y,
+    rng,
+    pers,
+    false,
+    { min: diff.skillMin, max: diff.skillMax },
+  );
+  if (worldLike.time !== undefined) bot.bornAt = worldLike.time;
+  bot.invuln = Math.min(SPAWN_INVULN, 2.2);
+  bot.skill = Math.min(1, (bot.skill ?? 0.5) + botSkillBoost);
+  if (opts.withProgress && rng.next() < diff.startProgressChance) {
+    bot.score = Math.round(rng.range(diff.startScoreMin, diff.startScoreMax) + botScoreBoost * 0.35);
+    bot.level = 1 + Math.floor(bot.score / LEVEL_STEP);
+    if (bot.score >= 110) bot.path = chooseBotPath(bot, rng);
+    applyTierToShip(bot);
+  } else if (botScoreBoost > 40 && rng.next() < 0.45) {
+    bot.score = Math.round(rng.range(20, 80) + botScoreBoost * 0.2);
+    bot.level = 1 + Math.floor(bot.score / LEVEL_STEP);
+    applyTierToShip(bot);
+  }
+  applyBotHullMult(bot, hullMult);
+  return bot;
+}
+
 export function createWorld(
   playerName: string,
   seed = Date.now() & 0xfffffff,
-  opts: { applyShopMeta?: boolean } = {},
+  opts: { applyShopMeta?: boolean; difficulty?: DifficultyDef } = {},
 ): WorldState {
   const applyShopMeta = opts.applyShopMeta !== false;
+  const diff = opts.difficulty ?? loadDifficulty();
   const rng = new Rng(seed);
   let nextId = 1;
 
@@ -323,25 +376,15 @@ export function createWorld(
   const ships: ShipState[] = [player];
 
   // Bots — keep them about 1.5 screens away so the first minute is learnable
-  for (let i = 0; i < BOT_COUNT; i++) {
-    const pers = PERSONALITIES[i % PERSONALITIES.length]!;
-    const spot = findClearWater(islands, ships, rng, 95, SPAWN_CLEAR_DIST, player.id);
-    const bot = makeShip(nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers);
-    bot.invuln = Math.min(SPAWN_INVULN, 2.2);
-    bot.skill = Math.min(0.98, (bot.skill ?? 0.5) + mods.botSkillBoost);
-    // Give half the room varied starting progress so the chart already feels alive!
-    if (i >= 2 && i < 6) {
-      bot.score = Math.round(rng.range(70, 210) + mods.botScoreBoost * 0.35);
-      bot.level = 1 + Math.floor(bot.score / LEVEL_STEP);
-      if (bot.score >= 110) bot.path = chooseBotPath(bot, rng);
-      applyTierToShip(bot);
-    } else if (mods.botScoreBoost > 40 && i < 9) {
-      bot.score = Math.round(rng.range(20, 80) + mods.botScoreBoost * 0.2);
-      bot.level = 1 + Math.floor(bot.score / LEVEL_STEP);
-      applyTierToShip(bot);
-    }
+  const spawnBag = { nextId, islands, ships };
+  for (let i = 0; i < diff.botCount; i++) {
+    const bot = spawnBotShip(spawnBag, rng, diff, mods.botSkillBoost, mods.botScoreBoost, diff.hullMult, {
+      nearPlayerId: player.id,
+      withProgress: i >= 2,
+    });
     ships.push(bot);
   }
+  nextId = spawnBag.nextId;
 
   // Starter loot ahead of the player + world loot
   const loot: LootItem[] = [];
@@ -412,11 +455,22 @@ export function createWorld(
     },
     runMods: {
       lootMagnet: mods.lootMagnet,
-      coinMult: mods.coinMult,
+      coinMult: mods.coinMult * diff.coinMult,
       doubleCoins: mods.doubleCoins,
       extraLives: mods.extraLives,
       botSkillBoost: mods.botSkillBoost,
       botScoreBoost: mods.botScoreBoost,
+      difficultyId: diff.id,
+      difficultyLabel: diff.label,
+      botCount: diff.botCount,
+      botHullMult: diff.hullMult,
+      botDamageMult: diff.damageMult,
+      botAimMult: diff.aimMult,
+      botReactionMult: diff.reactionMult,
+      botFireChargeMult: diff.fireChargeMult,
+      botAggroMult: diff.aggroMult,
+      botHuntPlayerBias: diff.huntPlayerBias,
+      botPreyGraceMult: diff.preyGraceMult,
     },
   };
 }
@@ -539,7 +593,9 @@ function fireBroadside(
   const spread = (0.28 - c * 0.16) * (isChain ? 0.85 : 1);
   const speed = stats.cannonSpeed * (1 + c * 0.34);
   const range = stats.cannonRange * (1 + c * 0.38);
-  const dmg = stats.cannonDamage * (1 + c * 0.28) * powderMult * (isChain ? 1.15 : 1);
+  const botDmg =
+    ship.isBot && !ship.isEventGalleon ? world.runMods.botDamageMult : 1;
+  const dmg = stats.cannonDamage * (1 + c * 0.28) * powderMult * (isChain ? 1.15 : 1) * botDmg;
 
   for (let i = 0; i < count; i++) {
     const frac = count === 1 ? 0 : i / (count - 1) - 0.5;
@@ -606,7 +662,10 @@ function fireTorpedo(world: WorldState, ship: ShipState): void {
     vx: Math.cos(ship.angle) * stats.torpedoSpeed + ship.vx * 0.16,
     vy: Math.sin(ship.angle) * stats.torpedoSpeed + ship.vy * 0.16,
     angle: ship.angle,
-    damage: stats.torpedoDamage * powderMult,
+    damage:
+      stats.torpedoDamage *
+      powderMult *
+      (ship.isBot && !ship.isEventGalleon ? world.runMods.botDamageMult : 1),
     life: BASE_SHIP.torpedoLife,
     maxLife: BASE_SHIP.torpedoLife,
     wakePhase: 0,
@@ -662,10 +721,15 @@ function triggerAbility(world: WorldState, ship: ShipState, rng: Rng): void {
   world.events.push({ type: 'ability', x: ship.x, y: ship.y, shipId: ship.id, ability: ship.path });
 }
 
+function retuneBotHull(world: WorldState, ship: ShipState): void {
+  if (ship.isBot) applyBotHullMult(ship, world.runMods.botHullMult);
+}
+
 function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng): void {
   ship.score += amount;
   const oldTier = ship.tier;
   applyTierToShip(ship);
+  retuneBotHull(world, ship);
   if (!ship.isBot) {
     world.stats.score = Math.max(world.stats.score, ship.score);
     world.stats.highestTier = Math.max(world.stats.highestTier, ship.tier);
@@ -678,6 +742,7 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
     } else {
       ship.path = chooseBotPath(ship, rng);
       applyTierToShip(ship);
+      retuneBotHull(world, ship);
     }
   }
 
@@ -692,6 +757,7 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
         ship.upgrades[picked] = (ship.upgrades[picked] ?? 0) + 1;
       }
       applyTierToShip(ship);
+      retuneBotHull(world, ship);
     } else {
       world.pendingUpgradeOwed += gained;
       openNextUpgradeOffer(world, rng);
@@ -1300,7 +1366,8 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
             const stA = computeStats(a);
             const sizeRatio = clamp(a.radius / Math.max(18, b.radius), 0.6, 1.85);
             const braceRam = a.braceTimer > 0 ? 1.6 : 1;
-            const dmgToB = closing * 0.16 * sizeRatio * stA.ramDamageMult * braceRam;
+            const botRam = a.isBot && !a.isEventGalleon ? world.runMods.botDamageMult : 1;
+            const dmgToB = closing * 0.16 * sizeRatio * stA.ramDamageMult * braceRam * botRam;
             const selfDmg = closing * 0.065 * (1 / sizeRatio) * stA.ramSelfMult * (a.braceTimer > 0 ? 0.3 : 1);
             a.ramCooldown = 0.65;
             damageShip(world, b, dmgToB, a.id, hitX, hitY, rng, { heavy: dmgToB >= 28, isRam: true });
@@ -1315,7 +1382,8 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
             const stB = computeStats(b);
             const sizeRatio = clamp(b.radius / Math.max(18, a.radius), 0.6, 1.85);
             const braceRam = b.braceTimer > 0 ? 1.6 : 1;
-            const dmgToA = closing * 0.16 * sizeRatio * stB.ramDamageMult * braceRam;
+            const botRam = b.isBot && !b.isEventGalleon ? world.runMods.botDamageMult : 1;
+            const dmgToA = closing * 0.16 * sizeRatio * stB.ramDamageMult * braceRam * botRam;
             const selfDmg = closing * 0.065 * (1 / sizeRatio) * stB.ramSelfMult * (b.braceTimer > 0 ? 0.3 : 1);
             b.ramCooldown = 0.65;
             damageShip(world, a, dmgToA, b.id, hitX, hitY, rng, { heavy: dmgToA >= 28, isRam: true });
@@ -1515,13 +1583,22 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
     }
   }
   const activeNormalBots = world.ships.filter((s) => s.isBot && !s.isEventGalleon).length;
-  for (let i = activeNormalBots; i < BOT_COUNT; i++) {
-    const spot = findClearWater(world.islands, world.ships, rng, 95, SPAWN_CLEAR_DIST * 0.85, world.playerId);
-    const pers = PERSONALITIES[Math.floor(rng.next() * PERSONALITIES.length)]!;
-    const bot = makeShip(world.nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers);
-    bot.bornAt = world.time;
-    bot.invuln = Math.min(SPAWN_INVULN, 2.2);
-    bot.skill = Math.min(0.98, (bot.skill ?? 0.5) + world.runMods.botSkillBoost);
+  const targetBots = world.runMods.botCount;
+  const runDiff = getDifficulty(world.runMods.difficultyId);
+  for (let i = activeNormalBots; i < targetBots; i++) {
+    const bot = spawnBotShip(
+      world,
+      rng,
+      runDiff,
+      world.runMods.botSkillBoost,
+      world.runMods.botScoreBoost,
+      world.runMods.botHullMult,
+      {
+        nearPlayerId: world.playerId,
+        clearDist: SPAWN_CLEAR_DIST * 0.85,
+        withProgress: false,
+      },
+    );
     world.ships.push(bot);
   }
 

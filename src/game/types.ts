@@ -338,7 +338,7 @@ export interface WorldState {
   pendingPathChoiceFor: number | null;
   gameOver: boolean;
   stats: GameStats;
-  /** Per-run shop mods (permanent upgrades + armed boosts). */
+  /** Per-run shop mods (permanent upgrades + armed boosts) + difficulty. */
   runMods: {
     lootMagnet: number;
     coinMult: number;
@@ -346,5 +346,16 @@ export interface WorldState {
     extraLives: number;
     botSkillBoost: number;
     botScoreBoost: number;
+    difficultyId: string;
+    difficultyLabel: string;
+    botCount: number;
+    botHullMult: number;
+    botDamageMult: number;
+    botAimMult: number;
+    botReactionMult: number;
+    botFireChargeMult: number;
+    botAggroMult: number;
+    botHuntPlayerBias: number;
+    botPreyGraceMult: number;
   };
 }
