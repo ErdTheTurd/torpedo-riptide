@@ -37,3 +37,5 @@ export const NICK_KEY = 'tr_nickname_v1';
 export const MUTE_KEY = 'tr_muted_v1';
 export const MOUSE_STEER_KEY = 'tr_mouse_steer_v1';
 export const TUTORIAL_KEY = 'tr_tut_done_v1';
+/** Coins, owned & equipped cosmetics — local only, no accounts. */
+export const COSMETICS_KEY = 'tr_cosmetics_v1';

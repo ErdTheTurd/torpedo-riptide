@@ -14,6 +14,7 @@ import {
 import { generateCurrents, sampleCurrent, stepWind, windSpeedFactor } from './currents';
 import { angleDiff, clamp, wrapCoord, wrapDelta } from './math';
 import { makeBotName, sanitizeNickname } from './names';
+import { loadCosmetics, randomBotCosmetics } from './cosmetics';
 import { Rng } from './rng';
 import { applyTierToShip, computeStats, shipClassTitle } from './shipStats';
 import type {
@@ -136,6 +137,9 @@ function makeShip(
     hitMarkerHeavy: false,
     damageMarks: [],
     colorSeed: Math.floor(rng.next() * 1000),
+    cosmetics: isBot
+      ? randomBotCosmetics(rng)
+      : { hull: null, sails: null, flag: null, trail: null, figurehead: null },
     sailFill: 0.45,
     heel: 0,
     bobPhase: rng.range(0, Math.PI * 2),
@@ -208,6 +212,8 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
 
   // Player starts at origin facing slightly NE toward starter loot & riptide current
   const player = makeShip(nextId++, sanitizeNickname(playerName), false, 0, 0, rng);
+  const savedCosmetics = loadCosmetics();
+  player.cosmetics = { ...savedCosmetics.equipped };
   player.angle = -0.22;
   const ships: ShipState[] = [player];
 
@@ -286,6 +292,7 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
       score: 0,
       highestTier: 0,
       path: 'none',
+      heldBounty: false,
     },
   };
 }
@@ -760,7 +767,10 @@ function updateBountyLeader(world: WorldState): void {
     }
   }
   world.bountyShipId = leader ? leader.id : null;
-  if (leader) leader.isBounty = true;
+  if (leader) {
+    leader.isBounty = true;
+    if (leader.id === world.playerId) world.stats.heldBounty = true;
+  }
 }
 
 function stepMapEvents(world: WorldState, rng: Rng): void {

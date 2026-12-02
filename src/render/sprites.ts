@@ -207,9 +207,11 @@ export function getHullSprite(
   isGalleon: boolean,
   radius: number,
   cannonCount: number,
+  hullOverride: string | null = null,
+  trimOverride: string | null = null,
 ): CachedSprite {
   const rKey = Math.round(radius);
-  const key = `${tier}:${path}:${liveryIdx}:${isGalleon ? 1 : 0}:${rKey}:${cannonCount}`;
+  const key = `${tier}:${path}:${liveryIdx}:${isGalleon ? 1 : 0}:${rKey}:${cannonCount}:${hullOverride ?? ''}:${trimOverride ?? ''}`;
   const existing = hullCache.get(key);
   if (existing) return existing;
 
@@ -228,14 +230,22 @@ export function getHullSprite(
 
   const isPlayer = liveryIdx === -1;
   const botLiv = BOT_HULL_LIVERIES[Math.abs(liveryIdx) % BOT_HULL_LIVERIES.length]!;
-  const hullColor = isGalleon
-    ? '#8d6426'
-    : isPlayer
-      ? P.rust
-      : path === 'ironclad'
-        ? P.iron
-        : botLiv.hull;
-  const trimColor = isGalleon ? P.mustardLight : isPlayer ? P.mustardLight : botLiv.trim;
+  const hullColor = hullOverride
+    ? hullOverride
+    : isGalleon
+      ? '#8d6426'
+      : isPlayer
+        ? P.rust
+        : path === 'ironclad'
+          ? P.iron
+          : botLiv.hull;
+  const trimColor = trimOverride
+    ? trimOverride
+    : isGalleon
+      ? P.mustardLight
+      : isPlayer
+        ? P.mustardLight
+        : botLiv.trim;
 
   const outerPts = buildHullPoints(L, W, path, tier, isGalleon);
   const innerPts = outerPts.map((p) => ({ x: p.x * 0.84, y: p.y * 0.77 }));

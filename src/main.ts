@@ -1,4 +1,9 @@
 import { DT, MUTE_KEY, NICK_KEY } from './game/constants';
+import {
+  computeCoinReward,
+  grantCoins,
+  loadCosmetics,
+} from './game/cosmetics';
 import { choosePath, chooseUpgrade, createWorld, stepSim } from './game/sim';
 import type { InputState, ShipPath, WorldState } from './game/types';
 import { emptyInput } from './game/types';
@@ -8,6 +13,7 @@ import type { QualitySetting } from './render/quality';
 import { Renderer } from './render/renderer';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
+import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -18,6 +24,7 @@ const input = new InputManager(canvas, (x, y) => renderer.worldFromScreen(x, y))
 const sfx = new Sfx();
 const menu = new Menu(uiRoot);
 const hud = new Hud(uiRoot);
+const shop = new ShipwrightShop(uiRoot);
 
 let world: WorldState | null = null;
 let playing = false;
@@ -65,6 +72,21 @@ menu.onPlay = (name) => {
   startRun(name);
 };
 
+menu.onOpenShop = () => {
+  shop.open();
+};
+shop.onClose = () => {
+  menu.showTitle(
+    input.mouseSteer,
+    sfx.muted,
+    renderer.quality.setting,
+    renderer.quality.effective,
+  );
+};
+shop.onChange = () => {
+  // Purse / equipped loadout already persisted inside the shop helpers.
+};
+
 hud.setUpgradeHandler((kind) => {
   if (world) chooseUpgrade(world, kind);
 });
@@ -75,6 +97,10 @@ hud.setSettingsHandler(() => {
   if (playing) togglePause(!paused);
 });
 input.onPauseToggle = () => {
+  if (shop.isOpen()) {
+    shop.close();
+    return;
+  }
   if (playing && world && !world.gameOver) togglePause(!paused);
 };
 
@@ -125,12 +151,20 @@ function endRun(): void {
   setTouchVisible(false);
   hud.hide();
   if (world) {
+    const ranked = [...world.ships]
+      .filter((s) => !s.isEventGalleon)
+      .sort((a, b) => b.score - a.score);
+    const place = Math.max(1, ranked.findIndex((s) => s.id === world!.playerId) + 1);
+    const earned = computeCoinReward(world.stats, place, world.stats.heldBounty);
+    const purse = grantCoins(loadCosmetics(), earned.total);
     menu.showDeath(
       world.stats,
       input.mouseSteer,
       sfx.muted,
       renderer.quality.setting,
       renderer.quality.effective,
+      earned,
+      purse.coins,
     );
   }
 }
