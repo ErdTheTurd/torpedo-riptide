@@ -1,3 +1,4 @@
+import { resolveCosmetics } from '../game/cosmetics';
 import { botDisplayParts } from '../game/names';
 import { computeStats, mastsForTier } from '../game/shipStats';
 import type { Island, LootKind, ShipState } from '../game/types';
@@ -105,6 +106,7 @@ export function drawShip(
   reducedMotion: boolean,
   isHigh: boolean,
   isPlayer: boolean,
+  labelLift = 0,
 ): void {
   const stats = computeStats(ship);
   const sinkT = ship.sinking;
@@ -115,6 +117,7 @@ export function drawShip(
   const W = ship.radius * 0.66;
   const masts = mastsForTier(ship.tier, ship.path);
   const boilFrame = isHigh && !reducedMotion ? Math.floor(time * 10) : -1;
+  const cos = resolveCosmetics(ship.cosmetics);
 
   // Gentle swell bob + heel tilt + sinking list
   const bob = reducedMotion ? 0 : Math.sin(time * 2.2 + ship.bobPhase) * 0.022;
@@ -222,8 +225,14 @@ export function drawShip(
     Boolean(ship.isEventGalleon),
     ship.radius,
     stats.cannonCount,
+    ship.isEventGalleon ? null : cos.hull,
+    ship.isEventGalleon ? null : cos.trim,
   );
   ctx.drawImage(hullSprite.canvas, -hullSprite.cx, -hullSprite.cy, hullSprite.w, hullSprite.h);
+
+  if (!ship.isEventGalleon && cos.figurehead !== 'none' && sinkT === 0) {
+    drawFigurehead(ctx, cos.figurehead, L, W, time, reducedMotion);
+  }
 
   // Ironclad Brace active shield rim
   if (ship.braceTimer > 0 && sinkT === 0) {
@@ -332,11 +341,13 @@ export function drawShip(
   const botLiv = BOT_HULL_LIVERIES[ship.colorSeed % BOT_HULL_LIVERIES.length]!;
   const stripeColor = ship.isEventGalleon
     ? P.mustard
-    : isPlayer
-      ? P.rust
-      : ship.path === 'ironclad'
-        ? P.iron
-        : botLiv.flag;
+    : cos.flagColor
+      ? cos.flagColor
+      : isPlayer
+        ? P.rust
+        : ship.path === 'ironclad'
+          ? P.iron
+          : botLiv.flag;
 
   for (let m = 0; m < mastXs.length; m++) {
     const mx = mastXs[m]!;
@@ -380,12 +391,42 @@ export function drawShip(
     // Decorative path/faction sail stripe & lee cross-hatching clipped inside sail
     ctx.save();
     ctx.clip();
-    // Faction stripe band on main sail
+    // Faction stripe / cosmetic sail pattern on main sail
     if (isMain) {
-      ctx.fillStyle = stripeColor;
-      ctx.globalAlpha = ship.isEventGalleon ? 0.55 : isPlayer ? 0.35 : 0.25;
-      ctx.fillRect(-2, -span * 0.24, depth * 1.3, span * 0.48);
-      ctx.globalAlpha = 1;
+      if (cos.sailPattern === 'stripes') {
+        ctx.fillStyle = cos.sailTint ?? stripeColor;
+        ctx.globalAlpha = 0.42;
+        for (const f of [-0.55, -0.18, 0.18, 0.55]) {
+          ctx.fillRect(-1, span * f - span * 0.08, depth * 1.2, span * 0.12);
+        }
+        ctx.globalAlpha = 1;
+      } else if (cos.sailPattern === 'patched') {
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = P.sailShade;
+        ctx.fillRect(depth * 0.15, -span * 0.55, depth * 0.45, span * 0.35);
+        ctx.fillStyle = P.paperDeep;
+        ctx.fillRect(depth * 0.4, span * 0.05, depth * 0.4, span * 0.4);
+        inkStroke(ctx, P.inkSoft, 1.1, 0.55);
+        ctx.strokeRect(depth * 0.15, -span * 0.55, depth * 0.45, span * 0.35);
+        ctx.strokeRect(depth * 0.4, span * 0.05, depth * 0.4, span * 0.4);
+        ctx.globalAlpha = 1;
+      } else if (cos.sailPattern === 'crest') {
+        ctx.fillStyle = cos.sailTint ?? stripeColor;
+        ctx.globalAlpha = 0.5;
+        ctx.beginPath();
+        ctx.arc(depth * 0.45, 0, span * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+        inkStroke(ctx, P.ink, 1.3, 0.7);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else if (cos.sailPattern === 'cross') {
+        drawInkHatching(ctx, 0, -span * 0.7, depth, span * 1.4, 5.2, Math.PI * 0.22, cos.sailTint ?? P.ink, 0.22, false, ship.id + m);
+      } else {
+        ctx.fillStyle = stripeColor;
+        ctx.globalAlpha = ship.isEventGalleon ? 0.55 : isPlayer ? 0.35 : 0.25;
+        ctx.fillRect(-2, -span * 0.24, depth * 1.3, span * 0.48);
+        ctx.globalAlpha = 1;
+      }
     }
     // Cloth panel seam lines
     inkStroke(ctx, P.sailShade, 0.95, 0.8);
@@ -493,7 +534,7 @@ export function drawShip(
 
   // 8. Upright Cream-with-Dark-Ink-Outline Nameplate & Hull Bar
   if (sinkT < 0.25) {
-    drawShipLabel(ctx, ship, L, isPlayer);
+    drawShipLabel(ctx, ship, L, isPlayer, labelLift);
   }
 }
 
@@ -559,9 +600,15 @@ function drawChargeAimArc(
   drawSide('starboard', ship.starCharge);
 }
 
-function drawShipLabel(ctx: CanvasRenderingContext2D, ship: ShipState, L: number, isPlayer: boolean): void {
+function drawShipLabel(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  L: number,
+  isPlayer: boolean,
+  labelLift = 0,
+): void {
   const { base, isBot } = botDisplayParts(ship.name);
-  const labelY = ship.y - L * 0.88 - 18;
+  const labelY = ship.y - L * 0.88 - 18 - labelLift;
 
   ctx.save();
   ctx.textBaseline = 'middle';
@@ -624,6 +671,81 @@ function drawShipLabel(ctx: CanvasRenderingContext2D, ship: ShipState, L: number
   inkStroke(ctx, P.ink, 1.2, 0.95);
   ctx.strokeRect(bx - 1, by - 1, bw + 2, bh + 2);
 
+  ctx.restore();
+}
+
+
+function drawFigurehead(
+  ctx: CanvasRenderingContext2D,
+  kind: 'serpent' | 'albatross' | 'ram' | 'lantern' | 'anchor',
+  L: number,
+  W: number,
+  time: number,
+  reducedMotion: boolean,
+): void {
+  const tip = L * 1.05;
+  ctx.save();
+  ctx.translate(tip, 0);
+  if (kind === 'serpent') {
+    inkStroke(ctx, P.ink, 2.2, 0.95);
+    ctx.beginPath();
+    ctx.moveTo(-8, 0);
+    ctx.quadraticCurveTo(4, -10, 14, -2);
+    ctx.quadraticCurveTo(8, 6, -2, 4);
+    ctx.stroke();
+    ctx.fillStyle = P.grassDark;
+    ctx.beginPath();
+    ctx.arc(12, -2, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    inkStroke(ctx, P.ink, 1.2, 0.9);
+    ctx.stroke();
+  } else if (kind === 'albatross') {
+    const flap = reducedMotion ? 0 : Math.sin(time * 4) * 2;
+    inkStroke(ctx, P.ink, 1.8, 0.95);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-10, -8 + flap, -22, -4 + flap);
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-10, 8 - flap, -22, 4 - flap);
+    ctx.stroke();
+    ctx.fillStyle = P.paper;
+    ctx.beginPath();
+    ctx.arc(2, 0, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'ram') {
+    ctx.fillStyle = P.bronze;
+    ctx.beginPath();
+    ctx.moveTo(-4, -W * 0.22);
+    ctx.lineTo(12, 0);
+    ctx.lineTo(-4, W * 0.22);
+    ctx.closePath();
+    ctx.fill();
+    inkStroke(ctx, P.ink, 1.6, 0.95);
+    ctx.stroke();
+  } else if (kind === 'lantern') {
+    const sway = reducedMotion ? 0 : Math.sin(time * 3.2) * 1.5;
+    ctx.save();
+    ctx.translate(6, sway);
+    ctx.fillStyle = P.mustardLight;
+    ctx.fillRect(-3, -2, 6, 8);
+    inkStroke(ctx, P.ink, 1.4, 0.95);
+    ctx.strokeRect(-3, -2, 6, 8);
+    ctx.beginPath();
+    ctx.moveTo(0, -2);
+    ctx.lineTo(0, -8);
+    ctx.stroke();
+    ctx.restore();
+  } else if (kind === 'anchor') {
+    inkStroke(ctx, P.ink, 2.0, 0.95);
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(0, 8);
+    ctx.moveTo(-7, 4);
+    ctx.quadraticCurveTo(0, 12, 7, 4);
+    ctx.moveTo(-5, -6);
+    ctx.lineTo(5, -6);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 

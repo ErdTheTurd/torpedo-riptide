@@ -219,6 +219,36 @@ try {
     await saveShot(page, 'desktop-high.png');
     await page.keyboard.up('KeyQ');
 
+    // Hand-inked Smoke Screen capture (force a cloud + nearby bot for readability check)
+    await clearUpgrades();
+    await page.evaluate(() => {
+      const w = window.__TR.world();
+      const p = w.ships.find((s) => s.id === w.playerId);
+      if (!p) return;
+      p.invuln = 8;
+      const sx = p.x + Math.cos(p.angle + Math.PI) * 70;
+      const sy = p.y + Math.sin(p.angle + Math.PI) * 70;
+      w.smokeClouds.push({
+        id: w.nextId++,
+        ownerId: p.id,
+        x: sx,
+        y: sy,
+        radius: 118,
+        life: 5.8,
+        maxLife: 6.2,
+      });
+      const foe = w.ships.find((s) => s.isBot && s.alive && s.id !== p.id);
+      if (foe) {
+        foe.x = sx + 18;
+        foe.y = sy - 12;
+        foe.vx = 0;
+        foe.vy = 0;
+        foe.invuln = 4;
+      }
+    });
+    await page.waitForTimeout(280);
+    await saveShot(page, 'desktop-smoke.png');
+
     // Pause / Settings panel -> switch to Low and verify localStorage persistence
     await clearUpgrades();
     await page.locator('.hud-settings-btn').click();
@@ -380,15 +410,15 @@ try {
 
     await page.locator('#btn-ability').tap();
     await page.locator('#btn-torpedo').tap();
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(500);
+    await saveShot(page, 'mobile-high.png');
 
     const mobileHighFps = await sampleFps(page, 2800);
-    await saveShot(page, 'mobile-high.png');
 
     await page.evaluate(() => window.__TR.setQuality('low'));
     await page.waitForTimeout(450);
-    const mobileLowFps = await sampleFps(page, 2800);
     await saveShot(page, 'mobile-low.png');
+    const mobileLowFps = await sampleFps(page, 2800);
 
     await context.close();
     await browser.close();

@@ -178,7 +178,7 @@ export function drawInkHatching(
   y1: number,
   spacing = 4.5,
   angle = Math.PI * 0.24,
-  color = P.ink,
+  color: string = P.ink,
   alpha = 0.24,
   cross = false,
   seed = 7,
