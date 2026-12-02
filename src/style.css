@@ -1416,14 +1416,29 @@ body {
   font-family: var(--font-body);
 }
 
-.shop-row.selected,
 .shop-row:hover {
   border-color: var(--ink);
   background: rgba(196, 163, 90, 0.28);
 }
 
+.shop-row.selected {
+  border-color: var(--ink);
+  background: rgba(196, 163, 90, 0.55);
+  outline: 2px solid var(--ink);
+  outline-offset: -5px;
+}
+
 .shop-row.equipped {
   box-shadow: inset 3px 0 0 var(--rust);
+}
+
+.shop-row-badge.tag-equipped {
+  color: var(--rust);
+  font-weight: bold;
+  border: 1.5px solid var(--rust);
+  border-radius: 2px;
+  padding: 0 4px;
+  line-height: 1.5;
 }
 
 .shop-swatch {
@@ -1452,10 +1467,10 @@ body {
   font-family: var(--font-body);
   font-style: normal;
   font-size: 0.72rem;
+  line-height: 1.35;
   color: var(--ink-soft);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  padding-bottom: 2px;
 }
 
 .shop-row-badge {
@@ -1545,7 +1560,7 @@ body {
   }
 
   .shop-preview-caption {
-    margin: 0;
+    display: none;
   }
 
   .shop-browse {
@@ -1556,17 +1571,13 @@ body {
 
   .shop-tabs {
     flex-shrink: 0;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: thin;
-    padding-bottom: 2px;
+    flex-wrap: wrap;
+    row-gap: 4px;
   }
 
   .shop-tab {
     font-size: 0.72rem;
     padding: 6px 8px;
-    flex: 0 0 auto;
   }
 
   .shop-list {
