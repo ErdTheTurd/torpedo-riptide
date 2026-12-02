@@ -46,10 +46,13 @@ export function isObscuredByFogOrSmoke(world: WorldState, target: ShipState, vie
 function preyPressure(world: WorldState, target: ShipState): number {
   if (target.invuln > 0) return 0;
   const age = Math.max(0, world.time - target.bornAt);
-  if (age < 8) return 0;
-  const ageFactor = Math.min(1, (age - 8) / 52); // ramp through first ~60s
-  const sizeFactor = Math.min(1, 0.28 + target.tier * 0.22 + (target.radius / 52) * 0.35);
-  return Math.max(0.08, ageFactor * sizeFactor);
+  // Brand-new ships are ignored so spawn remains learnable even if protection ends early.
+  if (age < 22) return 0;
+  const ageFactor = Math.min(1, (age - 22) / 50); // ramp across the first ~70s
+  const sizeFactor = Math.min(1, 0.18 + target.tier * 0.25 + (target.radius / 58) * 0.28);
+  // Tiny fresh hulls stay soft targets longer
+  const softCap = target.tier <= 0 && age < 60 ? 0.42 : 1;
+  return Math.max(0.05, Math.min(softCap, ageFactor * sizeFactor));
 }
 
 
@@ -133,7 +136,7 @@ export function computeBotInput(
   } else if (bot.aiState === 'fight' && target) {
     const { dx, dy, d } = distWrapped(bot.x, bot.y, target.x, target.y);
     const pressure = preyPressure(world, target);
-    if (pressure <= 0 || isObscuredByFogOrSmoke(world, target, d)) {
+    if (pressure < 0.2 || isObscuredByFogOrSmoke(world, target, d)) {
       bot.aiState = 'loot';
       bot.aiTargetId = null;
     } else {
@@ -325,12 +328,13 @@ function findNearestLoot(
 }
 
 function pickBotGoal(world: WorldState, bot: ShipState, hpRatio: number, rng: Rng): void {
+  const early = world.time < 50 ? 0.62 + (world.time / 50) * 0.38 : 1;
   const aggro =
-    bot.personality === 'raider' || bot.personality === 'ironram' || bot.personality === 'bountyhunter'
+    (bot.personality === 'raider' || bot.personality === 'ironram' || bot.personality === 'bountyhunter'
       ? 680
       : bot.personality === 'hunter' || bot.personality === 'skirmisher'
         ? 560
-        : 380;
+        : 380) * early;
 
   // Low hull -> flee from threats!
   if (hpRatio < 0.34) {

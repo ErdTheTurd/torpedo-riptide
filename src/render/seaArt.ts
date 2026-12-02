@@ -135,7 +135,7 @@ export function drawSeaBackground(
   }
 
   // 3. Floating kelp fronds & weathered driftwood (sparse tile-hashed details)
-  const decoCell = 420;
+  const decoCell = 520;
   const kx0 = Math.floor(x0 / decoCell) * decoCell;
   const ky0 = Math.floor(y0 / decoCell) * decoCell;
   for (let cx = kx0; cx <= x1; cx += decoCell) {
@@ -143,7 +143,7 @@ export function drawSeaBackground(
       const ix = Math.round(cx / decoCell);
       const iy = Math.round(cy / decoCell);
       const roll = hash2(ix, iy, 17);
-      if (roll < 0.62) continue;
+      if (roll < 0.78) continue;
       const fx = cx + hash2(ix, iy, 23) * decoCell;
       const fy = cy + hash2(ix, iy, 29) * decoCell;
       const rot = hash2(ix, iy, 31) * Math.PI * 2;
@@ -186,7 +186,7 @@ export function drawSeaBackground(
   }
 
   // 4. Hand-inked rolling wave strokes — batched into 2 stroke calls for crisp 60fps performance
-  const waveCell = isHigh ? 168 : 220;
+  const waveCell = isHigh ? 200 : 260;
   const wx0 = Math.floor(x0 / waveCell) * waveCell;
   const wy0 = Math.floor(y0 / waveCell) * waveCell;
   const speed = reducedMotion ? 0 : 1.35;
@@ -196,7 +196,7 @@ export function drawSeaBackground(
     for (let cy = wy0; cy <= y1; cy += waveCell) {
       const ix = Math.round(cx / waveCell);
       const iy = Math.round(cy / waveCell);
-      if (hash2(ix, iy, 53) < (isHigh ? 0.42 : 0.58)) continue;
+      if (hash2(ix, iy, 53) < (isHigh ? 0.55 : 0.68)) continue;
 
       const phase = hash2(ix, iy, 61) * Math.PI * 2;
       const swell = reducedMotion ? 0.65 : 0.5 + 0.5 * Math.sin(time * speed + phase);
@@ -253,21 +253,27 @@ export function drawRiptideCurrents(
   const halfW = w / zoom / 2 + 300;
   const halfH = h / zoom / 2 + 300;
 
+  // Prefer the closest couple of channels so distant current ink stays cheap
+  const ranked: Array<{ cur: (typeof currents)[number]; dist: number }> = [];
   for (const cur of currents) {
     const pts = cur.points;
     if (pts.length < 2) continue;
-
     let near = false;
+    let best = Infinity;
     for (const p of pts) {
-      if (
-        Math.abs(wrapDelta(p.x - camX, WORLD_SIZE)) < halfW &&
-        Math.abs(wrapDelta(p.y - camY, WORLD_SIZE)) < halfH
-      ) {
+      const dx = Math.abs(wrapDelta(p.x - camX, WORLD_SIZE));
+      const dy = Math.abs(wrapDelta(p.y - camY, WORLD_SIZE));
+      if (dx < halfW && dy < halfH) {
         near = true;
-        break;
+        best = Math.min(best, Math.hypot(dx, dy));
       }
     }
-    if (!near) continue;
+    if (near) ranked.push({ cur, dist: best });
+  }
+  ranked.sort((a, b) => a.dist - b.dist);
+  const drawList = ranked.slice(0, isHigh ? 3 : 2);
+  for (const { cur } of drawList) {
+    const pts = cur.points;
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -286,7 +292,7 @@ export function drawRiptideCurrents(
     ctx.stroke();
 
     // Wavy, broken streamlines that read as flowing water (capped for frame budget)
-    const strandCount = isHigh ? 2 : 1;
+    const strandCount = 1;
     for (let li = 0; li < strandCount; li++) {
       const lateral = (li - (strandCount - 1) / 2) * cur.width * (isHigh ? 0.26 : 0.2);
       const phase = cur.phase + li * 1.35;
@@ -300,7 +306,7 @@ export function drawRiptideCurrents(
     }
 
     // Curling ink flow ticks drifting along the channel
-    const tickStep = isHigh ? 2 : 3;
+    const tickStep = isHigh ? 3 : 4;
     for (let i = 0; i < pts.length - 1; i += tickStep) {
       const a = pts[i]!;
       const b = pts[i + 1]!;
@@ -338,7 +344,7 @@ function sampleCurrentFlow(
   isHigh: boolean,
 ): Array<{ x: number; y: number }> {
   const out: Array<{ x: number; y: number }> = [];
-  const step = isHigh ? 22 : 32;
+  const step = isHigh ? 28 : 36;
   let traveled = 0;
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i]!;
@@ -454,7 +460,7 @@ export function drawObscuringClouds(
     const own = viewerId !== null && sc.ownerId === viewerId;
     // Owner keeps enemy ships faintly readable; denser for everyone else. Bots still can't target through it.
     const fillMul = own ? 0.24 : isHigh ? 0.4 : 0.36;
-    const puffCount = isHigh ? 4 : 3;
+    const puffCount = isHigh ? 3 : 2;
     const owner = ships.find((s) => s.id === sc.ownerId);
     const trailTint = owner ? resolveCosmetics(owner.cosmetics).trailTint : null;
     ctx.save();
@@ -506,7 +512,7 @@ export function drawInkSmokePuff(
   tint: string | null = null,
 ): void {
   if (alpha < 0.02 || radius < 1) return;
-  const lobes = isHigh ? 7 : 5;
+  const lobes = isHigh ? 6 : 4;
   const boil = reducedMotion ? 0 : Math.floor(time * 5);
   const pts: Array<{ x: number; y: number }> = [];
   for (let i = 0; i < lobes; i++) {

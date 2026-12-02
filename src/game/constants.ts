@@ -33,7 +33,7 @@ export const BOUNTY_BONUS = 150;
 /** Seconds of visible spawn protection; ends early if the ship fires. */
 export const SPAWN_INVULN = 4;
 /** Keep spawns ~1.5 desktop screens from other ships (world units, wrap-aware). */
-export const SPAWN_CLEAR_DIST = 1500;
+export const SPAWN_CLEAR_DIST = 1400;
 export const FIRST_SAIL_KEY = 'tr_first_sail_v1';
 export const PARTICLE_CAP_HIGH = 120;
 export const PARTICLE_CAP_LOW = 64;

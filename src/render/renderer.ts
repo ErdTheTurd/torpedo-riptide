@@ -471,7 +471,11 @@ export class Renderer {
 
     // 13. High-quality drifting cloud shadows & gulls flock
     if (isHigh) {
+      if (isHigh && (world.tick & 1) === 0) {
       drawCloudShadows(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, world.time, world.wind.angle, this.reducedMotion);
+    } else if (!isHigh && (world.tick % 3) === 0) {
+      drawCloudShadows(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, world.time, world.wind.angle, this.reducedMotion);
+    }
     }
     drawGulls(ctx, world.time, this.cam.x, this.cam.y, this.reducedMotion, isHigh);
 

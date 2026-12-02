@@ -82,48 +82,70 @@ function findSafeSpot(islands: Island[], rng: Rng, pad = 95, nearOrigin?: { min:
   return { x: 0, y: 0 };
 }
 
-/** Clear water away from islands and existing ships (wrap-aware). */
+/**
+ * Clear water away from islands and ships.
+ * `focus` (usually the player) keeps a hard ~1.5-screen berth; other ships use a softer gap
+ * so the wrapped sea can still pack the full bot roster.
+ */
 function findClearWater(
   islands: Island[],
   ships: ShipState[],
   rng: Rng,
   padIslands = 95,
   minShipDist = SPAWN_CLEAR_DIST,
+  focusId: number | null = null,
 ): { x: number; y: number } {
   const half = WORLD_SIZE / 2 - 140;
-  for (let tries = 0; tries < 80; tries++) {
+  const focus = focusId !== null ? ships.find((s) => s.id === focusId) : null;
+  const focusNeed = minShipDist;
+  const peerNeed = Math.min(420, minShipDist * 0.35);
+  const focusTiers = [focusNeed, focusNeed * 0.9, focusNeed * 0.8, focusNeed * 0.7];
+  for (const needFocus of focusTiers) {
+    for (let tries = 0; tries < 70; tries++) {
+      const x = rng.range(-half, half);
+      const y = rng.range(-half, half);
+      let ok = true;
+      for (const isl of islands) {
+        const dx = wrapDelta(x - isl.x, WORLD_SIZE);
+        const dy = wrapDelta(y - isl.y, WORLD_SIZE);
+        if (Math.hypot(dx, dy) < isl.radius + padIslands) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+      if (focus) {
+        const fd = Math.hypot(wrapDelta(x - focus.x, WORLD_SIZE), wrapDelta(y - focus.y, WORLD_SIZE));
+        if (fd < needFocus) continue;
+      }
+      for (const ship of ships) {
+        if (focus && ship.id === focus.id) continue;
+        if (!ship.alive && ship.sinking <= 0) continue;
+        const d = Math.hypot(wrapDelta(x - ship.x, WORLD_SIZE), wrapDelta(y - ship.y, WORLD_SIZE));
+        if (d < peerNeed) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return { x, y };
+    }
+  }
+  // Farthest from the focus ship
+  let best = { x: 0, y: 0 };
+  let bestScore = -Infinity;
+  for (let i = 0; i < 50; i++) {
     const x = rng.range(-half, half);
     const y = rng.range(-half, half);
-    let ok = true;
-    for (const isl of islands) {
-      const dx = wrapDelta(x - isl.x, WORLD_SIZE);
-      const dy = wrapDelta(y - isl.y, WORLD_SIZE);
-      if (Math.hypot(dx, dy) < isl.radius + padIslands) {
-        ok = false;
-        break;
-      }
+    const anchor = focus ?? ships.find((s) => s.alive);
+    const score = anchor
+      ? Math.hypot(wrapDelta(x - anchor.x, WORLD_SIZE), wrapDelta(y - anchor.y, WORLD_SIZE))
+      : 0;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { x, y };
     }
-    if (!ok) continue;
-    for (const ship of ships) {
-      if (!ship.alive && ship.sinking <= 0) continue;
-      const dx = wrapDelta(x - ship.x, WORLD_SIZE);
-      const dy = wrapDelta(y - ship.y, WORLD_SIZE);
-      if (Math.hypot(dx, dy) < minShipDist) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) return { x, y };
   }
-  // Fallback: antipode of the first living ship, or origin
-  const anchor = ships.find((s) => s.alive) ?? ships[0];
-  if (anchor) {
-    return {
-      x: wrapCoord(anchor.x + WORLD_SIZE * 0.5, WORLD_SIZE),
-      y: wrapCoord(anchor.y + WORLD_SIZE * 0.5, WORLD_SIZE),
-    };
-  }
-  return { x: 0, y: 0 };
+  return best;
 }
 
 function breakSpawnProtection(ship: ShipState): void {
@@ -262,8 +284,8 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
   // Riptide currents weaving across the sea
   const currents = generateCurrents(rng, islands);
 
-  // Player starts in clear water with full spawn protection
-  const playerSpot = findSafeSpot(islands, rng, 120);
+  // Player starts in clear water near the chart center with full spawn protection
+  const playerSpot = findSafeSpot(islands, rng, 120, { min: 0, max: 160 });
   const player = makeShip(nextId++, sanitizeNickname(playerName), false, playerSpot.x, playerSpot.y, rng);
   const savedCosmetics = loadCosmetics();
   player.cosmetics = { ...savedCosmetics.equipped };
@@ -274,7 +296,7 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
   // Bots — keep them about 1.5 screens away so the first minute is learnable
   for (let i = 0; i < BOT_COUNT; i++) {
     const pers = PERSONALITIES[i % PERSONALITIES.length]!;
-    const spot = findClearWater(islands, ships, rng, 95, SPAWN_CLEAR_DIST);
+    const spot = findClearWater(islands, ships, rng, 95, SPAWN_CLEAR_DIST, player.id);
     const bot = makeShip(nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers);
     bot.invuln = Math.min(SPAWN_INVULN, 2.2);
     // Give half the room varied starting progress so the chart already feels alive!
@@ -1440,7 +1462,7 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
   }
   const activeNormalBots = world.ships.filter((s) => s.isBot && !s.isEventGalleon).length;
   for (let i = activeNormalBots; i < BOT_COUNT; i++) {
-    const spot = findClearWater(world.islands, world.ships, rng, 95, SPAWN_CLEAR_DIST * 0.72);
+    const spot = findClearWater(world.islands, world.ships, rng, 95, SPAWN_CLEAR_DIST * 0.85, world.playerId);
     const pers = PERSONALITIES[Math.floor(rng.next() * PERSONALITIES.length)]!;
     const bot = makeShip(world.nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers);
     bot.bornAt = world.time;

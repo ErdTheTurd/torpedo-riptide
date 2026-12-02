@@ -164,7 +164,7 @@ export function drawShip(
   ctx.restore();
 
   // 4. High-quality faint wobbling sail reflection in the water!
-  if (isHigh && sinkT === 0) {
+  if (isHigh && sinkT === 0 && Math.floor(time * 8) % 2 === 0) {
     ctx.save();
     ctx.globalAlpha = alpha * 0.14;
     const wob = reducedMotion ? 0 : Math.sin(time * 3.8 + ship.bobPhase) * 2.8;
