@@ -84,7 +84,13 @@ const SOLO = [
  * Strip any typed [BOT] suffix so players can never claim the bot tag.
  */
 export function sanitizeNickname(raw: string): string {
-  let n = raw.replace(/\[BOT\]/gi, '').trim();
+  let n = raw;
+  let prev: string;
+  do {
+    prev = n;
+    n = n.replace(/\[BOT\]/gi, '');
+  } while (n !== prev);
+  n = n.trim();
   n = n.replace(/\s+/g, ' ').slice(0, 18);
   if (!n) n = 'Sailor';
   return n;

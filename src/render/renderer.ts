@@ -100,6 +100,9 @@ export class Renderer {
       const wx = ship.x - Math.cos(ship.angle) * aft;
       const wy = ship.y - Math.sin(ship.angle) * aft;
       const prev = trail.points[trail.points.length - 1];
+      if (prev && Math.hypot(wrapDelta(wx - prev.x, WORLD_SIZE), wrapDelta(wy - prev.y, WORLD_SIZE)) > 260) {
+        trail.points = [];
+      }
       if (!prev || Math.hypot(wx - prev.x, wy - prev.y) > 9) {
         trail.points.push({
           x: wx,
@@ -119,7 +122,7 @@ export class Renderer {
     this.wakes = this.wakes.filter((t) => t.points.length > 0);
   }
 
-  private ingestEvents(world: WorldState): void {
+  ingestStepEvents(world: WorldState): void {
     const player = world.ships.find((s) => s.id === world.playerId);
     for (const ev of world.events) {
       if (ev.type === 'cannon_fire' && ev.shipId === world.playerId) {
@@ -185,13 +188,44 @@ export class Renderer {
     return dx < hw && dy < hh;
   }
 
-  render(world: WorldState, dt: number, activeGameplay = true): void {
-    if (world.seed !== this.lastWorldSeed) {
-      this.lastWorldSeed = world.seed;
+  /** Entities copied with positions unwrapped next to the camera so seam-crossing objects draw on screen. */
+  private viewOf(simWorld: WorldState): WorldState {
+    const near = <T extends { x: number; y: number }>(list: T[]): T[] =>
+      list.map((o) => ({ ...o, x: this.unwrapX(o.x), y: this.unwrapY(o.y) }));
+    return {
+      ...simWorld,
+      ships: near(simWorld.ships),
+      islands: near(simWorld.islands),
+      loot: near(simWorld.loot),
+      torpedoes: near(simWorld.torpedoes),
+      cannonballs: near(simWorld.cannonballs),
+      particles: near(simWorld.particles),
+      smokeClouds: near(simWorld.smokeClouds),
+      activeEvent: simWorld.activeEvent
+        ? {
+            ...simWorld.activeEvent,
+            x: this.unwrapX(simWorld.activeEvent.x),
+            y: this.unwrapY(simWorld.activeEvent.y),
+          }
+        : null,
+    };
+  }
+
+  private unwrapX(x: number): number {
+    return this.cam.x + wrapDelta(x - this.cam.x, WORLD_SIZE);
+  }
+
+  private unwrapY(y: number): number {
+    return this.cam.y + wrapDelta(y - this.cam.y, WORLD_SIZE);
+  }
+
+  render(simWorld: WorldState, dt: number, activeGameplay = true): void {
+    if (simWorld.seed !== this.lastWorldSeed) {
+      this.lastWorldSeed = simWorld.seed;
       clearIslandSprites();
       this.wakes = [];
       this.pops = [];
-      const player = world.ships.find((s) => s.id === world.playerId);
+      const player = simWorld.ships.find((s) => s.id === simWorld.playerId);
       if (player) {
         this.cam.x = player.x;
         this.cam.y = player.y;
@@ -208,10 +242,10 @@ export class Renderer {
     this.quality.sampleFrame(this.fps, dt, activeGameplay);
 
     const isHigh = this.quality.isHigh;
-    const player = world.ships.find((s) => s.id === world.playerId);
+    const player = simWorld.ships.find((s) => s.id === simWorld.playerId);
     updateCamera(this.cam, player, dt, this.reducedMotion, this.w);
-    this.ingestEvents(world);
-    this.updateWakes(world, dt);
+    this.updateWakes(simWorld, dt);
+    const world = this.viewOf(simWorld);
 
     for (const pop of this.pops) {
       pop.life -= dt;
@@ -271,7 +305,13 @@ export class Renderer {
     }
 
     // 5. Spreading foam-ribbon wakes
-    for (const trail of this.wakes) drawWake(ctx, trail.points, isHigh);
+    for (const trail of this.wakes) {
+      drawWake(
+        ctx,
+        trail.points.map((p) => ({ ...p, x: this.unwrapX(p.x), y: this.unwrapY(p.y) })),
+        isHigh,
+      );
+    }
 
     // 6. Illustrated Loot pickups
     for (const loot of world.loot) {

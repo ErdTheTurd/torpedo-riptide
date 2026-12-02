@@ -155,11 +155,12 @@ function frame(now: number): void {
 
   if (playing && world) {
     if (!paused) {
-      latestInput = input.sample();
       accum += rawDt;
       let steps = 0;
       while (accum >= DT && steps < 5) {
+        latestInput = input.sample();
         stepSim(world, latestInput);
+        renderer.ingestStepEvents(world);
         sfx.handleEvents(world.events);
         accum -= DT;
         steps++;

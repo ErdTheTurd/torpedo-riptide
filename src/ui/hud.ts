@@ -271,11 +271,11 @@ export class Hud {
       const portPct =
         player.portCharge > 0
           ? player.portCharge
-          : Math.max(0, Math.min(1, 1 - player.portReload / Math.max(0.01, stats.cannonReload)));
+          : Math.max(0, Math.min(1, 1 - player.portReload / Math.max(0.01, player.reloadMax)));
       const starPct =
         player.starCharge > 0
           ? player.starCharge
-          : Math.max(0, Math.min(1, 1 - player.starReload / Math.max(0.01, stats.cannonReload)));
+          : Math.max(0, Math.min(1, 1 - player.starReload / Math.max(0.01, player.reloadMax)));
 
       this.hullFill.style.width = `${(hullPct * 100).toFixed(1)}%`;
       this.portFill.style.width = `${(portPct * 100).toFixed(1)}%`;

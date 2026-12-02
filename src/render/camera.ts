@@ -1,4 +1,5 @@
-import { lerp } from '../game/math';
+import { WORLD_SIZE } from '../game/constants';
+import { lerp, wrapCoord, wrapDelta } from '../game/math';
 import type { ShipState } from '../game/types';
 
 export interface Camera {
@@ -22,8 +23,9 @@ export function updateCamera(
   viewW: number,
 ): void {
   if (!target) return;
-  cam.x = lerp(cam.x, target.x, 1 - Math.pow(0.0008, dt));
-  cam.y = lerp(cam.y, target.y, 1 - Math.pow(0.0008, dt));
+  const follow = 1 - Math.pow(0.0008, dt);
+  cam.x = wrapCoord(cam.x + wrapDelta(target.x - cam.x, WORLD_SIZE) * follow, WORLD_SIZE);
+  cam.y = wrapCoord(cam.y + wrapDelta(target.y - cam.y, WORLD_SIZE) * follow, WORLD_SIZE);
   const base = viewW < 700 ? 0.88 : 1.08;
   const desiredZoom = Math.max(0.56, base - target.tier * 0.065);
   cam.zoom = lerp(cam.zoom, desiredZoom, 1 - Math.pow(0.02, dt));

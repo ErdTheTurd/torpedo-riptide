@@ -115,6 +115,7 @@ function makeShip(
     lastKillTime: -99,
     portReload: 0,
     starReload: 0,
+    reloadMax: 1,
     portCharge: 0,
     starCharge: 0,
     torpedoCharges: BASE_SHIP.torpedoMaxCharges,
@@ -274,6 +275,7 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
     events: [],
     pendingUpgradeFor: null,
     pendingUpgrades: [],
+    pendingUpgradeOwed: 0,
     pendingPathChoiceFor: null,
     gameOver: false,
     stats: {
@@ -301,6 +303,17 @@ export function chooseUpgrade(world: WorldState, kind: UpgradeKind): void {
   world.pendingUpgradeFor = null;
   world.pendingUpgrades = [];
   world.events.push({ type: 'upgrade', x: player.x, y: player.y, shipId: player.id });
+  openNextUpgradeOffer(world, new Rng(world.seed ^ (world.tick * 2246822519)));
+}
+
+function openNextUpgradeOffer(world: WorldState, rng: Rng): void {
+  if (world.pendingUpgradeOwed <= 0 || world.pendingUpgradeFor !== null || world.pendingPathChoiceFor !== null) return;
+  const player = world.ships.find((s) => s.id === world.playerId);
+  if (!player) return;
+  world.pendingUpgradeOwed--;
+  const shuffled = [...ALL_UPGRADES].sort(() => rng.next() - 0.5);
+  world.pendingUpgradeFor = player.id;
+  world.pendingUpgrades = shuffled.slice(0, 3);
 }
 
 export function choosePath(world: WorldState, path: Exclude<ShipPath, 'none'>): void {
@@ -315,6 +328,7 @@ export function choosePath(world: WorldState, path: Exclude<ShipPath, 'none'>): 
   world.stats.path = path;
   world.events.push({ type: 'upgrade', x: player.x, y: player.y, shipId: player.id });
   pushCallout(world, shipClassTitle(player.tier, path).toUpperCase(), `${path.toUpperCase()} LINE CHARTERED`, 'mustard', 2.8);
+  openNextUpgradeOffer(world, new Rng(world.seed ^ (world.tick * 2246822519)));
 }
 
 function pushCallout(
@@ -377,6 +391,7 @@ function fireBroadside(
     if (ship.starReload > 0) return;
     ship.starReload = stats.cannonReload;
   }
+  ship.reloadMax = stats.cannonReload;
 
   const c = clamp(charge, 0, 1);
   const sideAngle = ship.angle + (side === 'port' ? -Math.PI / 2 : Math.PI / 2);
@@ -535,15 +550,17 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
   // Regular level-up upgrades between milestones
   const newLevel = 1 + Math.floor(ship.score / LEVEL_STEP);
   if (newLevel > ship.level) {
+    const gained = newLevel - ship.level;
     ship.level = newLevel;
-    if (!ship.isBot && world.pendingUpgradeFor === null && world.pendingPathChoiceFor === null) {
-      const shuffled = [...ALL_UPGRADES].sort(() => rng.next() - 0.5);
-      world.pendingUpgradeFor = ship.id;
-      world.pendingUpgrades = shuffled.slice(0, 3);
-    } else if (ship.isBot) {
-      const picked: UpgradeKind = rng.pick(ALL_UPGRADES);
-      ship.upgrades[picked] = (ship.upgrades[picked] ?? 0) + 1;
+    if (ship.isBot) {
+      for (let k = 0; k < gained; k++) {
+        const picked: UpgradeKind = rng.pick(ALL_UPGRADES);
+        ship.upgrades[picked] = (ship.upgrades[picked] ?? 0) + 1;
+      }
       applyTierToShip(ship);
+    } else {
+      world.pendingUpgradeOwed += gained;
+      openNextUpgradeOffer(world, rng);
     }
   } else if (oldTier < ship.tier && !ship.isBot && ship.path !== 'none') {
     pushCallout(world, shipClassTitle(ship.tier, ship.path).toUpperCase(), 'VESSEL UPGRADED', 'mustard', 2.4);
@@ -882,6 +899,10 @@ function stepMapEvents(world: WorldState, rng: Rng): void {
 }
 
 export function stepSim(world: WorldState, playerInput: InputState): void {
+  if (world.pendingUpgradeFor !== null || world.pendingPathChoiceFor !== null) {
+    world.events = [];
+    return;
+  }
   const rng = new Rng(world.seed ^ (world.tick * 2654435761));
   world.tick++;
   world.time += DT;

@@ -85,6 +85,7 @@ export interface ShipState {
   lastKillTime: number;
   portReload: number;
   starReload: number;
+  reloadMax: number;
   portCharge: number; // 0..1 while holding
   starCharge: number; // 0..1 while holding
   torpedoCharges: number;
@@ -313,6 +314,7 @@ export interface WorldState {
   events: SimEvent[];
   pendingUpgradeFor: number | null;
   pendingUpgrades: UpgradeKind[];
+  pendingUpgradeOwed: number;
   pendingPathChoiceFor: number | null;
   gameOver: boolean;
   stats: GameStats;
