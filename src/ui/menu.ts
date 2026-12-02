@@ -1,14 +1,58 @@
 import { NICK_KEY } from '../game/constants';
 import { sanitizeNickname } from '../game/names';
+import { shipClassTitle } from '../game/shipStats';
 import type { GameStats } from '../game/types';
+import type { QualitySetting, ResolvedQuality } from '../render/quality';
 import { GAME_TITLE, GAME_TITLE_VERSIONED } from '../version';
+
+const HEADER_ILLUSTRATION_SVG = `
+<svg class="title-emblem" viewBox="0 0 260 68" width="260" height="68" aria-hidden="true">
+  <!-- Left inked compass rose -->
+  <g transform="translate(38 34)" stroke="#0d2b36" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <circle r="19" stroke-width="1.3" opacity="0.55"/>
+    <circle r="14" stroke-width="0.8" stroke-dasharray="2 3" opacity="0.45"/>
+    <path d="M0 -22 L4 -4 L22 0 L4 4 L0 22 L-4 4 L-22 0 L-4 -4 Z" fill="#0d2b36" opacity="0.82"/>
+    <path d="M0 -22 L4 -4 L0 0 Z M22 0 L4 4 L0 0 Z M0 22 L-4 4 L0 0 Z M-22 0 L-4 -4 L0 0 Z" fill="#e8dcc4"/>
+    <circle r="2.2" fill="#a84b3a" stroke-width="1"/>
+  </g>
+  <!-- Center hand-inked sailing ship silhouette riding waves -->
+  <g transform="translate(130 35)" stroke="#0d2b36" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Waves -->
+    <path d="M-56 17 Q-42 12 -28 17 T0 17 T28 17 T56 17" fill="none" stroke-width="1.5" opacity="0.65"/>
+    <path d="M-44 23 Q-30 19 -16 23 T12 23 T44 23" fill="none" stroke-width="1.1" opacity="0.42"/>
+    <!-- Hull -->
+    <path d="M-34 5 L36 3 L26 15 L-24 15 Z" fill="#a84b3a" stroke-width="1.8"/>
+    <path d="M-28 9 L29 8" stroke="#e3c77e" stroke-width="1.4"/>
+    <!-- Bowsprit -->
+    <path d="M32 3 L48 -4" stroke-width="1.8"/>
+    <!-- Masts -->
+    <path d="M-12 4 L-12 -24 M8 4 L8 -28" stroke-width="1.8"/>
+    <!-- Billowing sails -->
+    <path d="M-12 -21 Q2 -14 -12 -1 Q-4 -10 -12 -21 Z" fill="#f3ebd8" stroke-width="1.5"/>
+    <path d="M8 -25 Q26 -16 8 0 Q18 -11 8 -25 Z" fill="#f3ebd8" stroke-width="1.6"/>
+    <path d="M22 -14 Q36 -9 44 -3 Q30 -4 22 -14 Z" fill="#f3ebd8" stroke-width="1.3"/>
+    <!-- Pennant -->
+    <path d="M8 -28 Q17 -31 24 -27 L19 -25 L24 -23 Q16 -24 8 -24 Z" fill="#a84b3a" stroke-width="1.1"/>
+  </g>
+  <!-- Right mirrored subtle wave flourish -->
+  <g transform="translate(222 34)" stroke="#0d2b36" fill="none" stroke-linecap="round" opacity="0.72">
+    <circle r="15" stroke-width="1.2" opacity="0.4"/>
+    <path d="M-11 2 Q-5 -7 0 0 T11 -2" stroke-width="1.5"/>
+    <path d="M-8 8 Q-2 2 4 7 T12 5" stroke-width="1.1" opacity="0.6"/>
+    <path d="M0 -13 L0 -18 M0 13 L0 18 M-13 0 L-18 0 M13 0 L18 0" stroke-width="1.2"/>
+  </g>
+</svg>
+`;
 
 export class Menu {
   root: HTMLElement;
   private panel: HTMLElement;
   onPlay: ((name: string) => void) | null = null;
-  onMuteToggle: (() => boolean) | null = null;
+  onMuteToggle: ((muted: boolean) => void) | null = null;
   onMouseSteerToggle: ((on: boolean) => void) | null = null;
+  onQualityChange: ((q: QualitySetting) => void) | null = null;
+  onResume: (() => void) | null = null;
+  onReturnToHarbor: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -17,47 +61,118 @@ export class Menu {
     root.appendChild(this.panel);
   }
 
-  showTitle(mouseSteer: boolean, muted: boolean): void {
+  private renderQualitySwitch(setting: QualitySetting, effective: ResolvedQuality): string {
+    const btn = (val: QualitySetting, label: string) =>
+      `<button type="button" class="seg-btn${setting === val ? ' active' : ''}" data-q="${val}">${label}</button>`;
+    const hint = setting === 'auto' ? ` (${effective === 'high' ? 'High' : 'Low'})` : '';
+    return `
+      <div class="quality-row">
+        <span class="quality-label">Graphics<span class="quality-eff">${hint}</span></span>
+        <div class="seg-group" role="radiogroup" aria-label="Graphics quality">
+          ${btn('auto', 'Auto')}
+          ${btn('high', 'High')}
+          ${btn('low', 'Low')}
+        </div>
+      </div>
+    `;
+  }
+
+  showTitle(
+    mouseSteer: boolean,
+    muted: boolean,
+    quality: QualitySetting,
+    effectiveQuality: ResolvedQuality,
+  ): void {
     const nick = localStorage.getItem(NICK_KEY) ?? '';
     this.panel.classList.remove('hidden');
     this.panel.innerHTML = `
-      <div class="menu-card chart-panel title-card">
-        <div class="chart-ornament" aria-hidden="true"></div>
-        <p class="menu-eyebrow">An illustrated sea duel</p>
-        <h1 class="menu-title">${GAME_TITLE}</h1>
-        <p class="menu-tagline">Loot the swell. Heel into the broadside. Climb the chart.</p>
-        <label class="nick-label">Callsign
-          <input id="nick-input" maxlength="18" autocomplete="off" spellcheck="false" value="${escapeAttr(nick)}" placeholder="Sailor" />
-        </label>
-        <button type="button" class="primary-btn" id="btn-play">Cast Off</button>
-        <div class="menu-toggles">
-          <label class="check"><input type="checkbox" id="mouse-steer" ${mouseSteer ? 'checked' : ''}/> Mouse steer</label>
-          <label class="check"><input type="checkbox" id="mute-toggle" ${muted ? 'checked' : ''}/> Mute sound</label>
+      <div class="parchment-scroll">
+        <div class="scroll-rod top" aria-hidden="true"></div>
+        <div class="menu-card chart-panel title-card">
+          <div class="chart-ornament" aria-hidden="true"></div>
+          ${HEADER_ILLUSTRATION_SVG}
+          <h1 class="menu-title">${GAME_TITLE}</h1>
+          <p class="menu-tagline">Ride the riptide. Charge your broadsides. Claim the chart.</p>
+          <label class="nick-label">Callsign
+            <input id="nick-input" maxlength="18" autocomplete="off" spellcheck="false" value="${escapeAttr(nick)}" placeholder="Sailor" />
+          </label>
+          <button type="button" class="primary-btn" id="btn-play">Cast Off</button>
+          ${this.renderQualitySwitch(quality, effectiveQuality)}
+          <div class="menu-toggles">
+            <label class="check"><input type="checkbox" id="mouse-steer" ${mouseSteer ? 'checked' : ''}/> Mouse steer</label>
+            <label class="check"><input type="checkbox" id="mute-toggle" ${muted ? 'checked' : ''}/> Mute sound</label>
+          </div>
+          <div class="controls-help">
+            <div><kbd>WASD</kbd>/Arrows sail · Hold <kbd>Q</kbd>/<kbd>E</kbd> or Click to charge broadsides</div>
+            <div><kbd>Space</kbd>/<kbd>F</kbd> torpedo · <kbd>R</kbd>/<kbd>Shift</kbd> path ability · <kbd>Esc</kbd> settings</div>
+            <div class="touch-hint">Touch: compass stick + hold PORT / STBD + TORP + ABILITY</div>
+          </div>
+          <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>
         </div>
-        <div class="controls-help">
-          <div><kbd>WASD</kbd> / arrows sail · <kbd>Q</kbd>/<kbd>E</kbd> or click broadsides · <kbd>Space</kbd>/<kbd>F</kbd> torpedo</div>
-          <div class="touch-hint">On touch: stick + PORT / STARBOARD / TORPEDO</div>
-        </div>
-        <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>
+        <div class="scroll-rod bottom" aria-hidden="true"></div>
       </div>`;
     this.bindTitle();
   }
 
-  showDeath(stats: GameStats, mouseSteer: boolean, muted: boolean): void {
+  showPause(
+    mouseSteer: boolean,
+    muted: boolean,
+    quality: QualitySetting,
+    effectiveQuality: ResolvedQuality,
+  ): void {
     this.panel.classList.remove('hidden');
     this.panel.innerHTML = `
-      <div class="menu-card chart-panel death-card">
-        <h1 class="menu-title small">Beneath the Chart</h1>
-        <p class="menu-tagline">Your wake fades. The sea keeps the score.</p>
-        <ul class="stats-list">
-          <li><span>Time afloat</span><strong>${formatTime(stats.timeAlive)}</strong></li>
-          <li><span>Ships sunk</span><strong>${stats.shipsSunk}</strong></li>
-          <li><span>Loot claimed</span><strong>${stats.lootCollected}</strong></li>
-          <li><span>Chart score</span><strong>${Math.floor(stats.score)}</strong></li>
-        </ul>
-        <button type="button" class="primary-btn" id="btn-respawn">Set Sail Again</button>
-        <button type="button" class="ghost-btn" id="btn-menu">Return to Harbor</button>
-        <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>
+      <div class="parchment-scroll compact-scroll">
+        <div class="scroll-rod top" aria-hidden="true"></div>
+        <div class="menu-card chart-panel pause-card">
+          <div class="chart-ornament" aria-hidden="true"></div>
+          <h1 class="menu-title small">Captain’s Log</h1>
+          <p class="menu-tagline">Waters held steady while you adjust trim.</p>
+          ${this.renderQualitySwitch(quality, effectiveQuality)}
+          <div class="menu-toggles">
+            <label class="check"><input type="checkbox" id="mouse-steer" ${mouseSteer ? 'checked' : ''}/> Mouse steer</label>
+            <label class="check"><input type="checkbox" id="mute-toggle" ${muted ? 'checked' : ''}/> Mute sound</label>
+          </div>
+          <button type="button" class="primary-btn" id="btn-resume">Resume Voyage</button>
+          <button type="button" class="ghost-btn" id="btn-harbor">Return to Harbor</button>
+          <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>
+        </div>
+        <div class="scroll-rod bottom" aria-hidden="true"></div>
+      </div>`;
+    this.bindSharedSettings();
+    document.getElementById('btn-resume')?.addEventListener('click', () => this.onResume?.());
+    document.getElementById('btn-harbor')?.addEventListener('click', () => this.onReturnToHarbor?.());
+  }
+
+  showDeath(
+    stats: GameStats,
+    mouseSteer: boolean,
+    muted: boolean,
+    quality: QualitySetting,
+    effectiveQuality: ResolvedQuality,
+  ): void {
+    const vesselLabel = `${shipClassTitle(stats.highestTier, stats.path)} (Tier ${stats.highestTier + 1})`;
+    this.panel.classList.remove('hidden');
+    this.panel.innerHTML = `
+      <div class="parchment-scroll compact-scroll">
+        <div class="scroll-rod top" aria-hidden="true"></div>
+        <div class="menu-card chart-panel death-card">
+          <div class="chart-ornament" aria-hidden="true"></div>
+          <h1 class="menu-title small">Beneath the Chart</h1>
+          <p class="menu-tagline">Your wake fades. The sea keeps the tally.</p>
+          <ul class="stats-list">
+            <li><span>Time afloat</span><strong>${formatTime(stats.timeAlive)}</strong></li>
+            <li><span>Ships sunk</span><strong>${stats.shipsSunk}</strong></li>
+            <li><span>Best streak</span><strong>${stats.bestStreak}</strong></li>
+            <li><span>Loot claimed</span><strong>${stats.lootCollected}</strong></li>
+            <li><span>Highest vessel</span><strong>${escapeAttr(vesselLabel)}</strong></li>
+            <li><span>Chart score</span><strong>${Math.floor(stats.score)}</strong></li>
+          </ul>
+          <button type="button" class="primary-btn" id="btn-respawn">Set Sail Again</button>
+          <button type="button" class="ghost-btn" id="btn-menu">Return to Harbor</button>
+          <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>
+        </div>
+        <div class="scroll-rod bottom" aria-hidden="true"></div>
       </div>`;
     document.getElementById('btn-respawn')?.addEventListener('click', () => {
       const nick = sanitizeNickname(localStorage.getItem(NICK_KEY) ?? 'Sailor');
@@ -65,12 +180,36 @@ export class Menu {
       this.onPlay?.(nick);
     });
     document.getElementById('btn-menu')?.addEventListener('click', () => {
-      this.showTitle(mouseSteer, muted);
+      this.showTitle(mouseSteer, muted, quality, effectiveQuality);
     });
+  }
+
+  updateQualityButtons(setting: QualitySetting, effective: ResolvedQuality): void {
+    this.panel.querySelectorAll('.seg-btn').forEach((btn) => {
+      const el = btn as HTMLElement;
+      el.classList.toggle('active', el.dataset.q === setting);
+    });
+    const eff = this.panel.querySelector('.quality-eff');
+    if (eff) eff.textContent = setting === 'auto' ? ` (${effective === 'high' ? 'High' : 'Low'})` : '';
   }
 
   hide(): void {
     this.panel.classList.add('hidden');
+  }
+
+  private bindSharedSettings(): void {
+    document.getElementById('mouse-steer')?.addEventListener('change', (e) => {
+      this.onMouseSteerToggle?.((e.target as HTMLInputElement).checked);
+    });
+    document.getElementById('mute-toggle')?.addEventListener('change', (e) => {
+      this.onMuteToggle?.((e.target as HTMLInputElement).checked);
+    });
+    this.panel.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const q = (btn as HTMLElement).dataset.q as QualitySetting;
+        this.onQualityChange?.(q);
+      });
+    });
   }
 
   private bindTitle(): void {
@@ -85,12 +224,7 @@ export class Menu {
     document.getElementById('nick-input')?.addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Enter') play();
     });
-    document.getElementById('mouse-steer')?.addEventListener('change', (e) => {
-      this.onMouseSteerToggle?.((e.target as HTMLInputElement).checked);
-    });
-    document.getElementById('mute-toggle')?.addEventListener('change', () => {
-      this.onMuteToggle?.();
-    });
+    this.bindSharedSettings();
   }
 }
 

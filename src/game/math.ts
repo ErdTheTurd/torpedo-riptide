@@ -1,4 +1,7 @@
-import type { Vec2 } from './types';
+export interface Vec2 {
+  x: number;
+  y: number;
+}
 
 export function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -41,6 +44,8 @@ export function wrapWorld(v: number, size: number): number {
   if (v < -half) return v + size;
   return v;
 }
+
+export const wrapCoord = wrapWorld;
 
 export function wrapDelta(d: number, size: number): number {
   const half = size / 2;

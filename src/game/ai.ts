@@ -1,45 +1,305 @@
-import { BASE_SHIP, WORLD_SIZE } from './constants';
-import { angleDiff, clamp, headingTo, wrapDist } from './math';
-import type { createRng } from './rng';
-import { cannonReloadFor, maxSpeedFor } from './shipStats';
-import type { InputState, Island, Loot, ShipState, WorldState } from './types';
+import { WORLD_SIZE } from './constants';
+import { sampleCurrent } from './currents';
+import { angleDiff, clamp, wrapDelta } from './math';
+import type { Rng } from './rng';
+import { computeStats } from './shipStats';
+import type { InputState, ShipPath, ShipState, WorldState } from './types';
 import { emptyInput } from './types';
 
-type Rng = ReturnType<typeof createRng>;
-
-interface AiMemory {
-  fleeUntil: number;
-  targetId: number | null;
-  wanderAngle: number;
-  nextRetarget: number;
+function distWrapped(ax: number, ay: number, bx: number, by: number): { dx: number; dy: number; d: number } {
+  const dx = wrapDelta(bx - ax, WORLD_SIZE);
+  const dy = wrapDelta(by - ay, WORLD_SIZE);
+  return { dx, dy, d: Math.hypot(dx, dy) };
 }
 
-const memories = new Map<number, AiMemory>();
-
-export function resetAiMemory(): void {
-  memories.clear();
-}
-
-function mem(ship: ShipState): AiMemory {
-  let m = memories.get(ship.id);
-  if (!m) {
-    m = {
-      fleeUntil: 0,
-      targetId: null,
-      wanderAngle: ship.angle,
-      nextRetarget: 0,
-    };
-    memories.set(ship.id, m);
+export function chooseBotPath(bot: ShipState, rng: Rng): Exclude<ShipPath, 'none'> {
+  switch (bot.personality) {
+    case 'raider':
+      return rng.next() < 0.78 ? 'gunner' : 'ironclad';
+    case 'skirmisher':
+      return rng.next() < 0.8 ? 'runner' : 'gunner';
+    case 'ironram':
+      return rng.next() < 0.85 ? 'ironclad' : 'gunner';
+    case 'scavenger':
+      return rng.next() < 0.65 ? 'runner' : 'gunner';
+    case 'bountyhunter':
+      return rng.pick(['gunner', 'runner', 'ironclad']);
+    default:
+      return rng.pick(['gunner', 'runner', 'ironclad']);
   }
-  return m;
 }
 
-function nearestLoot(ship: ShipState, loot: Loot[]): Loot | null {
-  let best: Loot | null = null;
-  let bestD = Infinity;
-  for (const l of loot) {
+export function isObscuredByFogOrSmoke(world: WorldState, target: ShipState, viewerDist: number): boolean {
+  if (target.stealthTimer > 0 && viewerDist > 160) return true;
+  if (world.activeEvent?.kind === 'fog') {
+    const { d } = distWrapped(target.x, target.y, world.activeEvent.x, world.activeEvent.y);
+    if (d < world.activeEvent.radius && viewerDist > 210) return true;
+  }
+  for (const c of world.smokeClouds) {
+    const { d } = distWrapped(target.x, target.y, c.x, c.y);
+    if (d < c.radius && viewerDist > 155) return true;
+  }
+  return false;
+}
+
+export function computeBotInput(
+  world: WorldState,
+  bot: ShipState,
+  dt: number,
+  rng: Rng,
+): InputState {
+  const input = emptyInput();
+  if (!bot.alive || bot.sinking > 0) return input;
+
+  // Event Treasure Galleon sails a majestic patrol loop and fires defensive broadsides
+  if (bot.isEventGalleon) {
+    return computeGalleonInput(world, bot);
+  }
+
+  const skill = bot.skill ?? 0.65;
+  const stats = computeStats(bot);
+  const hpRatio = bot.hull / Math.max(1, bot.maxHull);
+
+  // 1. Incoming torpedo dodge check (skill-weighted so some hits still land!)
+  if (bot.aiDodgeTimer > 0) {
+    bot.aiDodgeTimer -= dt;
+  } else {
+    for (const tor of world.torpedoes) {
+      if (tor.ownerId === bot.id) continue;
+      const { dx, dy, d } = distWrapped(tor.x, tor.y, bot.x, bot.y);
+      if (d > 260) continue;
+      const toBotAng = Math.atan2(dy, dx);
+      if (Math.abs(angleDiff(tor.angle, toBotAng)) < 0.24) {
+        if (rng.next() < 0.06 + skill * 0.14) {
+          bot.aiDodgeTimer = 0.72;
+          // Turn perpendicular to torpedo line
+          const cross = Math.cos(tor.angle) * dy - Math.sin(tor.angle) * dx;
+          bot.aiDodgeDir = cross >= 0 ? 1 : -1;
+          // Runner bots may smoke-screen away from torpedoes
+          if (bot.path === 'runner' && bot.abilityCooldown <= 0 && rng.next() < 0.55) {
+            input.useAbility = true;
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  // 2. Periodic strategic decision
+  bot.aiTimer -= dt;
+  if (bot.aiTimer <= 0) {
+    bot.aiTimer = rng.range(0.32, 0.72);
+    pickBotGoal(world, bot, hpRatio, rng);
+  }
+
+  const target =
+    bot.aiTargetId !== null
+      ? world.ships.find((s) => s.id === bot.aiTargetId && s.alive && s.sinking === 0)
+      : undefined;
+
+  let desiredAngle = bot.angle;
+  let desiredThrust = 0.85;
+
+  // Dodge overrides heading temporarily
+  if (bot.aiDodgeTimer > 0) {
+    desiredAngle = bot.angle + bot.aiDodgeDir * 1.25;
+    desiredThrust = 1;
+  } else if (bot.aiState === 'flee') {
+    // Seek repair planks first, otherwise flee away from target
+    const repair = findNearestLoot(world, bot, 'repair', 520);
+    if (repair) {
+      const { dx, dy } = distWrapped(bot.x, bot.y, repair.x, repair.y);
+      desiredAngle = Math.atan2(dy, dx);
+    } else if (target) {
+      const { dx, dy } = distWrapped(bot.x, bot.y, target.x, target.y);
+      desiredAngle = Math.atan2(-dy, -dx);
+    }
+    desiredThrust = 1;
+    // Runner smokes to escape; Ironclad braces if cornered
+    if (bot.abilityCooldown <= 0 && (bot.path === 'runner' || (bot.path === 'ironclad' && hpRatio < 0.35))) {
+      input.useAbility = true;
+    }
+  } else if (bot.aiState === 'fight' && target) {
+    const { dx, dy, d } = distWrapped(bot.x, bot.y, target.x, target.y);
+    if (isObscuredByFogOrSmoke(world, target, d)) {
+      bot.aiState = 'loot';
+      bot.aiTargetId = null;
+    } else {
+      const toTarget = Math.atan2(dy, dx);
+      const wantsRam =
+        (bot.path === 'ironclad' || bot.personality === 'ironram') &&
+        (bot.tier >= target.tier || bot.braceTimer > 0) &&
+        d < 340;
+
+      if (wantsRam) {
+        // Charge straight at target bow!
+        desiredAngle = toTarget;
+        desiredThrust = 1;
+        if (bot.path === 'ironclad' && bot.abilityCooldown <= 0 && d < 240) {
+          input.useAbility = true;
+        }
+      } else {
+        const idealDist =
+          bot.path === 'runner' || bot.personality === 'skirmisher'
+            ? 250 + bot.tier * 18
+            : 185 + bot.tier * 22;
+        if (d > idealDist + 85) {
+          desiredAngle = toTarget;
+          desiredThrust = 1;
+        } else {
+          // Circle to bring loaded broadside to bear (favor side that is loaded!)
+          const preferStarboard = bot.starReload <= bot.portReload;
+          const orbitSign = preferStarboard ? -1 : 1;
+          const offset = d < idealDist - 45 ? 1.85 : 1.38;
+          desiredAngle = toTarget + orbitSign * offset;
+          desiredThrust = 0.88;
+        }
+      }
+
+      // Gunner pops Chain Shot when lined up for a broadside
+      if (bot.path === 'gunner' && bot.abilityCooldown <= 0 && d < stats.cannonRange * 0.92 && !bot.chainShotReady) {
+        input.useAbility = true;
+      }
+
+      // Broadside charging & firing logic
+      const rel = angleDiff(bot.angle, toTarget);
+      const portReady = bot.portReload <= 0;
+      const starReady = bot.starReload <= 0;
+      const inPortArc = Math.abs(angleDiff(rel, -Math.PI / 2)) < 0.48;
+      const inStarArc = Math.abs(angleDiff(rel, Math.PI / 2)) < 0.48;
+
+      if (bot.aiHoldSide !== 'none') {
+        bot.aiHoldTime += dt;
+        const wantCharge = 0.25 + skill * 0.48;
+        const stillInArc = bot.aiHoldSide === 'port' ? inPortArc : inStarArc;
+        if (bot.aiHoldTime < wantCharge && stillInArc && d < stats.cannonRange * 1.15) {
+          if (bot.aiHoldSide === 'port') input.holdPort = true;
+          else input.holdStarboard = true;
+        } else {
+          // Release charge -> sim fires on release!
+          bot.aiHoldSide = 'none';
+          bot.aiHoldTime = 0;
+        }
+      } else if (d < stats.cannonRange * 1.05) {
+        if (portReady && inPortArc) {
+          if (skill > 0.55 && d > 170) {
+            bot.aiHoldSide = 'port';
+            bot.aiHoldTime = 0;
+            input.holdPort = true;
+          } else {
+            input.firePort = true;
+          }
+        } else if (starReady && inStarArc) {
+          if (skill > 0.55 && d > 170) {
+            bot.aiHoldSide = 'starboard';
+            bot.aiHoldTime = 0;
+            input.holdStarboard = true;
+          } else {
+            input.fireStarboard = true;
+          }
+        }
+      }
+
+      // Torpedo lead shot
+      if (bot.torpedoCharges > 0 && bot.torpedoFireCd <= 0 && d < 480 && d > 85) {
+        const travelT = d / stats.torpedoSpeed;
+        const leadX = target.x + target.vx * travelT * (0.45 + skill * 0.45);
+        const leadY = target.y + target.vy * travelT * (0.45 + skill * 0.45);
+        const leadAng = Math.atan2(wrapDelta(leadY - bot.y, WORLD_SIZE), wrapDelta(leadX - bot.x, WORLD_SIZE));
+        if (Math.abs(angleDiff(bot.angle, leadAng)) < 0.16) {
+          input.fireTorpedo = true;
+        }
+      }
+    }
+  } else {
+    // Loot or Roam — look for high-value loot or ride favorable riptide current
+    const wantKind = hpRatio < 0.65 ? 'repair' : undefined;
+    const loot = findNearestLoot(world, bot, wantKind, 620) ?? findNearestLoot(world, bot, undefined, 780);
+    if (loot) {
+      const { dx, dy } = distWrapped(bot.x, bot.y, loot.x, loot.y);
+      desiredAngle = Math.atan2(dy, dx);
+      desiredThrust = 0.92;
+    } else {
+      // Gently ride current if inside one, otherwise meander
+      const cur = sampleCurrent(world.currents, bot.x, bot.y);
+      if (cur.inCurrent) {
+        desiredAngle = cur.tangentAngle;
+      } else {
+        desiredAngle = bot.angle + Math.sin(world.time * 0.55 + bot.id) * 0.45;
+      }
+      desiredThrust = 0.78;
+    }
+  }
+
+  // 3. Island & whirlpool eye avoidance
+  const lookAhead = bot.radius + 98;
+  const fx = bot.x + Math.cos(bot.angle) * lookAhead;
+  const fy = bot.y + Math.sin(bot.angle) * lookAhead;
+  for (const isl of world.islands) {
+    const { dx, dy, d } = distWrapped(isl.x, isl.y, fx, fy);
+    if (d < isl.radius + bot.radius + 36) {
+      desiredAngle = Math.atan2(dy, dx);
+      desiredThrust = 0.78;
+      break;
+    }
+  }
+  if (world.activeEvent?.kind === 'whirlpool') {
+    const { dx, dy, d } = distWrapped(world.activeEvent.x, world.activeEvent.y, bot.x, bot.y);
+    if (d < world.activeEvent.radius * 0.68) {
+      // Slingshot tangent outward!
+      desiredAngle = Math.atan2(dy, dx) + 0.55;
+      desiredThrust = 1;
+    }
+  }
+
+  const diff = angleDiff(bot.angle, desiredAngle);
+  input.turn = clamp(diff * 2.1, -1, 1);
+  input.thrust = desiredThrust;
+  return input;
+}
+
+function computeGalleonInput(world: WorldState, galleon: ShipState): InputState {
+  const input = emptyInput();
+  // Sail a grand stately loop around the chart avoiding islands
+  let desiredAngle = galleon.angle + 0.14;
+  for (const isl of world.islands) {
+    const { dx, dy, d } = distWrapped(isl.x, isl.y, galleon.x, galleon.y);
+    if (d < isl.radius + galleon.radius + 110) {
+      desiredAngle = Math.atan2(dy, dx);
+      break;
+    }
+  }
+  input.turn = clamp(angleDiff(galleon.angle, desiredAngle) * 1.4, -0.7, 0.7);
+  input.thrust = 0.58;
+
+  // Fire defensive broadsides at any attacker within range
+  for (const s of world.ships) {
+    if (s.id === galleon.id || !s.alive || s.sinking > 0) continue;
+    const { dx, dy, d } = distWrapped(galleon.x, galleon.y, s.x, s.y);
+    if (d > 460 || isObscuredByFogOrSmoke(world, s, d)) continue;
+    const rel = angleDiff(galleon.angle, Math.atan2(dy, dx));
+    if (galleon.portReload <= 0 && Math.abs(angleDiff(rel, -Math.PI / 2)) < 0.5) {
+      input.firePort = true;
+    }
+    if (galleon.starReload <= 0 && Math.abs(angleDiff(rel, Math.PI / 2)) < 0.5) {
+      input.fireStarboard = true;
+    }
+  }
+  return input;
+}
+
+function findNearestLoot(
+  world: WorldState,
+  bot: ShipState,
+  preferredKind: string | undefined,
+  maxDist: number,
+) {
+  let best = null;
+  let bestD = maxDist;
+  for (const l of world.loot) {
     if (!l.alive) continue;
-    const { d } = wrapDist(ship.x, ship.y, l.x, l.y, WORLD_SIZE);
+    if (preferredKind && l.kind !== preferredKind) continue;
+    const { d } = distWrapped(bot.x, bot.y, l.x, l.y);
     if (d < bestD) {
       bestD = d;
       best = l;
@@ -48,246 +308,92 @@ function nearestLoot(ship: ShipState, loot: Loot[]): Loot | null {
   return best;
 }
 
-function threatScore(self: ShipState, other: ShipState): number {
-  const { d } = wrapDist(self.x, self.y, other.x, other.y, WORLD_SIZE);
-  if (d > 900) return -Infinity;
-  const power = other.score + other.hull * 0.5 + other.tier * 40;
-  const mine = self.score + self.hull * 0.5 + self.tier * 40;
-  return power - mine - d * 0.05;
+function pickBotGoal(world: WorldState, bot: ShipState, hpRatio: number, rng: Rng): void {
+  const aggro =
+    bot.personality === 'raider' || bot.personality === 'ironram' || bot.personality === 'bountyhunter'
+      ? 680
+      : bot.personality === 'hunter' || bot.personality === 'skirmisher'
+        ? 560
+        : 380;
+
+  // Low hull -> flee from threats!
+  if (hpRatio < 0.34) {
+    const threat = findBestTarget(world, bot, 520, true);
+    if (threat) {
+      bot.aiState = 'flee';
+      bot.aiTargetId = threat.id;
+      return;
+    }
+  }
+
+  // Event Treasure Galleon attraction!
+  if (world.activeEvent?.kind === 'galleon' && world.activeEvent.galleonShipId !== null && hpRatio > 0.52) {
+    const g = world.ships.find((s) => s.id === world.activeEvent!.galleonShipId && s.alive);
+    if (g) {
+      const { d } = distWrapped(bot.x, bot.y, g.x, g.y);
+      if (d < 980 && (bot.personality === 'bountyhunter' || bot.personality === 'raider' || rng.next() < 0.45)) {
+        bot.aiState = 'fight';
+        bot.aiTargetId = g.id;
+        return;
+      }
+    }
+  }
+
+  const target = findBestTarget(world, bot, aggro, false);
+  if (target) {
+    // Outmatched check: much weaker ship flees from a huge ship unless ironram/bountyhunter
+    if (target.tier - bot.tier >= 2 && hpRatio < 0.72 && bot.personality !== 'bountyhunter') {
+      bot.aiState = 'flee';
+      bot.aiTargetId = target.id;
+      return;
+    }
+    bot.aiState = 'fight';
+    bot.aiTargetId = target.id;
+    return;
+  }
+
+  bot.aiState = 'loot';
+  bot.aiTargetId = null;
 }
 
-function pickTarget(self: ShipState, ships: ShipState[], personality: string, rng: Rng): ShipState | null {
+function findBestTarget(
+  world: WorldState,
+  bot: ShipState,
+  maxRange: number,
+  nearestOnly: boolean,
+): ShipState | null {
   let best: ShipState | null = null;
   let bestScore = -Infinity;
-  for (const o of ships) {
-    if (!o.alive || o.id === self.id || o.sinking > 0) continue;
-    const { d } = wrapDist(self.x, self.y, o.x, o.y, WORLD_SIZE);
-    if (d > 1100) continue;
-    let s = 0;
-    if (personality === 'hunter') {
-      s = 200 - d * 0.15 + (o.score < self.score ? 80 : -40) + (1 - o.hull / o.maxHull) * 60;
-    } else if (personality === 'trader') {
-      // Prefer weaker, closer targets; avoid strong ships
-      s = 100 - d * 0.2 + (self.score - o.score) * 0.4 - (o.tier > self.tier ? 120 : 0);
-    } else {
-      // scavenger — poke wounded / distracted
-      s = 150 - d * 0.12 + (1 - o.hull / o.maxHull) * 140 - o.tier * 10;
+
+  for (const s of world.ships) {
+    if (s.id === bot.id || !s.alive || s.sinking > 0) continue;
+    const { d } = distWrapped(bot.x, bot.y, s.x, s.y);
+    const range = s.isBounty && bot.personality === 'bountyhunter' ? maxRange * 1.45 : maxRange;
+    if (d > range) continue;
+    if (isObscuredByFogOrSmoke(world, s, d)) continue;
+
+    if (nearestOnly) {
+      const sc = -d;
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = s;
+      }
+      continue;
     }
-    s += (rng() - 0.5) * 20;
-    if (s > bestScore) {
-      bestScore = s;
-      best = o;
+
+    let sc = -d;
+    // Prioritize bounty leader!
+    if (s.isBounty) sc += bot.personality === 'bountyhunter' ? 320 : 140;
+    // Prioritize wounded ships for hunters
+    const sHp = s.hull / Math.max(1, s.maxHull);
+    if (sHp < 0.55) sc += (1 - sHp) * (bot.personality === 'hunter' ? 240 : 110);
+    // Treasure Galleon jackpot
+    if (s.isEventGalleon) sc += 180;
+
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = s;
     }
   }
   return best;
-}
-
-function islandBlock(
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  islands: Island[],
-): boolean {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const len = Math.hypot(dx, dy) || 1;
-  const steps = Math.ceil(len / 40);
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    const x = ax + dx * t;
-    const y = ay + dy * t;
-    for (const isl of islands) {
-      if (Math.hypot(x - isl.x, y - isl.y) < isl.radius + 8) return true;
-    }
-  }
-  return false;
-}
-
-function leadShot(
-  self: ShipState,
-  target: ShipState,
-  projectileSpeed: number,
-): { x: number; y: number; t: number } {
-  const { dx, dy, d } = wrapDist(self.x, self.y, target.x, target.y, WORLD_SIZE);
-  const t = clamp(d / projectileSpeed, 0.05, 1.8);
-  return {
-    x: self.x + dx + target.vx * t,
-    y: self.y + dy + target.vy * t,
-    t,
-  };
-}
-
-function steerAwayFromIslands(ship: ShipState, islands: Island[], desired: number): number {
-  let ax = Math.cos(desired);
-  let ay = Math.sin(desired);
-  for (const isl of islands) {
-    const { dx, dy, d } = wrapDist(ship.x, ship.y, isl.x, isl.y, WORLD_SIZE);
-    const danger = isl.radius + ship.radius + 70;
-    if (d < danger) {
-      const push = (danger - d) / danger;
-      ax -= (dx / (d || 1)) * push * 2.2;
-      ay -= (dy / (d || 1)) * push * 2.2;
-    }
-  }
-  return headingTo(ax, ay);
-}
-
-/**
- * Produce an InputState for a bot ship. Pure-ish: uses external memory map for short-term goals.
- */
-export function thinkBot(world: WorldState, ship: ShipState, rng: Rng): InputState {
-  const input = emptyInput();
-  if (!ship.alive || ship.sinking > 0) return input;
-
-  const personality = ship.personality ?? 'scavenger';
-  const m = mem(ship);
-  const now = world.time;
-
-  // Low hull → flee
-  const hullFrac = ship.hull / ship.maxHull;
-  if (hullFrac < 0.35 || (personality === 'trader' && hullFrac < 0.55)) {
-    m.fleeUntil = Math.max(m.fleeUntil, now + 2.5);
-  }
-
-  // Threat scan
-  let worstThreat: ShipState | null = null;
-  let worst = -Infinity;
-  for (const o of world.ships) {
-    if (!o.alive || o.id === ship.id) continue;
-    const s = threatScore(ship, o);
-    if (s > worst) {
-      worst = s;
-      worstThreat = o;
-    }
-  }
-  if (worstThreat && worst > 40 && personality !== 'hunter') {
-    m.fleeUntil = Math.max(m.fleeUntil, now + 1.8);
-  }
-
-  const fleeing = now < m.fleeUntil;
-  let desiredAngle = ship.angle;
-  let wantThrust = 0.85;
-
-  if (fleeing && worstThreat) {
-    const { dx, dy } = wrapDist(ship.x, ship.y, worstThreat.x, worstThreat.y, WORLD_SIZE);
-    desiredAngle = headingTo(-dx, -dy);
-    wantThrust = 1;
-  } else {
-    if (now >= m.nextRetarget) {
-      m.nextRetarget = now + 0.6 + rng() * 0.8;
-      const t = pickTarget(ship, world.ships, personality, rng);
-      m.targetId = t?.id ?? null;
-    }
-
-    const target = world.ships.find((s) => s.id === m.targetId && s.alive) ?? null;
-    const loot = nearestLoot(ship, world.loot);
-
-    const preferLoot =
-      personality === 'trader' ||
-      personality === 'scavenger' ||
-      !target ||
-      ship.score < 120;
-
-    if (preferLoot && loot) {
-      const { dx, dy, d } = wrapDist(ship.x, ship.y, loot.x, loot.y, WORLD_SIZE);
-      desiredAngle = headingTo(dx, dy);
-      wantThrust = d > 40 ? 0.95 : 0.3;
-      // scavengers still take potshots
-      if (personality === 'scavenger' && target) {
-        maybeFire(ship, target, world, input, rng);
-      }
-    } else if (target) {
-      const lead = leadShot(ship, target, BASE_SHIP.cannonSpeed * 0.85);
-      const { dx, dy, d } = wrapDist(ship.x, ship.y, lead.x, lead.y, WORLD_SIZE);
-      const toTarget = headingTo(dx, dy);
-
-      // Broadside geometry: want target off the beam (±90°)
-      const portAlign = angleDiff(ship.angle - Math.PI / 2, toTarget);
-      const starAlign = angleDiff(ship.angle + Math.PI / 2, toTarget);
-      const usePort = Math.abs(portAlign) < Math.abs(starAlign);
-      const beamHeading = usePort ? toTarget + Math.PI / 2 : toTarget - Math.PI / 2;
-
-      if (d < 180) {
-        // Too close — create space while keeping broadside
-        desiredAngle = beamHeading + (usePort ? 0.4 : -0.4);
-        wantThrust = 0.7;
-      } else if (d > BASE_SHIP.cannonRange * 0.95) {
-        desiredAngle = toTarget;
-        wantThrust = 1;
-      } else {
-        desiredAngle = beamHeading;
-        wantThrust = personality === 'hunter' ? 0.75 : 0.55;
-      }
-
-      maybeFire(ship, target, world, input, rng);
-
-      // Torpedo when mostly bow-on and mid range
-      const bowErr = Math.abs(angleDiff(ship.angle, toTarget));
-      if (
-        ship.torpedoReload <= 0 &&
-        d > 140 &&
-        d < BASE_SHIP.torpedoRange * 0.9 &&
-        bowErr < 0.35 &&
-        !islandBlock(ship.x, ship.y, target.x, target.y, world.islands)
-      ) {
-        input.fireTorpedo = true;
-      }
-    } else {
-      m.wanderAngle += (rng() - 0.5) * 0.4;
-      desiredAngle = m.wanderAngle;
-      wantThrust = 0.55;
-    }
-  }
-
-  desiredAngle = steerAwayFromIslands(ship, world.islands, desiredAngle);
-
-  const err = angleDiff(ship.angle, desiredAngle);
-  input.turn = clamp(err * 1.8, -1, 1);
-  // Ease thrust when turning hard (weighty feel for bots too)
-  input.thrust = wantThrust * (1 - Math.min(0.45, Math.abs(err) * 0.35));
-
-  // Match player max speed awareness — don't overshoot into islands at full clip near edges of chase
-  const spd = Math.hypot(ship.vx, ship.vy);
-  if (spd > maxSpeedFor(ship) * 0.98) input.thrust *= 0.7;
-
-  return input;
-}
-
-function maybeFire(
-  ship: ShipState,
-  target: ShipState,
-  world: WorldState,
-  input: InputState,
-  rng: Rng,
-): void {
-  const lead = leadShot(ship, target, BASE_SHIP.cannonSpeed);
-  const { dx, dy, d } = wrapDist(ship.x, ship.y, lead.x, lead.y, WORLD_SIZE);
-  if (d > BASE_SHIP.cannonRange * 1.05) return;
-  if (islandBlock(ship.x, ship.y, lead.x, lead.y, world.islands)) return;
-
-  const toLead = headingTo(dx, dy);
-  const portErr = Math.abs(angleDiff(ship.angle - Math.PI / 2, toLead));
-  const starErr = Math.abs(angleDiff(ship.angle + Math.PI / 2, toLead));
-  const aimSlop = 0.28 + rng() * 0.08;
-
-  if (portErr < aimSlop && ship.portReload <= 0) {
-    // Don't waste if reload just finished and target is weak angle — still fire
-    if (portErr < starErr || ship.starReload > cannonReloadFor(ship) * 0.4) {
-      input.firePort = true;
-    }
-  }
-  if (starErr < aimSlop && ship.starReload <= 0) {
-    if (starErr <= portErr || ship.portReload > cannonReloadFor(ship) * 0.4) {
-      input.fireStarboard = true;
-    }
-  }
-
-  // Opportunistic torpedo for hunters
-  if (ship.personality === 'hunter' && ship.torpedoReload <= 0) {
-    const bowErr = Math.abs(angleDiff(ship.angle, toLead));
-    if (bowErr < 0.28 && d > 120 && d < BASE_SHIP.torpedoRange) {
-      input.fireTorpedo = rng() < 0.55;
-    }
-  }
 }

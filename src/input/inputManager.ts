@@ -11,6 +11,7 @@ export class InputManager {
   private portEdge = false;
   private starEdge = false;
   private torpedoEdge = false;
+  private abilityEdge = false;
   private touchThrust = 0;
   private touchTurn = 0;
   private touchPort = false;
@@ -18,6 +19,7 @@ export class InputManager {
   private touchTorpedo = false;
   private stickActive = false;
   usingTouch = false;
+  onPauseToggle: (() => void) | null = null;
   /** Optional override merged into each sample (playtest / debug). */
   injectOverride: Partial<InputState> | null = null;
 
@@ -28,6 +30,7 @@ export class InputManager {
     this.mouseSteer = localStorage.getItem(MOUSE_STEER_KEY) === '1';
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
     canvas.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     canvas.addEventListener('mousemove', this.onMouseMove);
@@ -42,16 +45,22 @@ export class InputManager {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Escape') {
+      this.onPauseToggle?.();
+      return;
+    }
+    if (isEditableTarget(e.target)) return;
     if (e.repeat) {
       this.keys.add(e.code);
       return;
     }
     this.keys.add(e.code);
-    if (e.code === 'KeyQ') this.portEdge = true;
-    if (e.code === 'KeyE') this.starEdge = true;
     if (e.code === 'Space' || e.code === 'KeyF') {
       e.preventDefault();
       this.torpedoEdge = true;
+    }
+    if (e.code === 'KeyR' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      this.abilityEdge = true;
     }
   };
 
@@ -59,10 +68,17 @@ export class InputManager {
     this.keys.delete(e.code);
   };
 
+  private onBlur = (): void => {
+    this.keys.clear();
+    this.mouseDown.clear();
+    this.portEdge = false;
+    this.starEdge = false;
+    this.torpedoEdge = false;
+    this.abilityEdge = false;
+  };
+
   private onMouseDown = (e: MouseEvent): void => {
     this.mouseDown.add(e.button);
-    if (e.button === 0) this.portEdge = true;
-    if (e.button === 2) this.starEdge = true;
   };
 
   private onMouseUp = (e: MouseEvent): void => {
@@ -82,12 +98,15 @@ export class InputManager {
     const btnPort = document.getElementById('btn-port');
     const btnStar = document.getElementById('btn-starboard');
     const btnTorp = document.getElementById('btn-torpedo');
+    const btnAbility = document.getElementById('btn-ability');
     const touchRoot = document.getElementById('touch-controls');
 
     const showTouch = () => {
       this.usingTouch = true;
-      touchRoot?.classList.remove('hidden');
-      touchRoot?.setAttribute('aria-hidden', 'false');
+      if (document.body.classList.contains('in-game')) {
+        touchRoot?.classList.remove('hidden');
+        touchRoot?.setAttribute('aria-hidden', 'false');
+      }
     };
 
     const setStick = (clientX: number, clientY: number): void => {
@@ -105,8 +124,7 @@ export class InputManager {
       }
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
       this.touchTurn = dx / max;
-      // forward is up on stick
-      this.touchThrust = clamp(-dy / max, -0.3, 1);
+      this.touchThrust = clamp(-dy / max, -0.35, 1);
     };
 
     const resetStick = (): void => {
@@ -155,19 +173,21 @@ export class InputManager {
       el?.addEventListener('pointercancel', () => set(false));
     };
 
-    hold(btnPort, (v) => (this.touchPort = v), () => (this.portEdge = true));
-    hold(btnStar, (v) => (this.touchStar = v), () => (this.starEdge = true));
+    // Port/Starboard support hold-to-charge, fire on release!
+    hold(btnPort, (v) => (this.touchPort = v));
+    hold(btnStar, (v) => (this.touchStar = v));
     hold(btnTorp, (v) => (this.touchTorpedo = v), () => (this.torpedoEdge = true));
-
-    window.addEventListener(
-      'touchstart',
-      () => {
+    btnAbility?.addEventListener(
+      'pointerdown',
+      (e) => {
         showTouch();
+        this.abilityEdge = true;
+        e.preventDefault();
       },
-      { once: true, passive: true },
+      { passive: false },
     );
 
-    // Auto-show on coarse pointers
+    window.addEventListener('touchstart', () => showTouch(), { once: true, passive: true });
     if (window.matchMedia('(pointer: coarse)').matches) showTouch();
   }
 
@@ -192,18 +212,26 @@ export class InputManager {
     input.aimX = world.x;
     input.aimY = world.y;
 
-    input.firePort = this.portEdge || this.touchPort;
-    input.fireStarboard = this.starEdge || this.touchStar;
+    input.holdPort = this.keys.has('KeyQ') || this.mouseDown.has(0) || this.touchPort;
+    input.holdStarboard = this.keys.has('KeyE') || this.mouseDown.has(2) || this.touchStar;
+    input.firePort = this.portEdge;
+    input.fireStarboard = this.starEdge;
     input.fireTorpedo = this.torpedoEdge || this.touchTorpedo;
+    input.useAbility = this.abilityEdge;
 
-    // Clear edges after sample
     this.portEdge = false;
     this.starEdge = false;
     this.torpedoEdge = false;
+    this.abilityEdge = false;
 
     if (this.injectOverride) return { ...input, ...this.injectOverride };
     return input;
   }
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
 }
 
 function clamp(v: number, lo: number, hi: number): number {

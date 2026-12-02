@@ -1,103 +1,471 @@
+import { TUTORIAL_KEY } from '../game/constants';
 import { botDisplayParts } from '../game/names';
-import { UPGRADE_BLURBS, UPGRADE_LABELS } from '../game/shipStats';
-import type { UpgradeKind, WorldState } from '../game/types';
+import {
+  ABILITY_NAMES,
+  computeStats,
+  PATH_INFOS,
+  shipClassTitle,
+  UPGRADE_BLURBS,
+  UPGRADE_LABELS,
+} from '../game/shipStats';
+import type { ShipPath, UpgradeKind, WorldState } from '../game/types';
+import type { ResolvedQuality } from '../render/quality';
 import { leaderboardEntries } from '../render/renderer';
 import { GAME_TITLE_VERSIONED } from '../version';
+
+const SETTINGS_ICON_SVG = `
+<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+  <circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+  <circle cx="10" cy="10" r="2.2" fill="currentColor"/>
+  <path d="M10 1.2v3M10 15.8v3M1.2 10h3M15.8 10h3M3.8 3.8l2.1 2.1M14.1 14.1l2.1 2.1M16.2 3.8l-2.1 2.1M5.9 14.1l-2.1 2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+</svg>
+`;
+
+const TUTORIAL_STEPS = [
+  'Ride glowing riptide channels for speed & sail with the wind compass.',
+  'Hold Q/E (or click / PORT & STBD) to charge tighter, longer broadsides.',
+  'Fire torpedoes with Space/F — rear stern hits deal massive crit damage!',
+  'Reach Tier 2 to charter a Ship Path & unlock your R/Shift ability.',
+];
 
 export class Hud {
   root: HTMLElement;
   private lb: HTMLElement;
   private bars: HTMLElement;
   private upgrade: HTMLElement;
-  private fpsEl: HTMLElement;
+  private fpsRow: HTMLElement;
+  private fpsText: HTMLElement;
+  private settingsBtn: HTMLButtonElement;
+  private feedEl: HTMLElement;
+  private bannerEl: HTMLElement;
+  private toastEl: HTMLElement;
+  private tutEl: HTMLElement;
+
   private onUpgrade: ((k: UpgradeKind) => void) | null = null;
+  private onPathChoose: ((p: Exclude<ShipPath, 'none'>) => void) | null = null;
+  private onSettingsOpen: (() => void) | null = null;
+
+  private lbExpanded = false;
+  private lastLbRender = 0;
+  private lastFeedKey = '';
+  private lastBannerId = -1;
+  private lastModalKey = '';
+  private toastTimer = 0;
+  private tutElapsed = 0;
+  private tutActive = false;
+
+  // Cached bar DOM nodes
+  private hullFill!: HTMLElement;
+  private portFill!: HTMLElement;
+  private starFill!: HTMLElement;
+  private torpPipsEl!: HTMLElement;
+  private abilityBlock!: HTMLElement;
+  private abilityLabel!: HTMLElement;
+  private abilityFill!: HTMLElement;
+  private metaEl!: HTMLElement;
+  private buffRow!: HTMLElement;
 
   constructor(root: HTMLElement) {
     this.root = root;
+
     this.lb = document.createElement('div');
     this.lb.className = 'hud-leaderboard chart-panel';
+    this.lb.setAttribute('role', 'button');
+    this.lb.setAttribute('aria-label', 'Toggle leaderboard size');
+    this.lb.addEventListener('click', () => {
+      if (this.isCompactScreen()) {
+        this.lbExpanded = !this.lbExpanded;
+        this.lastLbRender = 0;
+      }
+    });
+
     this.bars = document.createElement('div');
-    this.bars.className = 'hud-bars';
+    this.bars.className = 'hud-bars chart-panel';
+    this.bars.innerHTML = `
+      <div class="bar-top">
+        <span class="bar-label">Hull</span>
+        <span class="hud-meta"></span>
+      </div>
+      <div class="bar-track hull-track"><div class="bar-fill hull"></div></div>
+      <div class="bar-row">
+        <div class="bar-mini"><span>Port</span><div class="bar-track"><div class="bar-fill reload" data-bar="port"></div></div></div>
+        <div class="bar-mini"><span>Stbd</span><div class="bar-track"><div class="bar-fill reload" data-bar="star"></div></div></div>
+        <div class="bar-mini"><span>Torpedoes</span><div class="torp-pips" data-pips></div></div>
+      </div>
+      <div class="ability-strip hidden" data-ability>
+        <span class="ability-name"></span>
+        <div class="bar-track"><div class="bar-fill ability-fill"></div></div>
+      </div>
+      <div class="buff-row"></div>
+    `;
+    this.hullFill = this.bars.querySelector('.bar-fill.hull') as HTMLElement;
+    this.portFill = this.bars.querySelector('[data-bar="port"]') as HTMLElement;
+    this.starFill = this.bars.querySelector('[data-bar="star"]') as HTMLElement;
+    this.torpPipsEl = this.bars.querySelector('[data-pips]') as HTMLElement;
+    this.abilityBlock = this.bars.querySelector('[data-ability]') as HTMLElement;
+    this.abilityLabel = this.bars.querySelector('.ability-name') as HTMLElement;
+    this.abilityFill = this.bars.querySelector('.ability-fill') as HTMLElement;
+    this.metaEl = this.bars.querySelector('.hud-meta') as HTMLElement;
+    this.buffRow = this.bars.querySelector('.buff-row') as HTMLElement;
+
     this.upgrade = document.createElement('div');
     this.upgrade.className = 'upgrade-overlay hidden';
-    this.fpsEl = document.createElement('div');
-    this.fpsEl.className = 'hud-fps';
-    root.append(this.lb, this.bars, this.upgrade, this.fpsEl);
+
+    this.fpsRow = document.createElement('div');
+    this.fpsRow.className = 'hud-top-left';
+    this.settingsBtn = document.createElement('button');
+    this.settingsBtn.type = 'button';
+    this.settingsBtn.className = 'hud-settings-btn';
+    this.settingsBtn.title = 'Settings & Pause (Esc)';
+    this.settingsBtn.innerHTML = `${SETTINGS_ICON_SVG}<span class="settings-txt">Trim</span>`;
+    this.settingsBtn.addEventListener('click', () => this.onSettingsOpen?.());
+    this.fpsText = document.createElement('span');
+    this.fpsText.className = 'hud-fps';
+    this.fpsRow.append(this.settingsBtn, this.fpsText);
+
+    this.feedEl = document.createElement('div');
+    this.feedEl.className = 'sink-feed';
+
+    this.bannerEl = document.createElement('div');
+    this.bannerEl.className = 'callout-banner hidden';
+
+    this.toastEl = document.createElement('div');
+    this.toastEl.className = 'quality-toast chart-panel hidden';
+
+    this.tutEl = document.createElement('div');
+    this.tutEl.className = 'tutorial-tip chart-panel hidden';
+
+    root.append(
+      this.lb,
+      this.bars,
+      this.fpsRow,
+      this.feedEl,
+      this.bannerEl,
+      this.toastEl,
+      this.tutEl,
+      this.upgrade,
+    );
     this.hide();
+  }
+
+  private isCompactScreen(): boolean {
+    return window.innerWidth <= 760 || window.matchMedia('(pointer: coarse)').matches;
   }
 
   setUpgradeHandler(fn: (k: UpgradeKind) => void): void {
     this.onUpgrade = fn;
   }
 
+  setPathHandler(fn: (p: Exclude<ShipPath, 'none'>) => void): void {
+    this.onPathChoose = fn;
+  }
+
+  setSettingsHandler(fn: () => void): void {
+    this.onSettingsOpen = fn;
+  }
+
+  showToast(msg: string): void {
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.remove('hidden');
+    this.toastTimer = 4.2;
+  }
+
+  startTutorialIfNeeded(): void {
+    if (localStorage.getItem(TUTORIAL_KEY) === '1') {
+      this.tutActive = false;
+      this.tutEl.classList.add('hidden');
+      return;
+    }
+    this.tutActive = true;
+    this.tutElapsed = 0;
+    this.renderTutorial(0);
+  }
+
+  dismissTutorial(): void {
+    this.tutActive = false;
+    localStorage.setItem(TUTORIAL_KEY, '1');
+    this.tutEl.classList.add('hidden');
+  }
+
+  private renderTutorial(stepIdx: number): void {
+    const txt = TUTORIAL_STEPS[stepIdx];
+    if (!txt) {
+      this.dismissTutorial();
+      return;
+    }
+    this.tutEl.classList.remove('hidden');
+    this.tutEl.innerHTML = `
+      <span class="tut-step">${stepIdx + 1}/${TUTORIAL_STEPS.length}</span>
+      <span class="tut-text">${txt}</span>
+      <button type="button" class="tut-skip" aria-label="Dismiss tip">Skip</button>
+    `;
+    this.tutEl.querySelector('.tut-skip')?.addEventListener('click', () => this.dismissTutorial());
+  }
+
   show(): void {
     this.lb.classList.remove('hidden');
     this.bars.classList.remove('hidden');
+    this.fpsRow.classList.remove('hidden');
+    this.feedEl.classList.remove('hidden');
+    this.lastLbRender = 0;
+    this.lastModalKey = '';
   }
 
   hide(): void {
     this.lb.classList.add('hidden');
     this.bars.classList.add('hidden');
     this.upgrade.classList.add('hidden');
+    this.fpsRow.classList.add('hidden');
+    this.feedEl.classList.add('hidden');
+    this.bannerEl.classList.add('hidden');
+    this.tutEl.classList.add('hidden');
+    this.lastModalKey = '';
+    this.lastBannerId = -1;
   }
 
-  render(world: WorldState, fps: number): void {
+  render(world: WorldState, fps: number, dt: number, qualityEff: ResolvedQuality): void {
     const player = world.ships.find((s) => s.id === world.playerId);
-    const entries = leaderboardEntries(world, 8);
-    this.lb.innerHTML = `<div class="lb-title">Chart Rankings</div>${entries
-      .map((s, i) => {
-        const { base, isBot } = botDisplayParts(s.name);
-        const you = s.id === world.playerId ? ' you' : '';
-        return `<div class="lb-row${you}"><span class="lb-rank">${i + 1}</span><span class="lb-name">${escapeHtml(base)}${isBot ? '<span class="bot-tag"> [BOT]</span>' : ''}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
-      })
-      .join('')}`;
+    const now = performance.now();
 
+    // Auto-quality toast timer
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.toastEl.classList.add('hidden');
+    }
+
+    // First-run tooltip tutorial (~18s total, 4.5s per step)
+    if (this.tutActive) {
+      const prevStep = Math.floor(this.tutElapsed / 4.5);
+      this.tutElapsed += dt;
+      const nextStep = Math.floor(this.tutElapsed / 4.5);
+      if (nextStep !== prevStep) {
+        this.renderTutorial(nextStep);
+      }
+    }
+
+    // Leaderboard (throttled every 180ms)
+    if (now - this.lastLbRender > 180) {
+      this.lastLbRender = now;
+      const compact = this.isCompactScreen();
+      const collapsed = compact && !this.lbExpanded;
+      const allRanked = leaderboardEntries(world, 20);
+      const shown = allRanked.slice(0, collapsed ? 3 : 8);
+      const playerRank = allRanked.findIndex((s) => s.id === world.playerId);
+      const appendSelf = collapsed && playerRank >= 3 ? allRanked[playerRank] : null;
+
+      this.lb.classList.toggle('compact', compact);
+      this.lb.classList.toggle('expanded', compact && this.lbExpanded);
+      const toggleHint = compact ? `<span class="lb-toggle">${this.lbExpanded ? '▴' : '▾'}</span>` : '';
+
+      let rows = shown.map((s, i) => renderRow(s, i + 1, world.playerId)).join('');
+      if (appendSelf) {
+        rows += `<div class="lb-sep"></div>${renderRow(appendSelf, playerRank + 1, world.playerId)}`;
+      }
+      this.lb.innerHTML = `<div class="lb-title"><span>Chart Rankings</span>${toggleHint}</div>${rows}`;
+    }
+
+    // Player bars, torpedo pips, ability bar & touch button reload indicators
     if (player) {
-      const portPct = Math.max(0, 1 - player.portReload / Math.max(0.01, 1.35));
-      const starPct = Math.max(0, 1 - player.starReload / Math.max(0.01, 1.35));
-      const torpPct = Math.max(0, 1 - player.torpedoReload / Math.max(0.01, 4.2));
-      this.bars.innerHTML = `
-        <div class="bar-block">
-          <div class="bar-label">Hull</div>
-          <div class="bar-track"><div class="bar-fill hull" style="width:${(player.hull / player.maxHull) * 100}%"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-mini"><span>Port</span><div class="bar-track"><div class="bar-fill reload" style="width:${portPct * 100}%"></div></div></div>
-          <div class="bar-mini"><span>Starboard</span><div class="bar-track"><div class="bar-fill reload" style="width:${starPct * 100}%"></div></div></div>
-          <div class="bar-mini"><span>Torpedo</span><div class="bar-track"><div class="bar-fill torp" style="width:${torpPct * 100}%"></div></div></div>
-        </div>
-        <div class="hud-meta">Tier ${player.tier + 1} · Lv ${player.level} · ${Math.floor(player.score)} pts</div>
-      `;
+      const stats = computeStats(player);
+      const hullPct = Math.max(0, Math.min(1, player.hull / Math.max(1, player.maxHull)));
+      const portPct =
+        player.portCharge > 0
+          ? player.portCharge
+          : Math.max(0, Math.min(1, 1 - player.portReload / Math.max(0.01, player.reloadMax)));
+      const starPct =
+        player.starCharge > 0
+          ? player.starCharge
+          : Math.max(0, Math.min(1, 1 - player.starReload / Math.max(0.01, player.reloadMax)));
+
+      this.hullFill.style.width = `${(hullPct * 100).toFixed(1)}%`;
+      this.portFill.style.width = `${(portPct * 100).toFixed(1)}%`;
+      this.portFill.classList.toggle('charging', player.portCharge > 0);
+      this.starFill.style.width = `${(starPct * 100).toFixed(1)}%`;
+      this.starFill.classList.toggle('charging', player.starCharge > 0);
+
+      const cls = shipClassTitle(player.tier, player.path);
+      this.metaEl.textContent = `${cls} · ${Math.floor(player.score)} pts`;
+
+      // Torpedo pips (filled = ready, partial = regenerating)
+      const regenFrac =
+        player.torpedoCharges < player.torpedoMaxCharges
+          ? Math.min(1, player.torpedoRegenTimer / Math.max(0.01, stats.torpedoRegen))
+          : 0;
+      let pipsHtml = '';
+      for (let i = 0; i < player.torpedoMaxCharges; i++) {
+        if (i < player.torpedoCharges) {
+          pipsHtml += '<span class="torp-pip full"></span>';
+        } else if (i === player.torpedoCharges) {
+          pipsHtml += `<span class="torp-pip"><i style="width:${(regenFrac * 100).toFixed(0)}%"></i></span>`;
+        } else {
+          pipsHtml += '<span class="torp-pip"></span>';
+        }
+      }
+      this.torpPipsEl.innerHTML = pipsHtml;
+
+      // Path Ability bar & mobile ABILITY button
+      const abilBtn = document.getElementById('btn-ability');
+      if (player.path !== 'none') {
+        const abilPct = Math.max(0, Math.min(1, 1 - player.abilityCooldown / Math.max(0.1, player.abilityMaxCooldown)));
+        const abilName = ABILITY_NAMES[player.path];
+        this.abilityBlock.classList.remove('hidden');
+        this.abilityLabel.textContent =
+          player.abilityCooldown <= 0
+            ? `[R] ${abilName} READY`
+            : `${abilName} (${Math.ceil(player.abilityCooldown)}s)`;
+        this.abilityFill.style.width = `${(abilPct * 100).toFixed(1)}%`;
+        this.abilityFill.classList.toggle('ready', player.abilityCooldown <= 0);
+
+        if (abilBtn) {
+          abilBtn.classList.remove('hidden');
+          abilBtn.style.setProperty('--ready', abilPct.toFixed(3));
+          abilBtn.classList.toggle('ready', player.abilityCooldown <= 0);
+          const lbl = abilBtn.querySelector('.wpn-label');
+          if (lbl) lbl.textContent = abilName.toUpperCase();
+        }
+      } else {
+        this.abilityBlock.classList.add('hidden');
+        abilBtn?.classList.add('hidden');
+      }
+
+      // Active status buffs (powder, riptide, brace, smoke, chain shot, bounty)
+      const chips: string[] = [];
+      if (player.inCurrent) chips.push('<span class="buff-chip teal">RIPTIDE</span>');
+      if (player.powderTimer > 0) chips.push(`<span class="buff-chip rust">POWDER ${Math.ceil(player.powderTimer)}s</span>`);
+      if (player.braceTimer > 0) chips.push('<span class="buff-chip gold">BRACED</span>');
+      if (player.stealthTimer > 0) chips.push('<span class="buff-chip teal">SMOKE</span>');
+      if (player.chainShotReady) chips.push('<span class="buff-chip gold">CHAIN SHOT</span>');
+      if (player.slowTimer > 0) chips.push('<span class="buff-chip dark">SLOWED</span>');
+      if (player.isBounty) chips.push('<span class="buff-chip gold">★ BOUNTY</span>');
+      this.buffRow.innerHTML = chips.join('');
+
+      // Sync touch weapon buttons
+      setTouchReady('btn-port', portPct, player.portReload <= 0);
+      setTouchReady('btn-starboard', starPct, player.starReload <= 0);
+      const torpBtn = document.getElementById('btn-torpedo');
+      if (torpBtn) {
+        const tPct = player.torpedoCharges > 0 ? 1 : regenFrac;
+        torpBtn.style.setProperty('--ready', tPct.toFixed(3));
+        torpBtn.classList.toggle('ready', player.torpedoCharges > 0);
+        const lbl = torpBtn.querySelector('.wpn-label');
+        if (lbl) lbl.textContent = `▲ TORP (${player.torpedoCharges})`;
+      }
     }
 
-    if (world.pendingUpgradeFor === world.playerId && world.pendingUpgrades.length) {
-      this.upgrade.classList.remove('hidden');
-      this.upgrade.innerHTML = `
-        <div class="upgrade-card chart-panel">
-          <h2>Charts Favor You</h2>
-          <p class="upgrade-sub">Pick a shipwright's boon</p>
-          <div class="upgrade-choices">
-            ${world.pendingUpgrades
-              .map(
-                (k) =>
-                  `<button type="button" class="upgrade-btn" data-up="${k}"><strong>${UPGRADE_LABELS[k]}</strong><span>${UPGRADE_BLURBS[k]}</span></button>`,
-              )
-              .join('')}
-          </div>
-        </div>`;
-      this.upgrade.querySelectorAll('.upgrade-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const k = (btn as HTMLElement).dataset.up as UpgradeKind;
-          this.onUpgrade?.(k);
-          this.upgrade.classList.add('hidden');
+    // Sink Feed (up to 3 slips)
+    const feedKey = world.sinkFeed.map((e) => e.id).join(',');
+    if (feedKey !== this.lastFeedKey) {
+      this.lastFeedKey = feedKey;
+      this.feedEl.innerHTML = world.sinkFeed
+        .slice(0, 3)
+        .map(
+          (e) =>
+            `<div class="sink-item${e.isBounty ? ' bounty' : ''}${e.isPlayer ? ' mine' : ''}">${escapeHtml(e.text)}</div>`,
+        )
+        .join('');
+    }
+
+    // Hand-lettered Callout / Map Event Banner
+    const activeCallout = world.callouts[world.callouts.length - 1];
+    if (activeCallout) {
+      if (activeCallout.id !== this.lastBannerId) {
+        this.lastBannerId = activeCallout.id;
+        this.bannerEl.className = `callout-banner accent-${activeCallout.accent}`;
+        this.bannerEl.innerHTML = `
+          <div class="callout-title">${escapeHtml(activeCallout.title)}</div>
+          ${activeCallout.subtitle ? `<div class="callout-sub">${escapeHtml(activeCallout.subtitle)}</div>` : ''}
+        `;
+      }
+      this.bannerEl.style.opacity = String(Math.min(1, activeCallout.timeLeft * 1.4));
+    } else if (this.lastBannerId !== -1) {
+      this.lastBannerId = -1;
+      this.bannerEl.classList.add('hidden');
+    }
+
+    // Branching Ship Path Modal (priority over normal level upgrade)
+    if (world.pendingPathChoiceFor === world.playerId) {
+      const key = `path:${world.playerId}`;
+      if (key !== this.lastModalKey) {
+        this.lastModalKey = key;
+        this.upgrade.classList.remove('hidden');
+        this.upgrade.innerHTML = `
+          <div class="upgrade-card chart-panel path-card">
+            <h2>Charter Your Vessel</h2>
+            <p class="upgrade-sub">Choose your branching ship specialization & unique ability</p>
+            <div class="upgrade-choices path-choices">
+              ${PATH_INFOS.map(
+                (p) => `
+                  <button type="button" class="upgrade-btn path-btn" data-path="${p.id}">
+                    <strong>${p.name}</strong>
+                    <span class="path-line">${p.tagline}</span>
+                    <span class="path-traits">${p.traits}</span>
+                    <span class="path-abil"><em>Ability [R]: ${p.abilityName}</em> — ${p.abilityBlurb}</span>
+                  </button>`,
+              ).join('')}
+            </div>
+          </div>`;
+        this.upgrade.querySelectorAll('.path-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const p = (btn as HTMLElement).dataset.path as Exclude<ShipPath, 'none'>;
+            this.onPathChoose?.(p);
+            this.upgrade.classList.add('hidden');
+            this.lastModalKey = '';
+          });
         });
-      });
-    } else {
+      }
+    } else if (world.pendingUpgradeFor === world.playerId && world.pendingUpgrades.length) {
+      const key = `up:${player?.level ?? 0}:${world.pendingUpgrades.join(',')}`;
+      if (key !== this.lastModalKey) {
+        this.lastModalKey = key;
+        this.upgrade.classList.remove('hidden');
+        this.upgrade.innerHTML = `
+          <div class="upgrade-card chart-panel">
+            <h2>Charts Favor You</h2>
+            <p class="upgrade-sub">Pick a shipwright’s boon</p>
+            <div class="upgrade-choices">
+              ${world.pendingUpgrades
+                .map(
+                  (k) =>
+                    `<button type="button" class="upgrade-btn" data-up="${k}"><strong>${UPGRADE_LABELS[k]}</strong><span>${UPGRADE_BLURBS[k]}</span></button>`,
+                )
+                .join('')}
+            </div>
+          </div>`;
+        this.upgrade.querySelectorAll('.upgrade-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const k = (btn as HTMLElement).dataset.up as UpgradeKind;
+            this.onUpgrade?.(k);
+            this.upgrade.classList.add('hidden');
+            this.lastModalKey = '';
+          });
+        });
+      }
+    } else if (this.lastModalKey) {
       this.upgrade.classList.add('hidden');
+      this.lastModalKey = '';
     }
 
-    this.fpsEl.textContent = `${fps} fps · ${GAME_TITLE_VERSIONED}`;
+    const qTag = qualityEff === 'high' ? 'High' : 'Low';
+    this.fpsText.textContent = `${fps} fps · ${qTag} · ${GAME_TITLE_VERSIONED}`;
   }
+}
+
+function renderRow(
+  s: { id: number; name: string; score: number; isBounty?: boolean },
+  rank: number,
+  playerId: number,
+): string {
+  const { base, isBot } = botDisplayParts(s.name);
+  const you = s.id === playerId ? ' you' : '';
+  const crown = s.isBounty ? '<span class="bounty-star">★ </span>' : '';
+  return `<div class="lb-row${you}"><span class="lb-rank">${rank}</span><span class="lb-name">${crown}${escapeHtml(base)}${isBot ? '<span class="bot-tag"> [BOT]</span>' : ''}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
+}
+
+function setTouchReady(id: string, pct: number, ready: boolean): void {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.style.setProperty('--ready', pct.toFixed(3));
+  el.classList.toggle('ready', ready);
 }
 
 function escapeHtml(s: string): string {

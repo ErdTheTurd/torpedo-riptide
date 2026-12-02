@@ -2,29 +2,55 @@ import { WORLD_SIZE } from '../game/constants';
 import { wrapDelta } from '../game/math';
 import type { Particle, ShipState, WorldState } from '../game/types';
 import { bumpShake, createCamera, updateCamera, type Camera } from './camera';
-import { P } from './palette';
-import { drawIsland, drawLoot, drawShip } from './shipArt';
-import { drawCompassRose, drawGulls, drawSeaBackground, drawWake } from './seaArt';
 import { inkStroke } from './handdrawn';
+import { P } from './palette';
+import { QualityController } from './quality';
+import {
+  drawCloudShadows,
+  drawEventEdgeIndicator,
+  drawGulls,
+  drawMapEventUnder,
+  drawObscuringClouds,
+  drawPaperGrainOverlay,
+  drawRiptideCurrents,
+  drawSeaBackground,
+  drawWake,
+  drawWindCompassRose,
+} from './seaArt';
+import { drawIsland, drawLoot, drawShip } from './shipArt';
+import { clearIslandSprites, warmStartupSprites } from './sprites';
 
 interface WakeTrail {
   shipId: number;
-  points: Array<{ x: number; y: number; age: number; width: number }>;
+  points: Array<{ x: number; y: number; age: number; width: number; angle: number; isPlayer: boolean }>;
+}
+
+interface FloatingPop {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+  scale: number;
 }
 
 export class Renderer {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   cam: Camera = createCamera();
+  quality: QualityController = new QualityController();
   wakes: WakeTrail[] = [];
+  pops: FloatingPop[] = [];
   reducedMotion = false;
   dpr = 1;
   w = 1;
   h = 1;
   fps = 60;
-  private fpsAccum = 0;
   private fpsFrames = 0;
   private lastFpsT = performance.now();
+  private lastWorldSeed = -1;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -35,10 +61,12 @@ export class Renderer {
     window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', (e) => {
       this.reducedMotion = e.matches;
     });
+    this.quality.onChange = () => this.resize();
+    warmStartupSprites();
   }
 
   resize(): void {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.quality.maxDpr);
     this.w = window.innerWidth;
     this.h = window.innerHeight;
     this.canvas.width = Math.floor(this.w * this.dpr);
@@ -49,10 +77,8 @@ export class Renderer {
   }
 
   worldFromScreen(sx: number, sy: number): { x: number; y: number } {
-    const shx = this.reducedMotion ? 0 : (Math.random() - 0.5) * this.cam.shake;
-    const shy = this.reducedMotion ? 0 : (Math.random() - 0.5) * this.cam.shake;
-    const cx = this.w / 2 + shx;
-    const cy = this.h / 2 + shy;
+    const cx = this.w / 2;
+    const cy = this.h / 2;
     return {
       x: this.cam.x + (sx - cx) / this.cam.zoom,
       y: this.cam.y + (sy - cy) / this.cam.zoom,
@@ -60,29 +86,98 @@ export class Renderer {
   }
 
   private updateWakes(world: WorldState, dt: number): void {
+    const maxPts = this.quality.isHigh ? 34 : 20;
     for (const ship of world.ships) {
       if (!ship.alive || ship.sinking > 0) continue;
       const spd = Math.hypot(ship.vx, ship.vy);
-      if (spd < 25) continue;
+      if (spd < 24) continue;
       let trail = this.wakes.find((w) => w.shipId === ship.id);
       if (!trail) {
         trail = { shipId: ship.id, points: [] };
         this.wakes.push(trail);
       }
-      const aft = ship.radius * 0.9;
-      trail.points.push({
-        x: ship.x - Math.cos(ship.angle) * aft,
-        y: ship.y - Math.sin(ship.angle) * aft,
-        age: 0,
-        width: 6 + ship.radius * 0.15 + spd * 0.02,
-      });
-      if (trail.points.length > 36) trail.points.shift();
+      const aft = ship.radius * 1.05;
+      const wx = ship.x - Math.cos(ship.angle) * aft;
+      const wy = ship.y - Math.sin(ship.angle) * aft;
+      const prev = trail.points[trail.points.length - 1];
+      if (prev && Math.hypot(wrapDelta(wx - prev.x, WORLD_SIZE), wrapDelta(wy - prev.y, WORLD_SIZE)) > 260) {
+        trail.points = [];
+      }
+      if (!prev || Math.hypot(wx - prev.x, wy - prev.y) > 9) {
+        trail.points.push({
+          x: wx,
+          y: wy,
+          age: 0,
+          width: ship.radius * 0.44 + spd * 0.025,
+          angle: ship.angle,
+          isPlayer: ship.id === world.playerId,
+        });
+        if (trail.points.length > maxPts) trail.points.shift();
+      }
     }
     for (const trail of this.wakes) {
       for (const p of trail.points) p.age += dt;
-      trail.points = trail.points.filter((p) => p.age < 1.4);
+      trail.points = trail.points.filter((p) => p.age < 1.55);
     }
     this.wakes = this.wakes.filter((t) => t.points.length > 0);
+  }
+
+  ingestStepEvents(world: WorldState): void {
+    const player = world.ships.find((s) => s.id === world.playerId);
+    for (const ev of world.events) {
+      if (ev.type === 'cannon_fire' && ev.shipId === world.playerId) {
+        const kickDir = player ? player.angle + (ev.side === 'port' ? Math.PI / 2 : -Math.PI / 2) : undefined;
+        bumpShake(this.cam, ev.heavy ? 4.4 : 2.8, this.reducedMotion, kickDir);
+      } else if (ev.type === 'torpedo_fire' && ev.shipId === world.playerId) {
+        const kickDir = player ? player.angle + Math.PI : undefined;
+        bumpShake(this.cam, 2.6, this.reducedMotion, kickDir);
+      } else if (ev.type === 'hit' || ev.type === 'ram') {
+        const involvesPlayer = ev.shipId === world.playerId || ev.attackerId === world.playerId;
+        if (involvesPlayer) {
+          const ang = player ? Math.atan2(player.y - ev.y, player.x - ev.x) : undefined;
+          bumpShake(this.cam, ev.heavy ? 7.8 : 4.2, this.reducedMotion, ang);
+        }
+        if (this.inView(ev.x, ev.y, 90) && ev.value) {
+          const txt = ev.label ? `${ev.label} -${ev.value}` : `-${ev.value}`;
+          this.pops.push({
+            x: ev.x,
+            y: ev.y - 12,
+            vy: -36,
+            text: txt,
+            color: ev.heavy ? P.mustardLight : P.rust,
+            life: ev.heavy ? 1.05 : 0.72,
+            maxLife: ev.heavy ? 1.05 : 0.72,
+            scale: ev.heavy ? 1.28 : 1.0,
+          });
+        }
+      } else if (ev.type === 'sink') {
+        if (ev.shipId === world.playerId || ev.attackerId === world.playerId || this.inView(ev.x, ev.y, 130)) {
+          bumpShake(this.cam, ev.heavy ? 8.2 : 6.2, this.reducedMotion);
+          this.pops.push({
+            x: ev.x,
+            y: ev.y - 18,
+            vy: -26,
+            text: 'SUNK!',
+            color: P.mustardLight,
+            life: 1.2,
+            maxLife: 1.2,
+            scale: 1.35,
+          });
+        }
+      } else if (ev.type === 'loot' && (ev.shipId === world.playerId || this.inView(ev.x, ev.y, 65))) {
+        this.pops.push({
+          x: ev.x,
+          y: ev.y - 8,
+          vy: -38,
+          text: ev.label ?? `+${ev.value ?? 10}`,
+          color: P.mustardLight,
+          life: 0.9,
+          maxLife: 0.9,
+          scale: ev.shipId === world.playerId ? 1.08 : 0.82,
+        });
+      }
+    }
+    if (this.pops.length > 30) this.pops.splice(0, this.pops.length - 30);
   }
 
   private inView(x: number, y: number, margin: number): boolean {
@@ -90,33 +185,78 @@ export class Renderer {
     const hh = this.h / this.cam.zoom / 2 + margin;
     const dx = Math.abs(wrapDelta(x - this.cam.x, WORLD_SIZE));
     const dy = Math.abs(wrapDelta(y - this.cam.y, WORLD_SIZE));
-    // For wrapped worlds, draw near copies — simple cull on delta
     return dx < hw && dy < hh;
   }
 
-  render(world: WorldState, dt: number): void {
+  /** Entities copied with positions unwrapped next to the camera so seam-crossing objects draw on screen. */
+  private viewOf(simWorld: WorldState): WorldState {
+    const near = <T extends { x: number; y: number }>(list: T[]): T[] =>
+      list.map((o) => ({ ...o, x: this.unwrapX(o.x), y: this.unwrapY(o.y) }));
+    return {
+      ...simWorld,
+      ships: near(simWorld.ships),
+      islands: near(simWorld.islands),
+      loot: near(simWorld.loot),
+      torpedoes: near(simWorld.torpedoes),
+      cannonballs: near(simWorld.cannonballs),
+      particles: near(simWorld.particles),
+      smokeClouds: near(simWorld.smokeClouds),
+      activeEvent: simWorld.activeEvent
+        ? {
+            ...simWorld.activeEvent,
+            x: this.unwrapX(simWorld.activeEvent.x),
+            y: this.unwrapY(simWorld.activeEvent.y),
+          }
+        : null,
+    };
+  }
+
+  private unwrapX(x: number): number {
+    return this.cam.x + wrapDelta(x - this.cam.x, WORLD_SIZE);
+  }
+
+  private unwrapY(y: number): number {
+    return this.cam.y + wrapDelta(y - this.cam.y, WORLD_SIZE);
+  }
+
+  render(simWorld: WorldState, dt: number, activeGameplay = true): void {
+    if (simWorld.seed !== this.lastWorldSeed) {
+      this.lastWorldSeed = simWorld.seed;
+      clearIslandSprites();
+      this.wakes = [];
+      this.pops = [];
+      const player = simWorld.ships.find((s) => s.id === simWorld.playerId);
+      if (player) {
+        this.cam.x = player.x;
+        this.cam.y = player.y;
+      }
+    }
+
     const now = performance.now();
     this.fpsFrames++;
-    this.fpsAccum += dt;
     if (now - this.lastFpsT > 500) {
       this.fps = Math.round(this.fpsFrames / ((now - this.lastFpsT) / 1000));
       this.fpsFrames = 0;
       this.lastFpsT = now;
     }
+    this.quality.sampleFrame(this.fps, dt, activeGameplay);
 
-    const player = world.ships.find((s) => s.id === world.playerId);
-    updateCamera(this.cam, player, dt, this.reducedMotion);
+    const isHigh = this.quality.isHigh;
+    const player = simWorld.ships.find((s) => s.id === simWorld.playerId);
+    updateCamera(this.cam, player, dt, this.reducedMotion, this.w);
+    this.updateWakes(simWorld, dt);
+    const world = this.viewOf(simWorld);
 
-    for (const ev of world.events) {
-      if (ev.type === 'cannon_fire' || ev.type === 'hit') bumpShake(this.cam, 1.8, this.reducedMotion);
-      if (ev.type === 'sink') bumpShake(this.cam, 3.2, this.reducedMotion);
+    for (const pop of this.pops) {
+      pop.life -= dt;
+      pop.y += pop.vy * dt;
+      pop.vy *= 0.94;
     }
-
-    this.updateWakes(world, dt);
+    this.pops = this.pops.filter((p) => p.life > 0);
 
     const ctx = this.ctx;
-    const shx = this.reducedMotion ? 0 : (Math.random() - 0.5) * this.cam.shake;
-    const shy = this.reducedMotion ? 0 : (Math.random() - 0.5) * this.cam.shake;
+    const shx = this.reducedMotion ? 0 : (Math.random() - 0.5) * this.cam.shake + this.cam.kickX;
+    const shy = this.reducedMotion ? 0 : (Math.random() - 0.5) * this.cam.shake + this.cam.kickY;
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = P.seaDeep;
@@ -127,130 +267,326 @@ export class Renderer {
     ctx.scale(this.cam.zoom, this.cam.zoom);
     ctx.translate(-this.cam.x, -this.cam.y);
 
-    drawSeaBackground(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, world.time, this.reducedMotion);
+    // 1. Watercolor sea wash + grid + kelp/driftwood + rolling waves
+    drawSeaBackground(
+      ctx,
+      this.cam.x,
+      this.cam.y,
+      this.w,
+      this.h,
+      this.cam.zoom,
+      world.time,
+      this.reducedMotion,
+      isHigh,
+      world.wind.angle,
+    );
 
-    // Islands
+    // 2. Signature Riptide Current channels!
+    drawRiptideCurrents(
+      ctx,
+      world.currents,
+      this.cam.x,
+      this.cam.y,
+      this.w,
+      this.h,
+      this.cam.zoom,
+      world.time,
+      this.reducedMotion,
+      isHigh,
+    );
+
+    // 3. Whirlpool map event under ships
+    drawMapEventUnder(ctx, world.activeEvent, world.time, this.reducedMotion);
+
+    // 4. Hand-illustrated Islands + animated surf rings
     for (const isl of world.islands) {
-      if (!this.inView(isl.x, isl.y, isl.radius + 40)) continue;
-      drawIsland(ctx, isl.x, isl.y, isl.radius, isl.seed, isl.variant, world.time, this.reducedMotion);
+      if (!this.inView(isl.x, isl.y, isl.radius + 85)) continue;
+      drawIsland(ctx, isl, world.time, this.reducedMotion, isHigh);
     }
 
-    // Wakes under ships
-    for (const trail of this.wakes) drawWake(ctx, trail.points);
+    // 5. Spreading foam-ribbon wakes
+    for (const trail of this.wakes) {
+      drawWake(
+        ctx,
+        trail.points.map((p) => ({ ...p, x: this.unwrapX(p.x), y: this.unwrapY(p.y) })),
+        isHigh,
+      );
+    }
 
-    // Loot
+    // 6. Illustrated Loot pickups
     for (const loot of world.loot) {
-      if (!loot.alive || !this.inView(loot.x, loot.y, 30)) continue;
-      drawLoot(ctx, loot.x, loot.y, loot.kind, loot.bob, world.time);
+      if (!loot.alive || !this.inView(loot.x, loot.y, 44)) continue;
+      drawLoot(ctx, loot.x, loot.y, loot.kind, loot.bob, world.time, this.reducedMotion);
     }
 
-    // Torpedoes
+    // 7. Torpedoes with faint crisp wake line + copper warhead
     for (const tor of world.torpedoes) {
-      if (!this.inView(tor.x, tor.y, 40)) continue;
+      if (!this.inView(tor.x, tor.y, 55)) continue;
       ctx.save();
       ctx.translate(tor.x, tor.y);
       ctx.rotate(tor.angle);
-      inkStroke(ctx, P.ink, 1.4, 0.9);
-      ctx.fillStyle = P.inkSoft;
+      // Faint crisp wake line trailing behind
+      inkStroke(ctx, P.foam, 2.0, 0.56);
       ctx.beginPath();
-      ctx.moveTo(10, 0);
-      ctx.lineTo(-8, 3.5);
-      ctx.lineTo(-8, -3.5);
+      ctx.moveTo(-12, 0);
+      ctx.lineTo(-34 - Math.sin(tor.wakePhase) * 5, 0);
+      ctx.stroke();
+      inkStroke(ctx, P.foam, 1.0, 0.34);
+      ctx.beginPath();
+      ctx.moveTo(-12, -2);
+      ctx.lineTo(-26, -5.5);
+      ctx.moveTo(-12, 2);
+      ctx.lineTo(-26, 5.5);
+      ctx.stroke();
+
+      // Torpedo hull
+      ctx.fillStyle = P.ironDark;
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.quadraticCurveTo(6, 4.6, -10, 3.6);
+      ctx.lineTo(-12, 0);
+      ctx.lineTo(-10, -3.6);
+      ctx.quadraticCurveTo(6, -4.6, 14, 0);
       ctx.closePath();
       ctx.fill();
-      ctx.stroke();
-      // bubble shimmer
-      ctx.globalAlpha = 0.4;
-      ctx.strokeStyle = P.foam;
+      ctx.fillStyle = P.rust;
       ctx.beginPath();
-      ctx.arc(-12 - Math.sin(tor.wakePhase) * 2, 0, 3, 0, Math.PI * 2);
+      ctx.moveTo(14, 0);
+      ctx.quadraticCurveTo(8, 3.3, 4, 3.5);
+      ctx.lineTo(4, -3.5);
+      ctx.quadraticCurveTo(8, -3.3, 14, 0);
+      ctx.closePath();
+      ctx.fill();
+      inkStroke(ctx, P.ink, 1.5, 0.96);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Cannonballs with arc shadow
+    // 8. Cannonballs (including spinning Chain Shot twin-balls!)
     for (const ball of world.cannonballs) {
-      if (!this.inView(ball.x, ball.y, 30)) continue;
-      ctx.globalAlpha = 0.25;
+      if (!this.inView(ball.x, ball.y, 44)) continue;
+      ctx.globalAlpha = 0.28;
       ctx.fillStyle = P.ink;
       ctx.beginPath();
-      ctx.ellipse(ball.x, ball.y, 4 + ball.z * 0.05, 2, 0, 0, Math.PI * 2);
+      ctx.ellipse(ball.x, ball.y + 2, 4.8 + ball.z * 0.04, 2.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.fillStyle = P.ink;
-      ctx.beginPath();
-      ctx.arc(ball.x, ball.y - ball.z * 0.35, 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      const by = ball.y - ball.z * 0.4;
+
+      if (ball.chainShot) {
+        // Twin iron shot linked by spinning chain!
+        ctx.save();
+        ctx.translate(ball.x, by);
+        ctx.rotate(world.time * 18 + ball.id);
+        inkStroke(ctx, P.mustardLight, 1.8, 0.92);
+        ctx.beginPath();
+        ctx.moveTo(-5.5, 0);
+        ctx.lineTo(5.5, 0);
+        ctx.stroke();
+        ctx.fillStyle = P.ink;
+        ctx.beginPath();
+        ctx.arc(-5.5, 0, 3.3, 0, Math.PI * 2);
+        ctx.arc(5.5, 0, 3.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = P.ink;
+        ctx.beginPath();
+        ctx.arc(ball.x, by, ball.charged ? 5.2 : 4.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = ball.charged ? P.mustardLight : '#50646e';
+        ctx.beginPath();
+        ctx.arc(ball.x - 1.3, by - 1.3, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    // Ships sorted by y for simple depth
+    // 9. Ships sorted by y
     const ships = world.ships
       .filter((s) => s.alive || s.sinking > 0)
-      .filter((s) => this.inView(s.x, s.y, s.radius + 60))
+      .filter((s) => this.inView(s.x, s.y, s.radius * 2 + 100))
       .sort((a, b) => a.y - b.y);
     for (const ship of ships) {
-      drawShip(ctx, ship, world.time, this.reducedMotion, ship.id === world.playerId);
+      drawShip(ctx, ship, world.time, world.wind.angle, this.reducedMotion, isHigh, ship.id === world.playerId);
     }
 
-    // Particles
-    for (const p of world.particles) {
-      if (!this.inView(p.x, p.y, 20)) continue;
-      drawParticle(ctx, p);
+    // 10. Particles (Low mode thins secondary particles to keep locked 60fps!)
+    for (let i = 0; i < world.particles.length; i++) {
+      const p = world.particles[i]!;
+      if (!isHigh && (i & 1) === 1 && (p.kind === 'bubble' || p.kind === 'ember' || p.kind === 'droplet')) continue;
+      if (!this.inView(p.x, p.y, 48)) continue;
+      drawParticle(ctx, p, isHigh);
     }
 
-    drawGulls(ctx, world.time, this.cam.x, this.cam.y, this.reducedMotion);
+    // 11. Obscuring Clouds (Sea Fog Bank & Runner Smoke Screen) above ships
+    drawObscuringClouds(ctx, world.activeEvent, world.smokeClouds, world.time, this.reducedMotion);
+
+    // 12. Floating hand-lettered popups
+    for (const pop of this.pops) {
+      const a = Math.min(1, (pop.life / pop.maxLife) * 1.45);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.font = `700 ${Math.round(13.5 * pop.scale)}px Fondamento, serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3.8;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = P.ink;
+      ctx.strokeText(pop.text, pop.x, pop.y);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, pop.x, pop.y);
+      ctx.restore();
+    }
+
+    // 13. High-quality drifting cloud shadows & gulls flock
+    if (isHigh) {
+      drawCloudShadows(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, world.time, world.wind.angle, this.reducedMotion);
+    }
+    drawGulls(ctx, world.time, this.cam.x, this.cam.y, this.reducedMotion, isHigh);
 
     ctx.restore();
 
-    // Screen-space chart ornament (corner compass)
-    drawCompassRose(ctx, 52, this.h - 52, 28, 0.28);
+    // 14. Screen-space aged paper grain & chart vignette
+    drawPaperGrainOverlay(ctx, this.w, this.h, isHigh);
+
+    // 15. Off-screen edge indicators for Map Event & #1 Bounty Leader
+    if (activeGameplay) {
+      if (world.activeEvent) {
+        const ev = world.activeEvent;
+        const lbl = ev.kind === 'galleon' ? 'GALLEON' : ev.kind === 'whirlpool' ? 'MAELSTROM' : 'FOG BANK';
+        const col = ev.kind === 'galleon' ? P.mustardLight : ev.kind === 'whirlpool' ? P.rust : P.paper;
+        drawEventEdgeIndicator(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, ev.x, ev.y, lbl, col);
+      }
+      if (world.bountyShipId !== null && world.bountyShipId !== world.playerId) {
+        const bShip = world.ships.find((s) => s.id === world.bountyShipId && s.alive);
+        if (bShip) {
+          drawEventEdgeIndicator(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, bShip.x, bShip.y, '★ BOUNTY', P.mustardLight);
+        }
+      }
+    }
+
+    // 16. Live Wind Compass Rose (bottom-right on desktop; top-center-left on mobile)
+    if (activeGameplay) {
+      if (this.w >= 760) {
+        drawWindCompassRose(ctx, this.w - 48, this.h - 56, 26, world.wind);
+      } else {
+        drawWindCompassRose(ctx, this.w / 2, 34, 18, world.wind);
+      }
+    }
   }
 }
 
-function drawParticle(ctx: CanvasRenderingContext2D, p: Particle): void {
-  const t = p.life / p.maxLife;
-  ctx.globalAlpha = Math.max(0, t);
-  if (p.kind === 'splash' || p.kind === 'foam') {
-    inkStroke(ctx, P.foam, 1.2, t);
+function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, isHigh: boolean): void {
+  const t = Math.max(0, p.life / p.maxLife);
+  ctx.globalAlpha = t;
+
+  if (p.kind === 'plume') {
+    // Tall dramatic torpedo hit splash plume!
+    const h = p.size * (1.85 - t * 0.75);
+    const w = p.size * (0.65 + (1 - t) * 0.55);
+    ctx.fillStyle = P.foam;
+    ctx.globalAlpha = t * 0.85;
+    ctx.beginPath();
+    ctx.moveTo(p.x - w * 0.65, p.y + 4);
+    ctx.quadraticCurveTo(p.x - w * 0.45, p.y - h * 0.7, p.x, p.y - h);
+    ctx.quadraticCurveTo(p.x + w * 0.45, p.y - h * 0.7, p.x + w * 0.65, p.y + 4);
+    ctx.closePath();
+    ctx.fill();
+    inkStroke(ctx, P.ink, 1.5, t * 0.72);
+    ctx.stroke();
+  } else if (p.kind === 'swirl') {
+    const r = p.size * (0.6 + (1 - t) * 0.9);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate((1 - t) * 4.5);
+    inkStroke(ctx, P.foam, 2.2 * t + 0.6, t * 0.75);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 1.45);
+    ctx.stroke();
+    ctx.restore();
+  } else if (p.kind === 'debris') {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle + (1 - t) * 1.4);
+    ctx.fillStyle = P.deckPlank;
+    ctx.fillRect(-p.size * 0.6, -2.2, p.size * 1.2, 4.4);
+    inkStroke(ctx, P.ink, 1.2, t * 0.85);
+    ctx.strokeRect(-p.size * 0.6, -2.2, p.size * 1.2, 4.4);
+    ctx.restore();
+  } else if (p.kind === 'droplet') {
+    ctx.fillStyle = P.foam;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(1.4, p.size * t), 0, Math.PI * 2);
+    ctx.fill();
+    inkStroke(ctx, P.ink, 1.0, t * 0.8);
+    ctx.stroke();
+  } else if (p.kind === 'ember') {
+    ctx.fillStyle = t > 0.5 ? P.mustardLight : P.rust;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(1.3, p.size * t), 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 'ring') {
+    const rad = p.size * (1.5 - t * 0.9);
+    inkStroke(ctx, P.foam, 2 * t + 0.6, t * 0.78);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (p.kind === 'spark') {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle);
+    inkStroke(ctx, P.ink, 3, t * 0.7);
+    ctx.beginPath();
+    ctx.moveTo(-p.size, 0);
+    ctx.lineTo(p.size, 0);
+    ctx.stroke();
+    inkStroke(ctx, P.mustardLight, 1.8, t);
+    ctx.beginPath();
+    ctx.moveTo(-p.size, 0);
+    ctx.lineTo(p.size, 0);
+    ctx.stroke();
+    ctx.restore();
+  } else if (p.kind === 'splash' || p.kind === 'foam') {
+    inkStroke(ctx, P.foam, 1.5, t);
     ctx.beginPath();
     const rx = p.size * (1.3 - t * 0.25);
-    const ry = p.size * 0.4;
+    const ry = p.size * 0.45;
     ctx.moveTo(p.x - rx, p.y);
     ctx.quadraticCurveTo(p.x - rx * 0.3, p.y - ry - 2, p.x, p.y - ry * 0.2);
     ctx.quadraticCurveTo(p.x + rx * 0.3, p.y - ry - 1, p.x + rx, p.y);
     ctx.stroke();
-    // droplet ticks
-    ctx.beginPath();
-    ctx.moveTo(p.x - 3, p.y - ry);
-    ctx.lineTo(p.x - 3, p.y - ry - 4 * t);
-    ctx.moveTo(p.x + 4, p.y - ry * 0.7);
-    ctx.lineTo(p.x + 4, p.y - ry * 0.7 - 3 * t);
-    ctx.stroke();
   } else if (p.kind === 'smoke' || p.kind === 'muzzle') {
-    const s = p.size * (1.5 - t);
-    ctx.fillStyle = p.kind === 'muzzle' ? P.mustardLight : '#8f9c94';
+    const s = p.size * (1.6 - t * 0.85);
+    ctx.fillStyle = p.kind === 'muzzle' ? P.mustardLight : '#d7dfd4';
+    ctx.globalAlpha = t * (p.kind === 'muzzle' ? 0.92 : isHigh ? 0.62 : 0.48);
     ctx.beginPath();
-    ctx.moveTo(p.x + s * 0.6, p.y);
-    ctx.quadraticCurveTo(p.x + s * 0.2, p.y - s * 0.7, p.x - s * 0.3, p.y - s * 0.2);
-    ctx.quadraticCurveTo(p.x - s * 0.8, p.y + s * 0.3, p.x - s * 0.1, p.y + s * 0.55);
-    ctx.quadraticCurveTo(p.x + s * 0.5, p.y + s * 0.45, p.x + s * 0.6, p.y);
+    ctx.moveTo(p.x + s * 0.65, p.y);
+    ctx.quadraticCurveTo(p.x + s * 0.25, p.y - s * 0.75, p.x - s * 0.3, p.y - s * 0.25);
+    ctx.quadraticCurveTo(p.x - s * 0.85, p.y + s * 0.3, p.x - s * 0.1, p.y + s * 0.6);
+    ctx.quadraticCurveTo(p.x + s * 0.55, p.y + s * 0.48, p.x + s * 0.65, p.y);
     ctx.fill();
-    inkStroke(ctx, P.ink, 1, t * 0.45);
-    ctx.stroke();
+    if (isHigh) {
+      inkStroke(ctx, P.ink, 1.1, t * 0.45);
+      ctx.stroke();
+    }
   } else if (p.kind === 'bubble') {
-    inkStroke(ctx, P.foam, 1, t);
+    inkStroke(ctx, P.foam, 1.2, t * 0.85);
     ctx.beginPath();
-    ctx.arc(p.x, p.y, Math.max(1.2, p.size * t), 0.15, Math.PI * 2 - 0.4);
+    ctx.arc(p.x, p.y, Math.max(1.5, p.size * t), 0.15, Math.PI * 2 - 0.4);
     ctx.stroke();
   } else if (p.kind === 'splinter') {
     ctx.save();
     ctx.translate(p.x, p.y);
-    ctx.rotate(p.angle);
-    inkStroke(ctx, P.wood, 1.4, t);
+    ctx.rotate(p.angle + (1 - t) * 4);
+    inkStroke(ctx, P.ink, 3, t * 0.75);
     ctx.beginPath();
     ctx.moveTo(-p.size, 0);
-    ctx.lineTo(p.size, p.size * 0.15);
-    ctx.lineTo(p.size * 0.7, -p.size * 0.2);
+    ctx.lineTo(p.size, p.size * 0.18);
+    ctx.stroke();
+    inkStroke(ctx, P.deck, 1.8, t);
+    ctx.beginPath();
+    ctx.moveTo(-p.size, 0);
+    ctx.lineTo(p.size, p.size * 0.18);
     ctx.stroke();
     ctx.restore();
   }
@@ -259,7 +595,7 @@ function drawParticle(ctx: CanvasRenderingContext2D, p: Particle): void {
 
 export function leaderboardEntries(world: WorldState, limit = 8): ShipState[] {
   return [...world.ships]
-    .filter((s) => s.alive || s.sinking > 0)
+    .filter((s) => (s.alive || s.sinking > 0) && !s.isEventGalleon)
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 }
