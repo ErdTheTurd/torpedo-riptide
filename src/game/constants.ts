@@ -30,6 +30,14 @@ export const CHARGE_TIME = 0.82;
 export const BOUNTY_MIN_SCORE = 70;
 export const BOUNTY_BONUS = 150;
 
+/** Seconds of visible spawn protection; ends early if the ship fires. */
+export const SPAWN_INVULN = 4;
+/** Keep spawns ~1.5 desktop screens from other ships (world units, wrap-aware). */
+export const SPAWN_CLEAR_DIST = 1400;
+export const FIRST_SAIL_KEY = 'tr_first_sail_v1';
+export const PARTICLE_CAP_HIGH = 120;
+export const PARTICLE_CAP_LOW = 64;
+
 export const TIER_THRESHOLDS = [0, 110, 290, 560];
 export const LEVEL_STEP = 68;
 
@@ -37,3 +45,5 @@ export const NICK_KEY = 'tr_nickname_v1';
 export const MUTE_KEY = 'tr_muted_v1';
 export const MOUSE_STEER_KEY = 'tr_mouse_steer_v1';
 export const TUTORIAL_KEY = 'tr_tut_done_v1';
+/** Coins, owned & equipped cosmetics — local only, no accounts. */
+export const COSMETICS_KEY = 'tr_cosmetics_v1';

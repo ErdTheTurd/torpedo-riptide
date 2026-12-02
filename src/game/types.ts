@@ -106,12 +106,22 @@ export interface ShipState {
   hitMarkerHeavy: boolean;
   damageMarks: DamageMark[];
   colorSeed: number;
+  /** Visual-only cosmetics loadout (hull/sails/flag/trail/figurehead ids). */
+  cosmetics: {
+    hull: string | null;
+    sails: string | null;
+    flag: string | null;
+    trail: string | null;
+    figurehead: string | null;
+  };
   sailFill: number; // 0..1 visual billow
   heel: number; // -1..1 visual lean
   bobPhase: number;
   inCurrent: boolean;
   isBounty: boolean;
   invuln: number;
+  /** World time when this ship entered the sea. */
+  bornAt: number;
   alive: boolean;
   sinking: number; // 0 alive, >0..1 sinking progress
   lastHitBy: number | null;
@@ -288,6 +298,8 @@ export interface GameStats {
   score: number;
   highestTier: number;
   path: ShipPath;
+  /** True if the player held the #1 bounty at any point this run. */
+  heldBounty: boolean;
 }
 
 export interface WorldState {

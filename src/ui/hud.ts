@@ -257,9 +257,9 @@ export class Hud {
       this.lb.classList.toggle('expanded', compact && this.lbExpanded);
       const toggleHint = compact ? `<span class="lb-toggle">${this.lbExpanded ? '▴' : '▾'}</span>` : '';
 
-      let rows = shown.map((s, i) => renderRow(s, i + 1, world.playerId)).join('');
+      let rows = shown.map((s, i) => renderRow(s, i + 1, world.playerId, compact)).join('');
       if (appendSelf) {
-        rows += `<div class="lb-sep"></div>${renderRow(appendSelf, playerRank + 1, world.playerId)}`;
+        rows += `<div class="lb-sep"></div>${renderRow(appendSelf, playerRank + 1, world.playerId, compact)}`;
       }
       this.lb.innerHTML = `<div class="lb-title"><span>Chart Rankings</span>${toggleHint}</div>${rows}`;
     }
@@ -353,11 +353,12 @@ export class Hud {
     }
 
     // Sink Feed (up to 3 slips)
-    const feedKey = world.sinkFeed.map((e) => e.id).join(',');
+    const feedLimit = this.isCompactScreen() ? 2 : 3;
+    const feedKey = `${feedLimit}|${world.sinkFeed.map((e) => e.id).join(',')}`;
     if (feedKey !== this.lastFeedKey) {
       this.lastFeedKey = feedKey;
       this.feedEl.innerHTML = world.sinkFeed
-        .slice(0, 3)
+        .slice(0, feedLimit)
         .map(
           (e) =>
             `<div class="sink-item${e.isBounty ? ' bounty' : ''}${e.isPlayer ? ' mine' : ''}">${escapeHtml(e.text)}</div>`,
@@ -376,7 +377,7 @@ export class Hud {
           ${activeCallout.subtitle ? `<div class="callout-sub">${escapeHtml(activeCallout.subtitle)}</div>` : ''}
         `;
       }
-      this.bannerEl.style.opacity = String(Math.min(1, activeCallout.timeLeft * 1.4));
+      this.bannerEl.style.opacity = String(Math.min(1, activeCallout.timeLeft / 0.55));
     } else if (this.lastBannerId !== -1) {
       this.lastBannerId = -1;
       this.bannerEl.classList.add('hidden');
@@ -454,11 +455,15 @@ function renderRow(
   s: { id: number; name: string; score: number; isBounty?: boolean },
   rank: number,
   playerId: number,
+  compact = false,
 ): string {
   const { base, isBot } = botDisplayParts(s.name);
   const you = s.id === playerId ? ' you' : '';
   const crown = s.isBounty ? '<span class="bounty-star">★ </span>' : '';
-  return `<div class="lb-row${you}"><span class="lb-rank">${rank}</span><span class="lb-name">${crown}${escapeHtml(base)}${isBot ? '<span class="bot-tag"> [BOT]</span>' : ''}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
+  const chars = Array.from(base);
+  const shown = compact && chars.length > 11 ? `${chars.slice(0, 10).join('')}…` : base;
+  const bot = isBot ? '<span class="bot-tag"> [BOT]</span>' : '';
+  return `<div class="lb-row${you}"><span class="lb-rank">${rank}</span><span class="lb-name">${crown}${escapeHtml(shown)}${bot}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
 }
 
 function setTouchReady(id: string, pct: number, ready: boolean): void {

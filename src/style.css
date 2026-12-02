@@ -456,13 +456,13 @@ body {
   border-left-color: var(--rust);
 }
 
-/* Callout / Map Event Banner */
+/* Callout / Map Event Banner — centered so it never covers the hull panel */
 .callout-banner {
   position: absolute;
-  top: 14px;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
-  padding: 7px 18px;
+  transform: translate(-50%, -50%);
+  padding: 6px 14px;
   text-align: center;
   background: linear-gradient(155deg, rgba(232, 220, 196, 0.95), rgba(214, 196, 158, 0.96));
   border: 2px solid var(--ink);
@@ -470,18 +470,18 @@ body {
   border-radius: 3px;
   pointer-events: none;
   z-index: 14;
-  max-width: min(360px, 84vw);
+  max-width: min(300px, 78vw);
   animation: bannerPop 0.3s ease-out;
 }
 
 @keyframes bannerPop {
   from {
     opacity: 0;
-    transform: translate(-50%, -10px) scale(0.95);
+    transform: translate(-50%, -58%) scale(0.95);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translate(-50%, -50%) scale(1);
   }
 }
 
@@ -602,6 +602,7 @@ body {
 }
 
 .lb-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -849,10 +850,14 @@ body {
   .hud-leaderboard {
     top: 8px;
     right: 8px;
-    width: min(152px, 40vw);
-    font-size: 0.7rem;
-    padding: 5px 7px;
+    width: min(138px, 36vw);
+    font-size: 0.66rem;
+    padding: 5px 6px;
     box-shadow: 2px 3px 0 rgba(13, 43, 54, 0.25);
+  }
+
+  .lb-name .bot-tag {
+    display: none;
   }
 
   .lb-title {
@@ -885,23 +890,34 @@ body {
   }
 
   .sink-feed {
-    top: 76px;
-    left: 8px;
-    max-width: 50vw;
+    top: auto;
+    left: 50%;
+    bottom: 152px;
+    transform: translateX(-50%);
+    max-width: min(240px, 72vw);
+    align-items: center;
+    gap: 3px;
   }
 
   .sink-item {
-    font-size: 0.65rem;
-    padding: 2px 6px;
+    font-size: 0.62rem;
+    padding: 2px 7px;
+    max-width: 100%;
+    animation: sinkFade 5.5s ease-out forwards;
   }
 
   .callout-banner {
-    top: 66px;
-    padding: 5px 12px;
+    top: 50%;
+    padding: 4px 10px;
+    max-width: min(220px, 68vw);
   }
 
   .callout-title {
-    font-size: 0.92rem;
+    font-size: 0.78rem;
+  }
+
+  .callout-sub {
+    font-size: 0.62rem;
   }
 
   .tutorial-tip {
@@ -1063,30 +1079,56 @@ body {
 
 .weapon-buttons {
   position: absolute;
-  right: 10px;
-  bottom: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  right: 6px;
+  bottom: 18px;
+  width: 132px;
+  height: 148px;
   pointer-events: auto;
 }
 
 .wpn-btn {
-  position: relative;
+  position: absolute;
   overflow: hidden;
-  min-width: 108px;
-  min-height: 44px;
-  padding: 8px 11px;
+  min-width: 82px;
+  min-height: 34px;
+  padding: 5px 8px;
   border: 2.5px solid var(--ink);
   background: linear-gradient(155deg, rgba(232, 220, 196, 0.8), rgba(214, 196, 158, 0.86));
   color: var(--ink);
-  font-size: 0.86rem;
-  letter-spacing: 0.03em;
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
   border-radius: 7px 3px 8px 4px;
   box-shadow:
     inset 0 0 0 2px rgba(13, 43, 54, 0.14),
-    3px 3px 0 rgba(13, 43, 54, 0.45);
+    2px 2px 0 rgba(13, 43, 54, 0.45);
   transition: transform 60ms ease, box-shadow 60ms ease;
+}
+
+/* Arc the four fire buttons around the right thumb instead of a full-height column */
+#btn-ability {
+  right: 46px;
+  bottom: 112px;
+  transform: rotate(-10deg);
+}
+#btn-port {
+  right: 8px;
+  bottom: 78px;
+  transform: rotate(-3deg);
+}
+#btn-torpedo {
+  right: 0;
+  bottom: 38px;
+}
+#btn-starboard {
+  right: 22px;
+  bottom: 2px;
+  transform: rotate(8deg);
+}
+#btn-ability:active,
+#btn-port:active,
+#btn-torpedo:active,
+#btn-starboard:active {
+  transform: translate(1px, 1px);
 }
 
 .wpn-fill {
@@ -1134,12 +1176,322 @@ body {
 }
 
 .wpn-btn:active {
-  transform: translate(2px, 2px);
   box-shadow: 1px 1px 0 rgba(13, 43, 54, 0.45);
+  filter: brightness(0.96);
 }
 
 @media (min-width: 900px) and (pointer: fine) {
   #touch-controls.hidden {
     display: none !important;
+  }
+}
+
+
+/* Harbor coins + Shipwright shop */
+.menu-coins,
+.shop-coins {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 auto 10px;
+  padding: 4px 10px;
+  border: 2px solid var(--ink);
+  background: rgba(255, 255, 255, 0.28);
+  color: var(--ink);
+  font-size: 0.92rem;
+  border-radius: 3px;
+}
+
+.coin-mark {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: radial-gradient(circle at 35% 30%, var(--mustard-light), var(--mustard));
+  box-shadow: inset 0 0 0 1px rgba(13, 43, 54, 0.25);
+}
+
+.stats-list .coins-earned strong {
+  color: var(--rust);
+}
+
+.shop-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  background: rgba(13, 43, 54, 0.55);
+  z-index: 30;
+  pointer-events: auto;
+}
+
+.shop-overlay.hidden {
+  display: none !important;
+}
+
+.shop-sheet {
+  width: min(860px, 96vw);
+  max-height: min(92vh, 720px);
+}
+
+.shop-card {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(86vh, 680px);
+  overflow: hidden;
+}
+
+.shop-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.shop-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  font-weight: 400;
+}
+
+.shop-tag {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.shop-body {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.shop-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+#shop-preview {
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  aspect-ratio: 320 / 240;
+  display: block;
+  margin: 0 auto;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--sea);
+  touch-action: none;
+}
+
+.shop-preview-caption {
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.shop-browse {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.shop-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.shop-tab {
+  border: 2px solid var(--ink);
+  background: rgba(255, 255, 255, 0.3);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  padding: 4px 8px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.shop-tab.active {
+  background: rgba(196, 163, 90, 0.45);
+}
+
+.shop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+  max-height: min(38vh, 280px);
+  padding-right: 2px;
+}
+
+
+.shop-overlay,
+.shop-overlay button,
+.shop-overlay input,
+.shop-tag,
+.shop-tab,
+.shop-row,
+.shop-row-text,
+.shop-row-text em,
+.shop-row-badge,
+.shop-item-blurb,
+.shop-item-price,
+.shop-preview-caption,
+.shop-coins {
+  font-family: var(--font-body);
+}
+
+.shop-tab,
+.shop-item-name,
+.shop-title,
+.shop-row-text strong {
+  font-family: var(--font-display);
+}
+
+.shop-row {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  border: 2px solid rgba(13, 43, 54, 0.45);
+  background: rgba(255, 255, 255, 0.28);
+  color: var(--ink);
+  padding: 6px 8px;
+  border-radius: 2px;
+  cursor: pointer;
+  font-family: var(--font-body);
+}
+
+.shop-row.selected,
+.shop-row:hover {
+  border-color: var(--ink);
+  background: rgba(196, 163, 90, 0.28);
+}
+
+.shop-row.equipped {
+  box-shadow: inset 3px 0 0 var(--rust);
+}
+
+.shop-swatch {
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--ink);
+  border-radius: 2px;
+}
+
+.shop-row-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.shop-row-text strong {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shop-row-text em {
+  font-family: var(--font-body);
+  font-style: normal;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shop-row-badge {
+  font-family: var(--font-body);
+  font-size: 0.7rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.shop-detail {
+  border-top: 1px dashed rgba(13, 43, 54, 0.35);
+  padding-top: 8px;
+}
+
+.shop-item-name {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+}
+
+.shop-item-blurb {
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.shop-item-price {
+  font-family: var(--font-body);
+  margin-top: 2px;
+  font-size: 0.85rem;
+}
+
+.shop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.shop-close {
+  align-self: center;
+  min-width: 120px;
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .shop-sheet {
+    width: min(390px, 96vw);
+  }
+
+  .shop-card {
+    padding: 10px;
+  }
+
+  .shop-title {
+    font-size: 1.35rem;
+  }
+
+  .shop-body {
+    grid-template-columns: 1fr;
+  }
+
+  #shop-preview {
+    max-width: min(320px, 100%);
+  }
+
+  .shop-list {
+    max-height: 28vh;
+  }
+
+  .shop-tab {
+    font-size: 0.7rem;
+    padding: 3px 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shop-overlay,
+  .shop-sheet {
+    animation: none !important;
   }
 }

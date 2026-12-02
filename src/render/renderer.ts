@@ -1,3 +1,4 @@
+import { resolveCosmetics } from '../game/cosmetics';
 import { WORLD_SIZE } from '../game/constants';
 import { wrapDelta } from '../game/math';
 import type { Particle, ShipState, WorldState } from '../game/types';
@@ -10,6 +11,7 @@ import {
   drawEventEdgeIndicator,
   drawGulls,
   drawMapEventUnder,
+  drawInkSmokePuff,
   drawObscuringClouds,
   drawPaperGrainOverlay,
   drawRiptideCurrents,
@@ -22,7 +24,7 @@ import { clearIslandSprites, warmStartupSprites } from './sprites';
 
 interface WakeTrail {
   shipId: number;
-  points: Array<{ x: number; y: number; age: number; width: number; angle: number; isPlayer: boolean }>;
+  points: Array<{ x: number; y: number; age: number; width: number; angle: number; isPlayer: boolean; tint?: string | null }>;
 }
 
 interface FloatingPop {
@@ -104,6 +106,7 @@ export class Renderer {
         trail.points = [];
       }
       if (!prev || Math.hypot(wx - prev.x, wy - prev.y) > 9) {
+        const trailTint = resolveCosmetics(ship.cosmetics).trailTint;
         trail.points.push({
           x: wx,
           y: wy,
@@ -111,6 +114,7 @@ export class Renderer {
           width: ship.radius * 0.44 + spd * 0.025,
           angle: ship.angle,
           isPlayer: ship.id === world.playerId,
+          tint: trailTint,
         });
         if (trail.points.length > maxPts) trail.points.shift();
       }
@@ -253,6 +257,17 @@ export class Renderer {
       pop.vy *= 0.94;
     }
     this.pops = this.pops.filter((p) => p.life > 0);
+    // Keep floating hit/loot labels from stacking on top of each other
+    for (let i = 0; i < this.pops.length; i++) {
+      const a = this.pops[i]!;
+      for (let j = 0; j < i; j++) {
+        const b = this.pops[j]!;
+        if (Math.abs(a.x - b.x) < 54 && Math.abs(a.y - b.y) < 16) {
+          a.y -= 15;
+          break;
+        }
+      }
+    }
 
     const ctx = this.ctx;
     const shx = this.reducedMotion ? 0 : (Math.random() - 0.5) * this.cam.shake + this.cam.kickX;
@@ -401,25 +416,41 @@ export class Renderer {
       }
     }
 
-    // 9. Ships sorted by y
+    // 9. Ships sorted by y (labels deconflicted so they never stack near smoke/events)
     const ships = world.ships
       .filter((s) => s.alive || s.sinking > 0)
       .filter((s) => this.inView(s.x, s.y, s.radius * 2 + 100))
       .sort((a, b) => a.y - b.y);
+    const labelLift = resolveShipLabelLifts(ships);
     for (const ship of ships) {
-      drawShip(ctx, ship, world.time, world.wind.angle, this.reducedMotion, isHigh, ship.id === world.playerId);
+      drawShip(
+        ctx,
+        ship,
+        world.time,
+        world.wind.angle,
+        this.reducedMotion,
+        isHigh,
+        ship.id === world.playerId,
+        labelLift.get(ship.id) ?? 0,
+      );
     }
 
-    // 10. Particles (Low mode thins secondary particles to keep locked 60fps!)
-    for (let i = 0; i < world.particles.length; i++) {
+    // 10. Particles (budgeted; Low thins secondary kinds harder)
+    const particleBudget = isHigh ? 120 : 64;
+    let drawnParticles = 0;
+    for (let i = world.particles.length - 1; i >= 0; i--) {
+      if (drawnParticles >= particleBudget) break;
       const p = world.particles[i]!;
-      if (!isHigh && (i & 1) === 1 && (p.kind === 'bubble' || p.kind === 'ember' || p.kind === 'droplet')) continue;
+      if (!isHigh && (i & 1) === 1 && (p.kind === 'bubble' || p.kind === 'ember' || p.kind === 'droplet' || p.kind === 'foam')) {
+        continue;
+      }
       if (!this.inView(p.x, p.y, 48)) continue;
-      drawParticle(ctx, p, isHigh);
+      drawParticle(ctx, p, isHigh, this.reducedMotion);
+      drawnParticles++;
     }
 
     // 11. Obscuring Clouds (Sea Fog Bank & Runner Smoke Screen) above ships
-    drawObscuringClouds(ctx, world.activeEvent, world.smokeClouds, world.time, this.reducedMotion);
+    drawObscuringClouds(ctx, world.activeEvent, world.smokeClouds, world.time, this.reducedMotion, isHigh, world.playerId, world.ships);
 
     // 12. Floating hand-lettered popups
     for (const pop of this.pops) {
@@ -440,7 +471,11 @@ export class Renderer {
 
     // 13. High-quality drifting cloud shadows & gulls flock
     if (isHigh) {
+      if (isHigh && (world.tick & 1) === 0) {
       drawCloudShadows(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, world.time, world.wind.angle, this.reducedMotion);
+    } else if (!isHigh && (world.tick % 3) === 0) {
+      drawCloudShadows(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, world.time, world.wind.angle, this.reducedMotion);
+    }
     }
     drawGulls(ctx, world.time, this.cam.x, this.cam.y, this.reducedMotion, isHigh);
 
@@ -476,7 +511,7 @@ export class Renderer {
   }
 }
 
-function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, isHigh: boolean): void {
+function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, isHigh: boolean, reducedMotion: boolean): void {
   const t = Math.max(0, p.life / p.maxLife);
   ctx.globalAlpha = t;
 
@@ -555,20 +590,29 @@ function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, isHigh: boolea
     ctx.quadraticCurveTo(p.x - rx * 0.3, p.y - ry - 2, p.x, p.y - ry * 0.2);
     ctx.quadraticCurveTo(p.x + rx * 0.3, p.y - ry - 1, p.x + rx, p.y);
     ctx.stroke();
-  } else if (p.kind === 'smoke' || p.kind === 'muzzle') {
+  } else if (p.kind === 'muzzle') {
     const s = p.size * (1.6 - t * 0.85);
-    ctx.fillStyle = p.kind === 'muzzle' ? P.mustardLight : '#d7dfd4';
-    ctx.globalAlpha = t * (p.kind === 'muzzle' ? 0.92 : isHigh ? 0.62 : 0.48);
+    ctx.fillStyle = P.mustardLight;
+    ctx.globalAlpha = t * 0.92;
     ctx.beginPath();
     ctx.moveTo(p.x + s * 0.65, p.y);
     ctx.quadraticCurveTo(p.x + s * 0.25, p.y - s * 0.75, p.x - s * 0.3, p.y - s * 0.25);
     ctx.quadraticCurveTo(p.x - s * 0.85, p.y + s * 0.3, p.x - s * 0.1, p.y + s * 0.6);
     ctx.quadraticCurveTo(p.x + s * 0.55, p.y + s * 0.48, p.x + s * 0.65, p.y);
     ctx.fill();
-    if (isHigh) {
-      inkStroke(ctx, P.ink, 1.1, t * 0.45);
-      ctx.stroke();
-    }
+  } else if (p.kind === 'smoke') {
+    const grow = 1.15 + (1 - t) * 0.85;
+    drawInkSmokePuff(
+      ctx,
+      p.x,
+      p.y - (1 - t) * 10,
+      Math.max(4, p.size * grow * 0.55),
+      Math.floor(p.x * 3 + p.y * 5),
+      p.maxLife - p.life,
+      t * (isHigh ? 0.55 : 0.42),
+      isHigh,
+      reducedMotion,
+    );
   } else if (p.kind === 'bubble') {
     inkStroke(ctx, P.foam, 1.2, t * 0.85);
     ctx.beginPath();
@@ -591,6 +635,33 @@ function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, isHigh: boolea
     ctx.restore();
   }
   ctx.globalAlpha = 1;
+}
+
+
+function resolveShipLabelLifts(ships: ShipState[]): Map<number, number> {
+  const lifts = new Map<number, number>();
+  const slots: Array<{ id: number; x: number; y: number; w: number }> = [];
+  for (const ship of ships) {
+    const L = ship.radius * 1.44;
+    const y = ship.y - L * 0.88 - 18;
+    const w = Math.max(70, ship.radius * 3.2 + (ship.isBounty ? 18 : 0));
+    let lift = 0;
+    for (let guard = 0; guard < 6; guard++) {
+      const yy = y - lift;
+      let hit = false;
+      for (const s of slots) {
+        if (Math.abs(s.x - ship.x) < (s.w + w) * 0.5 && Math.abs(s.y - yy) < 22) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) break;
+      lift += 20;
+    }
+    lifts.set(ship.id, lift);
+    slots.push({ id: ship.id, x: ship.x, y: y - lift, w });
+  }
+  return lifts;
 }
 
 export function leaderboardEntries(world: WorldState, limit = 8): ShipState[] {

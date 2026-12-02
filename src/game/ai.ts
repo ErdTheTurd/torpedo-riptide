@@ -42,6 +42,20 @@ export function isObscuredByFogOrSmoke(world: WorldState, target: ShipState, vie
   return false;
 }
 
+/** 0 = brand-new / protected soft target, 1 = fair game. Scales hunt pressure in the first minute. */
+function preyPressure(world: WorldState, target: ShipState): number {
+  if (target.invuln > 0) return 0;
+  const age = Math.max(0, world.time - target.bornAt);
+  // Brand-new ships are ignored so spawn remains learnable even if protection ends early.
+  if (age < 22) return 0;
+  const ageFactor = Math.min(1, (age - 22) / 50); // ramp across the first ~70s
+  const sizeFactor = Math.min(1, 0.18 + target.tier * 0.25 + (target.radius / 58) * 0.28);
+  // Tiny fresh hulls stay soft targets longer
+  const softCap = target.tier <= 0 && age < 60 ? 0.42 : 1;
+  return Math.max(0.05, Math.min(softCap, ageFactor * sizeFactor));
+}
+
+
 export function computeBotInput(
   world: WorldState,
   bot: ShipState,
@@ -121,10 +135,12 @@ export function computeBotInput(
     }
   } else if (bot.aiState === 'fight' && target) {
     const { dx, dy, d } = distWrapped(bot.x, bot.y, target.x, target.y);
-    if (isObscuredByFogOrSmoke(world, target, d)) {
+    const pressure = preyPressure(world, target);
+    if (pressure < 0.2 || isObscuredByFogOrSmoke(world, target, d)) {
       bot.aiState = 'loot';
       bot.aiTargetId = null;
     } else {
+      const effSkill = skill * (0.32 + 0.68 * pressure);
       const toTarget = Math.atan2(dy, dx);
       const wantsRam =
         (bot.path === 'ironclad' || bot.personality === 'ironram') &&
@@ -170,7 +186,7 @@ export function computeBotInput(
 
       if (bot.aiHoldSide !== 'none') {
         bot.aiHoldTime += dt;
-        const wantCharge = 0.25 + skill * 0.48;
+        const wantCharge = 0.25 + effSkill * 0.48;
         const stillInArc = bot.aiHoldSide === 'port' ? inPortArc : inStarArc;
         if (bot.aiHoldTime < wantCharge && stillInArc && d < stats.cannonRange * 1.15) {
           if (bot.aiHoldSide === 'port') input.holdPort = true;
@@ -182,31 +198,34 @@ export function computeBotInput(
         }
       } else if (d < stats.cannonRange * 1.05) {
         if (portReady && inPortArc) {
-          if (skill > 0.55 && d > 170) {
+          if (effSkill > 0.55 && d > 170) {
             bot.aiHoldSide = 'port';
             bot.aiHoldTime = 0;
             input.holdPort = true;
-          } else {
+          } else if (effSkill > 0.3 || rng.next() < pressure + 0.2) {
             input.firePort = true;
           }
         } else if (starReady && inStarArc) {
-          if (skill > 0.55 && d > 170) {
+          if (effSkill > 0.55 && d > 170) {
             bot.aiHoldSide = 'starboard';
             bot.aiHoldTime = 0;
             input.holdStarboard = true;
-          } else {
+          } else if (effSkill > 0.3 || rng.next() < pressure + 0.2) {
             input.fireStarboard = true;
           }
         }
       }
 
-      // Torpedo lead shot
+      // Torpedo lead shot — softer against fresh / small prey
       if (bot.torpedoCharges > 0 && bot.torpedoFireCd <= 0 && d < 480 && d > 85) {
         const travelT = d / stats.torpedoSpeed;
-        const leadX = target.x + target.vx * travelT * (0.45 + skill * 0.45);
-        const leadY = target.y + target.vy * travelT * (0.45 + skill * 0.45);
+        const leadX = target.x + target.vx * travelT * (0.45 + effSkill * 0.45);
+        const leadY = target.y + target.vy * travelT * (0.45 + effSkill * 0.45);
         const leadAng = Math.atan2(wrapDelta(leadY - bot.y, WORLD_SIZE), wrapDelta(leadX - bot.x, WORLD_SIZE));
-        if (Math.abs(angleDiff(bot.angle, leadAng)) < 0.16) {
+        if (
+          Math.abs(angleDiff(bot.angle, leadAng)) < 0.1 + 0.12 * effSkill &&
+          (effSkill > 0.4 || rng.next() < pressure)
+        ) {
           input.fireTorpedo = true;
         }
       }
@@ -274,7 +293,7 @@ function computeGalleonInput(world: WorldState, galleon: ShipState): InputState 
 
   // Fire defensive broadsides at any attacker within range
   for (const s of world.ships) {
-    if (s.id === galleon.id || !s.alive || s.sinking > 0) continue;
+    if (s.id === galleon.id || !s.alive || s.sinking > 0 || s.invuln > 0) continue;
     const { dx, dy, d } = distWrapped(galleon.x, galleon.y, s.x, s.y);
     if (d > 460 || isObscuredByFogOrSmoke(world, s, d)) continue;
     const rel = angleDiff(galleon.angle, Math.atan2(dy, dx));
@@ -309,12 +328,13 @@ function findNearestLoot(
 }
 
 function pickBotGoal(world: WorldState, bot: ShipState, hpRatio: number, rng: Rng): void {
+  const early = world.time < 50 ? 0.62 + (world.time / 50) * 0.38 : 1;
   const aggro =
-    bot.personality === 'raider' || bot.personality === 'ironram' || bot.personality === 'bountyhunter'
+    (bot.personality === 'raider' || bot.personality === 'ironram' || bot.personality === 'bountyhunter'
       ? 680
       : bot.personality === 'hunter' || bot.personality === 'skirmisher'
         ? 560
-        : 380;
+        : 380) * early;
 
   // Low hull -> flee from threats!
   if (hpRatio < 0.34) {
@@ -367,8 +387,12 @@ function findBestTarget(
 
   for (const s of world.ships) {
     if (s.id === bot.id || !s.alive || s.sinking > 0) continue;
+    const pressure = preyPressure(world, s);
+    if (pressure <= 0) continue; // ignore protected / brand-new ships
     const { d } = distWrapped(bot.x, bot.y, s.x, s.y);
-    const range = s.isBounty && bot.personality === 'bountyhunter' ? maxRange * 1.45 : maxRange;
+    const range =
+      (s.isBounty && bot.personality === 'bountyhunter' ? maxRange * 1.45 : maxRange) *
+      (0.55 + 0.45 * pressure);
     if (d > range) continue;
     if (isObscuredByFogOrSmoke(world, s, d)) continue;
 
@@ -381,7 +405,7 @@ function findBestTarget(
       continue;
     }
 
-    let sc = -d;
+    let sc = -d * (1.15 - 0.35 * pressure);
     // Prioritize bounty leader!
     if (s.isBounty) sc += bot.personality === 'bountyhunter' ? 320 : 140;
     // Prioritize wounded ships for hunters
@@ -389,6 +413,8 @@ function findBestTarget(
     if (sHp < 0.55) sc += (1 - sHp) * (bot.personality === 'hunter' ? 240 : 110);
     // Treasure Galleon jackpot
     if (s.isEventGalleon) sc += 180;
+    // Soften pursuit of small / fresh ships so the first minute stays learnable
+    sc *= 0.35 + 0.65 * pressure;
 
     if (sc > bestScore) {
       bestScore = sc;

@@ -1,4 +1,6 @@
 import { NICK_KEY } from '../game/constants';
+import type { CoinBreakdown } from '../game/cosmetics';
+import { loadCosmetics } from '../game/cosmetics';
 import { sanitizeNickname } from '../game/names';
 import { shipClassTitle } from '../game/shipStats';
 import type { GameStats } from '../game/types';
@@ -53,6 +55,7 @@ export class Menu {
   onQualityChange: ((q: QualitySetting) => void) | null = null;
   onResume: (() => void) | null = null;
   onReturnToHarbor: (() => void) | null = null;
+  onOpenShop: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -82,8 +85,10 @@ export class Menu {
     muted: boolean,
     quality: QualitySetting,
     effectiveQuality: ResolvedQuality,
+    nickDraft?: string,
   ): void {
-    const nick = localStorage.getItem(NICK_KEY) ?? '';
+    const nick = nickDraft ?? localStorage.getItem(NICK_KEY) ?? '';
+    const coins = loadCosmetics().coins;
     this.panel.classList.remove('hidden');
     this.panel.innerHTML = `
       <div class="parchment-scroll">
@@ -93,10 +98,12 @@ export class Menu {
           ${HEADER_ILLUSTRATION_SVG}
           <h1 class="menu-title">${GAME_TITLE}</h1>
           <p class="menu-tagline">Ride the riptide. Charge your broadsides. Claim the chart.</p>
+          <div class="menu-coins" aria-label="Harbor coins"><span class="coin-mark" aria-hidden="true"></span><strong>${coins}</strong> coins</div>
           <label class="nick-label">Callsign
             <input id="nick-input" maxlength="18" autocomplete="off" spellcheck="false" value="${escapeAttr(nick)}" placeholder="Sailor" />
           </label>
           <button type="button" class="primary-btn" id="btn-play">Cast Off</button>
+          <button type="button" class="ghost-btn" id="btn-shipwright">Shipwright</button>
           ${this.renderQualitySwitch(quality, effectiveQuality)}
           <div class="menu-toggles">
             <label class="check"><input type="checkbox" id="mouse-steer" ${mouseSteer ? 'checked' : ''}/> Mouse steer</label>
@@ -150,6 +157,8 @@ export class Menu {
     muted: boolean,
     quality: QualitySetting,
     effectiveQuality: ResolvedQuality,
+    coinsEarned: CoinBreakdown,
+    totalCoins: number,
   ): void {
     const vesselLabel = `${shipClassTitle(stats.highestTier, stats.path)} (Tier ${stats.highestTier + 1})`;
     this.panel.classList.remove('hidden');
@@ -167,6 +176,8 @@ export class Menu {
             <li><span>Loot claimed</span><strong>${stats.lootCollected}</strong></li>
             <li><span>Highest vessel</span><strong>${escapeAttr(vesselLabel)}</strong></li>
             <li><span>Chart score</span><strong>${Math.floor(stats.score)}</strong></li>
+            <li class="coins-earned"><span>Coins earned</span><strong>+${coinsEarned.total}</strong></li>
+            <li><span>Harbor purse</span><strong>${totalCoins}</strong></li>
           </ul>
           <button type="button" class="primary-btn" id="btn-respawn">Set Sail Again</button>
           <button type="button" class="ghost-btn" id="btn-menu">Return to Harbor</button>
@@ -221,6 +232,7 @@ export class Menu {
       this.onPlay?.(name);
     };
     document.getElementById('btn-play')?.addEventListener('click', play);
+    document.getElementById('btn-shipwright')?.addEventListener('click', () => this.onOpenShop?.());
     document.getElementById('nick-input')?.addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Enter') play();
     });
