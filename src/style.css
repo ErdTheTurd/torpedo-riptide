@@ -1217,7 +1217,7 @@ body {
   place-items: center;
   padding: 10px;
   background: rgba(13, 43, 54, 0.55);
-  z-index: 24;
+  z-index: 30;
   pointer-events: auto;
 }
 

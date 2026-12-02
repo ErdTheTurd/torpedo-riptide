@@ -73,6 +73,7 @@ menu.onPlay = (name) => {
 };
 
 menu.onOpenShop = () => {
+  menu.hide();
   shop.open();
 };
 shop.onClose = () => {

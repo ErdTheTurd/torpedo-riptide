@@ -85,7 +85,7 @@ export class ShipwrightShop {
           <div class="shop-head">
             <div>
               <h2 class="shop-title">Shipwright</h2>
-              <p class="shop-tag">Cosmetic trim only — no coin shops, ads, or accounts. Coins from play.</p>
+              <p class="shop-tag">Cosmetic trim only — no real money, ads, or accounts. Coins from play.</p>
             </div>
             <div class="shop-coins" title="Harbor coins"><span class="coin-mark" aria-hidden="true"></span><strong id="shop-coin-count">${this.state.coins}</strong> coins</div>
           </div>

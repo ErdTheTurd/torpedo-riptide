@@ -560,7 +560,7 @@ export function drawInkSmokePuff(
   }
 
   buildPath();
-  inkStroke(ctx, P.inkSoft, isHigh ? 2.6 : 2.15, Math.min(0.9, alpha * 1.7));
+  inkStroke(ctx, P.inkSoft, isHigh ? 2.85 : 2.3, Math.min(0.95, Math.max(0.62, alpha * 2.1)));
   ctx.stroke();
   // Second lighter pass for uneven pen pressure
   if (isHigh) {
