@@ -806,7 +806,7 @@ export function computeCoinReward(
   const survival = Math.min(45, Math.floor(stats.timeAlive / 9));
   const firstSail = isFirstSail ? 50 : 0;
   const raw = sinks + loot + placementPay + streak + bounty + survival + firstSail;
-  const scaled = Math.round(raw * Math.max(1, coinMult) * (doubleCoins ? 2 : 1));
+  const scaled = Math.round(raw * Math.max(0, coinMult) * (doubleCoins ? 2 : 1));
   return { sinks, loot, placement: placementPay, streak, bounty, survival, firstSail, total: scaled };
 }
 

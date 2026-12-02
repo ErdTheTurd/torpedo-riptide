@@ -1,6 +1,14 @@
 import { NICK_KEY } from '../game/constants';
 import type { CoinBreakdown } from '../game/cosmetics';
 import { loadCosmetics } from '../game/cosmetics';
+import {
+  DIFFICULTIES,
+  type DifficultyDef,
+  type DifficultyId,
+  difficultyIndex,
+  loadDifficulty,
+  saveDifficulty,
+} from '../game/difficulty';
 import { sanitizeNickname } from '../game/names';
 import { shipClassTitle } from '../game/shipStats';
 import type { GameStats } from '../game/types';
@@ -56,6 +64,7 @@ export class Menu {
   onResume: (() => void) | null = null;
   onReturnToHarbor: (() => void) | null = null;
   onOpenShop: (() => void) | null = null;
+  onDifficultyChange: ((d: DifficultyDef) => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -78,6 +87,49 @@ export class Menu {
         </div>
       </div>
     `;
+  }
+
+  private renderDifficultySlider(diff: DifficultyDef): string {
+    const idx = difficultyIndex(diff.id);
+    const max = DIFFICULTIES.length - 1;
+    const ticks = DIFFICULTIES.map(
+      (d, i) =>
+        `<span class="diff-tick${i === idx ? ' active' : ''}" style="--i:${i}" data-diff="${d.id}">${d.label}</span>`,
+    ).join('');
+    const coinLabel = formatCoinMult(diff.coinMult);
+    return `
+      <div class="difficulty-row">
+        <div class="difficulty-head">
+          <label class="difficulty-label" for="difficulty-slider">Difficulty</label>
+          <span class="difficulty-reward" id="difficulty-reward" aria-live="polite">${coinLabel} coins</span>
+        </div>
+        <div class="difficulty-control">
+          <input
+            type="range"
+            id="difficulty-slider"
+            class="difficulty-slider"
+            min="0"
+            max="${max}"
+            step="1"
+            value="${idx}"
+            aria-valuemin="0"
+            aria-valuemax="${max}"
+            aria-valuenow="${idx}"
+            aria-valuetext="${diff.label}, ${coinLabel} coins"
+            list="difficulty-marks"
+          />
+          <datalist id="difficulty-marks">
+            ${DIFFICULTIES.map((d, i) => `<option value="${i}" label="${d.label}"></option>`).join('')}
+          </datalist>
+          <div class="difficulty-ticks" aria-hidden="true">${ticks}</div>
+        </div>
+        <div class="difficulty-current" id="difficulty-current">${diff.label}</div>
+      </div>
+    `;
+  }
+
+  private renderDifficultyReadout(label: string): string {
+    return `<div class="difficulty-readout" aria-label="Difficulty">Difficulty: <strong>${escapeAttr(label)}</strong></div>`;
   }
 
   showTitle(
@@ -109,6 +161,7 @@ export class Menu {
           </label>
           <button type="button" class="primary-btn" id="btn-play">Play</button>
           <button type="button" class="ghost-btn" id="btn-shipwright">Shipwright</button>
+          ${this.renderDifficultySlider(loadDifficulty())}
           ${this.renderQualitySwitch(quality, effectiveQuality)}
           <div class="menu-toggles">
             <label class="check"><input type="checkbox" id="mouse-steer" ${mouseSteer ? 'checked' : ''}/> Mouse steer</label>
@@ -130,7 +183,9 @@ export class Menu {
     muted: boolean,
     quality: QualitySetting,
     effectiveQuality: ResolvedQuality,
+    difficultyLabel?: string,
   ): void {
+    const diffLabel = difficultyLabel ?? loadDifficulty().label;
     this.panel.classList.remove('hidden');
     this.panel.innerHTML = `
       <div class="parchment-scroll compact-scroll">
@@ -138,6 +193,7 @@ export class Menu {
         <div class="menu-card chart-panel pause-card">
           <div class="chart-ornament" aria-hidden="true"></div>
           <h1 class="menu-title small">Paused</h1>
+          ${this.renderDifficultyReadout(diffLabel)}
           ${this.renderQualitySwitch(quality, effectiveQuality)}
           <div class="menu-toggles">
             <label class="check"><input type="checkbox" id="mouse-steer" ${mouseSteer ? 'checked' : ''}/> Mouse steer</label>
@@ -162,8 +218,10 @@ export class Menu {
     effectiveQuality: ResolvedQuality,
     coinsEarned: CoinBreakdown,
     totalCoins: number,
+    difficultyLabel?: string,
   ): void {
     const vesselLabel = `${shipClassTitle(stats.highestTier, stats.path)} (Tier ${stats.highestTier + 1})`;
+    const diffLabel = difficultyLabel ?? loadDifficulty().label;
     this.panel.classList.remove('hidden');
     this.panel.innerHTML = `
       <div class="parchment-scroll compact-scroll">
@@ -171,6 +229,7 @@ export class Menu {
         <div class="menu-card chart-panel death-card">
           <div class="chart-ornament" aria-hidden="true"></div>
           <h1 class="menu-title small">You Sank</h1>
+          ${this.renderDifficultyReadout(diffLabel)}
           <ul class="stats-list">
             <li><span>Time</span><strong>${formatTime(stats.timeAlive)}</strong></li>
             <li><span>Ships sunk</span><strong>${stats.shipsSunk}</strong></li>
@@ -238,7 +297,46 @@ export class Menu {
     document.getElementById('nick-input')?.addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Enter') play();
     });
+    this.bindDifficultySlider();
     this.bindSharedSettings();
+  }
+
+  private bindDifficultySlider(): void {
+    const slider = document.getElementById('difficulty-slider') as HTMLInputElement | null;
+    if (!slider) return;
+    const apply = (raw: string) => {
+      const def = saveDifficulty(DIFFICULTIES[Number(raw)]?.id ?? 'normal');
+      this.refreshDifficultyUi(def);
+      this.onDifficultyChange?.(def);
+    };
+    slider.addEventListener('input', () => apply(slider.value));
+    slider.addEventListener('change', () => apply(slider.value));
+    this.panel.querySelectorAll('.diff-tick').forEach((tick) => {
+      tick.addEventListener('click', () => {
+        const id = (tick as HTMLElement).dataset.diff as DifficultyId | undefined;
+        if (!id) return;
+        const def = saveDifficulty(id);
+        slider.value = String(difficultyIndex(def.id));
+        this.refreshDifficultyUi(def);
+        this.onDifficultyChange?.(def);
+      });
+    });
+  }
+
+  private refreshDifficultyUi(def: DifficultyDef): void {
+    const slider = document.getElementById('difficulty-slider') as HTMLInputElement | null;
+    const reward = document.getElementById('difficulty-reward');
+    const current = document.getElementById('difficulty-current');
+    const coinLabel = formatCoinMult(def.coinMult);
+    if (slider) {
+      slider.setAttribute('aria-valuenow', String(difficultyIndex(def.id)));
+      slider.setAttribute('aria-valuetext', `${def.label}, ${coinLabel} coins`);
+    }
+    if (reward) reward.textContent = `${coinLabel} coins`;
+    if (current) current.textContent = def.label;
+    this.panel.querySelectorAll('.diff-tick').forEach((tick) => {
+      tick.classList.toggle('active', (tick as HTMLElement).dataset.diff === def.id);
+    });
   }
 }
 
@@ -246,6 +344,12 @@ function formatTime(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function formatCoinMult(mult: number): string {
+  const rounded = Math.round(mult * 100) / 100;
+  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  return `${text}×`;
 }
 
 function escapeAttr(s: string): string {

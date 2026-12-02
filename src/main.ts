@@ -6,6 +6,7 @@ import {
   loadCosmetics,
   type CoinBreakdown,
 } from './game/cosmetics';
+import { type DifficultyId, loadDifficulty, saveDifficulty } from './game/difficulty';
 import { choosePath, chooseUpgrade, createWorld, stepSim } from './game/sim';
 import type { InputState, ShipPath, WorldState } from './game/types';
 import { emptyInput } from './game/types';
@@ -143,6 +144,7 @@ function togglePause(nextPaused: boolean): void {
       sfx.muted,
       renderer.quality.setting,
       renderer.quality.effective,
+      world?.runMods.difficultyLabel,
     );
   } else {
     menu.hide();
@@ -215,6 +217,7 @@ function endRun(): void {
       renderer.quality.effective,
       earned,
       purse.coins,
+      world.runMods.difficultyLabel,
     );
   }
 }
@@ -297,6 +300,8 @@ declare global {
       quality: () => { setting: QualitySetting; effective: string };
       togglePause: (on?: boolean) => void;
       dismissTutorial: () => void;
+      setDifficulty: (id: DifficultyId) => void;
+      difficulty: () => { id: string; label: string };
       version: string;
     };
   }
@@ -327,5 +332,12 @@ window.__TR = {
   }),
   togglePause: (on) => togglePause(on ?? !paused),
   dismissTutorial: () => hud.dismissTutorial(),
+  setDifficulty: (id) => {
+    saveDifficulty(id);
+  },
+  difficulty: () => {
+    const d = loadDifficulty();
+    return { id: d.id, label: d.label };
+  },
   version: GAME_TITLE_VERSIONED,
 };

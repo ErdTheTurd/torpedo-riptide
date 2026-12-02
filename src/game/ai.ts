@@ -45,13 +45,17 @@ export function isObscuredByFogOrSmoke(world: WorldState, target: ShipState, vie
 /** 0 = brand-new / protected soft target, 1 = fair game. Scales hunt pressure in the first minute. */
 function preyPressure(world: WorldState, target: ShipState): number {
   if (target.invuln > 0) return 0;
+  const grace = Math.max(0.25, world.runMods.botPreyGraceMult ?? 1);
+  const softAge = 22 * grace;
+  const ramp = 50 * grace;
+  const softCapAge = 60 * grace;
   const age = Math.max(0, world.time - target.bornAt);
   // Brand-new ships are ignored so spawn remains learnable even if protection ends early.
-  if (age < 22) return 0;
-  const ageFactor = Math.min(1, (age - 22) / 50); // ramp across the first ~70s
+  if (age < softAge) return 0;
+  const ageFactor = Math.min(1, (age - softAge) / ramp);
   const sizeFactor = Math.min(1, 0.18 + target.tier * 0.25 + (target.radius / 58) * 0.28);
   // Tiny fresh hulls stay soft targets longer
-  const softCap = target.tier <= 0 && age < 60 ? 0.42 : 1;
+  const softCap = target.tier <= 0 && age < softCapAge ? 0.42 : 1;
   return Math.max(0.05, Math.min(softCap, ageFactor * sizeFactor));
 }
 
@@ -71,6 +75,9 @@ export function computeBotInput(
   }
 
   const skill = bot.skill ?? 0.65;
+  const aimMult = world.runMods.botAimMult ?? 1;
+  const reactionMult = Math.max(0.35, world.runMods.botReactionMult ?? 1);
+  const fireChargeMult = Math.max(0.35, world.runMods.botFireChargeMult ?? 1);
   const stats = computeStats(bot);
   const hpRatio = bot.hull / Math.max(1, bot.maxHull);
 
@@ -84,7 +91,7 @@ export function computeBotInput(
       if (d > 260) continue;
       const toBotAng = Math.atan2(dy, dx);
       if (Math.abs(angleDiff(tor.angle, toBotAng)) < 0.24) {
-        if (rng.next() < 0.06 + skill * 0.14) {
+        if (rng.next() < 0.06 + skill * 0.14 * Math.min(1.4, aimMult)) {
           bot.aiDodgeTimer = 0.72;
           // Turn perpendicular to torpedo line
           const cross = Math.cos(tor.angle) * dy - Math.sin(tor.angle) * dx;
@@ -102,7 +109,7 @@ export function computeBotInput(
   // 2. Periodic strategic decision
   bot.aiTimer -= dt;
   if (bot.aiTimer <= 0) {
-    bot.aiTimer = rng.range(0.32, 0.72);
+    bot.aiTimer = rng.range(0.32, 0.72) * reactionMult;
     pickBotGoal(world, bot, hpRatio, rng);
   }
 
@@ -140,7 +147,7 @@ export function computeBotInput(
       bot.aiState = 'loot';
       bot.aiTargetId = null;
     } else {
-      const effSkill = skill * (0.32 + 0.68 * pressure);
+      const effSkill = Math.min(1.15, skill * (0.32 + 0.68 * pressure) * aimMult);
       const toTarget = Math.atan2(dy, dx);
       const wantsRam =
         (bot.path === 'ironclad' || bot.personality === 'ironram') &&
@@ -186,7 +193,7 @@ export function computeBotInput(
 
       if (bot.aiHoldSide !== 'none') {
         bot.aiHoldTime += dt;
-        const wantCharge = 0.25 + effSkill * 0.48;
+        const wantCharge = (0.25 + effSkill * 0.48) * fireChargeMult;
         const stillInArc = bot.aiHoldSide === 'port' ? inPortArc : inStarArc;
         if (bot.aiHoldTime < wantCharge && stillInArc && d < stats.cannonRange * 1.15) {
           if (bot.aiHoldSide === 'port') input.holdPort = true;
@@ -222,8 +229,9 @@ export function computeBotInput(
         const leadX = target.x + target.vx * travelT * (0.45 + effSkill * 0.45);
         const leadY = target.y + target.vy * travelT * (0.45 + effSkill * 0.45);
         const leadAng = Math.atan2(wrapDelta(leadY - bot.y, WORLD_SIZE), wrapDelta(leadX - bot.x, WORLD_SIZE));
+        const aimArc = Math.max(0.05, (0.1 + 0.12 * effSkill) / Math.max(0.6, aimMult));
         if (
-          Math.abs(angleDiff(bot.angle, leadAng)) < 0.1 + 0.12 * effSkill &&
+          Math.abs(angleDiff(bot.angle, leadAng)) < aimArc &&
           (effSkill > 0.4 || rng.next() < pressure)
         ) {
           input.fireTorpedo = true;
@@ -329,12 +337,15 @@ function findNearestLoot(
 
 function pickBotGoal(world: WorldState, bot: ShipState, hpRatio: number, rng: Rng): void {
   const early = world.time < 50 ? 0.62 + (world.time / 50) * 0.38 : 1;
+  const aggroMult = world.runMods.botAggroMult ?? 1;
   const aggro =
     (bot.personality === 'raider' || bot.personality === 'ironram' || bot.personality === 'bountyhunter'
       ? 680
       : bot.personality === 'hunter' || bot.personality === 'skirmisher'
         ? 560
-        : 380) * early;
+        : 380) *
+    early *
+    aggroMult;
 
   // Low hull -> flee from threats!
   if (hpRatio < 0.34) {
@@ -413,6 +424,8 @@ function findBestTarget(
     if (sHp < 0.55) sc += (1 - sHp) * (bot.personality === 'hunter' ? 240 : 110);
     // Treasure Galleon jackpot
     if (s.isEventGalleon) sc += 180;
+    // Difficulty: hunt the player harder on higher settings
+    if (s.id === world.playerId) sc += world.runMods.botHuntPlayerBias ?? 0;
     // Soften pursuit of small / fresh ships so the first minute stays learnable
     sc *= 0.35 + 0.65 * pressure;
 
