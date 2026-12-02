@@ -781,9 +781,8 @@ export function isEquippedCosmetic(state: CosmeticsSave, item: CosmeticItem): bo
 }
 
 /**
- * Average 3–5 minute run ≈ 60–100 coins (one cheap item).
- * Priciest cosmetics still take roughly ~10 solid runs.
- * First sail grants a one-time +40 harbor stipend.
+ * Average 3–5 minute run ≈ 60–100 coins (cheap cosmetic or first upgrade level).
+ * First sail +50 means a fresh player can try a cosmetic and an upgrade within ~2 matches.
  */
 export function computeCoinReward(
   stats: GameStats,
@@ -799,8 +798,8 @@ export function computeCoinReward(
     placement <= 1 ? 35 : placement === 2 ? 25 : placement === 3 ? 18 : placement <= 6 ? 12 : 8;
   const streak = stats.bestStreak * 5;
   const bounty = heldBounty ? 30 : 0;
-  const survival = Math.min(40, Math.floor(stats.timeAlive / 10));
-  const firstSail = isFirstSail ? 40 : 0;
+  const survival = Math.min(45, Math.floor(stats.timeAlive / 9));
+  const firstSail = isFirstSail ? 50 : 0;
   const raw = sinks + loot + placementPay + streak + bounty + survival + firstSail;
   const scaled = Math.round(raw * Math.max(1, coinMult) * (doubleCoins ? 2 : 1));
   return { sinks, loot, placement: placementPay, streak, bounty, survival, firstSail, total: scaled };

@@ -104,10 +104,10 @@ export class ShipwrightShop {
 
     const shopTag =
       this.tab === 'upgrades'
-        ? 'Permanent upgrades. They apply to every run.'
+        ? 'Upgrades last forever and apply every match.'
         : this.tab === 'boosts'
-          ? 'One-run boosts. Arm them before you play.'
-          : 'Looks only. Earn coins in matches. No real money.';
+          ? 'Boosts last one match. Buy before you play.'
+          : 'Cosmetic only. You earn coins by playing.';
 
     this.panel.innerHTML = `
       <div class="shop-sheet parchment-scroll">
@@ -220,7 +220,7 @@ export class ShipwrightShop {
         ${next ? `<div class="shop-item-blurb">Next: ${escapeHtml(next)}</div>` : '<div class="shop-item-blurb">Max level.</div>'}
         <div class="shop-actions">
           <button type="button" class="primary-btn" id="shop-buy" ${maxed || this.state.coins < cost ? 'disabled' : ''}>
-            ${maxed ? 'Maxed' : `Buy level ${lv + 1} · ${cost}`}
+            ${maxed ? 'Maxed' : `Buy level ${lv + 1} · ${cost} coins`}
           </button>
         </div>`;
     }
@@ -236,7 +236,7 @@ export class ShipwrightShop {
         <div class="shop-item-price">Owned ×${count} / ${b.maxStack}${armed ? ' · Armed for next run' : ''}</div>
         <div class="shop-actions">
           <button type="button" class="primary-btn" id="shop-buy" ${full || this.state.coins < b.price ? 'disabled' : ''}>
-            ${full ? 'Full' : `Buy · ${b.price}`}
+            ${full ? 'Full' : `Buy · ${b.price} coins`}
           </button>
           ${
             count > 0
@@ -255,13 +255,13 @@ export class ShipwrightShop {
     const isFreeDefault = isDefaultCosmetic(selected.id) || selected.price <= 0;
     return `<div class="shop-item-name">${escapeHtml(selected.name)}</div>
       <div class="shop-item-blurb">${escapeHtml(selected.blurb)}</div>
-      <div class="shop-item-price">${isFreeDefault ? 'Free · Default' : `${selected.price} coins`}</div>
+      <div class="shop-item-price">${isFreeDefault ? 'Free · Default' : `${selected.price}c`}</div>
       <div class="shop-actions">
         ${
           owned || isFreeDefault
             ? `<button type="button" class="primary-btn" id="shop-equip" ${equipped ? 'disabled' : ''}>${equipped ? 'Equipped' : 'Equip'}</button>
                <button type="button" class="ghost-btn" id="shop-unequip" ${equipped && !isFreeDefault ? '' : 'disabled'}>Unequip</button>`
-            : `<button type="button" class="primary-btn" id="shop-buy" ${this.state.coins >= selected.price ? '' : 'disabled'}>Buy · ${selected.price}</button>`
+            : `<button type="button" class="primary-btn" id="shop-buy" ${this.state.coins >= selected.price ? '' : 'disabled'}>Buy · ${selected.price} coins</button>`
         }
       </div>`;
   }

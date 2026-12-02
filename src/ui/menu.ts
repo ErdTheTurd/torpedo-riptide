@@ -5,7 +5,7 @@ import { sanitizeNickname } from '../game/names';
 import { shipClassTitle } from '../game/shipStats';
 import type { GameStats } from '../game/types';
 import type { QualitySetting, ResolvedQuality } from '../render/quality';
-import { GAME_TITLE_VERSIONED } from '../version';
+import { GAME_TITLE, GAME_TITLE_VERSIONED, VERSION } from '../version';
 
 const HEADER_ILLUSTRATION_SVG = `
 <svg class="title-emblem" viewBox="0 0 260 68" width="260" height="68" aria-hidden="true">
@@ -86,9 +86,14 @@ export class Menu {
     quality: QualitySetting,
     effectiveQuality: ResolvedQuality,
     nickDraft?: string,
+    coinsEarnedNote?: number,
   ): void {
     const nick = nickDraft ?? localStorage.getItem(NICK_KEY) ?? '';
     const coins = loadCosmetics().coins;
+    const earnedNote =
+      coinsEarnedNote !== undefined && coinsEarnedNote > 0
+        ? `<div class="menu-coins-earned" role="status">Coins earned: +${coinsEarnedNote}</div>`
+        : '';
     this.panel.classList.remove('hidden');
     this.panel.innerHTML = `
       <div class="parchment-scroll">
@@ -96,8 +101,9 @@ export class Menu {
         <div class="menu-card chart-panel title-card">
           <div class="chart-ornament" aria-hidden="true"></div>
           ${HEADER_ILLUSTRATION_SVG}
-          <h1 class="menu-title">${GAME_TITLE_VERSIONED}</h1>
+          <h1 class="menu-title" aria-label="${GAME_TITLE_VERSIONED}"><span class="menu-title-name">${GAME_TITLE}</span><span class="menu-title-ver">${VERSION}</span></h1>
           <div class="menu-coins" aria-label="Coins"><span class="coin-mark" aria-hidden="true"></span><strong>${coins}</strong> coins</div>
+          ${earnedNote}
           <label class="nick-label">Callsign
             <input id="nick-input" maxlength="18" autocomplete="off" spellcheck="false" value="${escapeAttr(nick)}" placeholder="Sailor" />
           </label>

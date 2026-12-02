@@ -195,21 +195,52 @@ body {
 .menu-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(2.25rem, 7vw, 3.25rem);
+  font-size: clamp(2.05rem, 6.2vw, 3.1rem);
   font-weight: 400;
-  line-height: 0.96;
+  line-height: 1.05;
   color: var(--ink);
   text-shadow: 1px 1px 0 rgba(240, 230, 208, 0.85);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0.18em 0.35em;
+}
+
+.menu-title-name {
+  white-space: nowrap;
+}
+
+.menu-title-ver {
+  font-size: 0.48em;
+  letter-spacing: 0.02em;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  transform: translateY(-0.08em);
+}
+
+@media (min-width: 900px) {
+  .menu-title {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
 }
 
 .menu-title.small {
   font-size: clamp(1.85rem, 6vw, 2.4rem);
+  display: block;
 }
 
 .menu-tagline {
   margin: 6px 0 14px;
   font-size: 0.98rem;
   color: var(--ink-soft);
+}
+
+.menu-coins-earned {
+  margin: -4px auto 10px;
+  font-size: 0.92rem;
+  color: var(--rust);
 }
 
 .nick-label {
