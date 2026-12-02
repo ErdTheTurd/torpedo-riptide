@@ -195,16 +195,21 @@ body {
 .menu-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(2.05rem, 6.2vw, 3.1rem);
+  font-size: clamp(1.85rem, 5.4vw, 3.1rem);
   font-weight: 400;
   line-height: 1.05;
   color: var(--ink);
   text-shadow: 1px 1px 0 rgba(240, 230, 208, 0.85);
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  text-align: center;
+}
+
+.menu-title-lock {
+  display: inline-flex;
   align-items: baseline;
-  gap: 0.18em 0.35em;
+  justify-content: center;
+  gap: 0.32em;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .menu-title-name {
@@ -212,23 +217,24 @@ body {
 }
 
 .menu-title-ver {
-  font-size: 0.48em;
+  font-size: 0.5em;
   letter-spacing: 0.02em;
   color: var(--ink-soft);
   white-space: nowrap;
-  transform: translateY(-0.08em);
+  line-height: 1;
 }
 
-@media (min-width: 900px) {
-  .menu-title {
-    flex-wrap: nowrap;
-    white-space: nowrap;
+/* Very narrow: allow the version tag to drop under the name cleanly */
+@media (max-width: 380px) {
+  .menu-title-lock {
+    flex-wrap: wrap;
+    white-space: normal;
+    row-gap: 0.1em;
   }
 }
 
 .menu-title.small {
   font-size: clamp(1.85rem, 6vw, 2.4rem);
-  display: block;
 }
 
 .menu-tagline {

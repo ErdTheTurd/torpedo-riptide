@@ -101,7 +101,7 @@ export class Menu {
         <div class="menu-card chart-panel title-card">
           <div class="chart-ornament" aria-hidden="true"></div>
           ${HEADER_ILLUSTRATION_SVG}
-          <h1 class="menu-title" aria-label="${GAME_TITLE_VERSIONED}"><span class="menu-title-name">${GAME_TITLE}</span><span class="menu-title-ver">${VERSION}</span></h1>
+          <h1 class="menu-title" aria-label="${GAME_TITLE_VERSIONED}"><span class="menu-title-lock"><span class="menu-title-name">${GAME_TITLE}</span><span class="menu-title-ver">${VERSION}</span></span></h1>
           <div class="menu-coins" aria-label="Coins"><span class="coin-mark" aria-hidden="true"></span><strong>${coins}</strong> coins</div>
           ${earnedNote}
           <label class="nick-label">Callsign
