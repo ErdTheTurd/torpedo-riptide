@@ -13,6 +13,15 @@ try {
 const { chromium, devices } = pw;
 
 const PORT = 4175;
+
+async function clearUpgradeOffers(page) {
+  for (let i = 0; i < 6; i++) {
+    const upgBtn = page.locator('.upgrade-card:not(.path-card) .upgrade-btn').first();
+    if (!(await upgBtn.isVisible().catch(() => false))) return;
+    await upgBtn.click();
+    await page.waitForTimeout(150);
+  }
+}
 const BASE = `http://127.0.0.1:${PORT}/torpedo-riptide/`;
 const OUT = '/opt/cursor/artifacts';
 
@@ -107,11 +116,7 @@ try {
     await page.waitForTimeout(250);
 
     async function clearUpgrades() {
-      const upgBtn = page.locator('.upgrade-card:not(.path-card) .upgrade-btn').first();
-      if (await upgBtn.isVisible().catch(() => false)) {
-        await upgBtn.click();
-        await page.waitForTimeout(150);
-      }
+      await clearUpgradeOffers(page);
     }
 
     // Active play: sail, charge broadside, fire torpedoes!
@@ -167,6 +172,7 @@ try {
       };
     });
 
+    await clearUpgrades();
     if (await page.locator('.tut-skip').isVisible()) {
       await page.locator('.tut-skip').click();
     }
@@ -353,6 +359,7 @@ try {
       window.__TR.choosePath('runner');
     });
     await page.waitForTimeout(350);
+    await clearUpgradeOffers(page);
 
     const layout = await page.evaluate(() => {
       const ids = ['stick-base', 'btn-ability', 'btn-port', 'btn-torpedo', 'btn-starboard'];

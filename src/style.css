@@ -44,7 +44,6 @@ body {
   color: var(--ink);
   font-family: var(--font-body);
   user-select: none;
-  touch-action: none;
 }
 
 #app {
@@ -58,6 +57,7 @@ body {
   width: 100%;
   height: 100%;
   cursor: crosshair;
+  touch-action: none;
 }
 
 #ui-root {
@@ -68,6 +68,25 @@ body {
 
 #ui-root > * {
   pointer-events: auto;
+}
+
+#ui-root > .hud-bars,
+#ui-root > .hud-fps,
+#ui-root > .hud-top-left,
+#ui-root > .sink-feed,
+#ui-root > .callout-banner,
+#ui-root > .quality-toast,
+#ui-root > .hud-leaderboard:not(.compact) {
+  pointer-events: none;
+}
+
+#ui-root > .hud-top-left > .hud-settings-btn,
+#ui-root > .hud-top-left > .hud-settings-btn * {
+  pointer-events: auto;
+}
+
+#touch-controls {
+  touch-action: none;
 }
 
 .hidden {

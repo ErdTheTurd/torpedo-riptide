@@ -30,6 +30,7 @@ export class InputManager {
     this.mouseSteer = localStorage.getItem(MOUSE_STEER_KEY) === '1';
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
     canvas.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     canvas.addEventListener('mousemove', this.onMouseMove);
@@ -48,6 +49,7 @@ export class InputManager {
       this.onPauseToggle?.();
       return;
     }
+    if (isEditableTarget(e.target)) return;
     if (e.repeat) {
       this.keys.add(e.code);
       return;
@@ -64,6 +66,15 @@ export class InputManager {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
+  };
+
+  private onBlur = (): void => {
+    this.keys.clear();
+    this.mouseDown.clear();
+    this.portEdge = false;
+    this.starEdge = false;
+    this.torpedoEdge = false;
+    this.abilityEdge = false;
   };
 
   private onMouseDown = (e: MouseEvent): void => {
@@ -216,6 +227,11 @@ export class InputManager {
     if (this.injectOverride) return { ...input, ...this.injectOverride };
     return input;
   }
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
 }
 
 function clamp(v: number, lo: number, hi: number): number {
