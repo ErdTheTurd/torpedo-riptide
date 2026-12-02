@@ -38,6 +38,29 @@ function getBakedOverlay(isHigh: boolean): HTMLCanvasElement {
   return c;
 }
 
+
+const whirlpoolWash = new Map<number, HTMLCanvasElement>();
+function getWhirlpoolWash(radius: number): HTMLCanvasElement {
+  const key = Math.max(40, Math.round(radius / 8) * 8);
+  const hit = whirlpoolWash.get(key);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = key * 2;
+  c.height = key * 2;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(key, key, 12, key, key, key);
+  grad.addColorStop(0, 'rgba(6, 20, 26, 0.88)');
+  grad.addColorStop(0.24, 'rgba(13, 43, 54, 0.65)');
+  grad.addColorStop(0.65, 'rgba(57, 124, 130, 0.25)');
+  grad.addColorStop(1, 'rgba(57, 124, 130, 0)');
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(key, key, key, 0, Math.PI * 2);
+  g.fill();
+  whirlpoolWash.set(key, c);
+  return c;
+}
+
 /** Watercolor sea wash, nautical chart grid, floating kelp & driftwood, and rolling wave strokes. */
 export function drawSeaBackground(
   ctx: CanvasRenderingContext2D,
@@ -112,7 +135,7 @@ export function drawSeaBackground(
   }
 
   // 3. Floating kelp fronds & weathered driftwood (sparse tile-hashed details)
-  const decoCell = 360;
+  const decoCell = 420;
   const kx0 = Math.floor(x0 / decoCell) * decoCell;
   const ky0 = Math.floor(y0 / decoCell) * decoCell;
   for (let cx = kx0; cx <= x1; cx += decoCell) {
@@ -163,7 +186,7 @@ export function drawSeaBackground(
   }
 
   // 4. Hand-inked rolling wave strokes — batched into 2 stroke calls for crisp 60fps performance
-  const waveCell = isHigh ? 136 : 180;
+  const waveCell = isHigh ? 168 : 220;
   const wx0 = Math.floor(x0 / waveCell) * waveCell;
   const wy0 = Math.floor(y0 / waveCell) * waveCell;
   const speed = reducedMotion ? 0 : 1.35;
@@ -173,7 +196,7 @@ export function drawSeaBackground(
     for (let cy = wy0; cy <= y1; cy += waveCell) {
       const ix = Math.round(cx / waveCell);
       const iy = Math.round(cy / waveCell);
-      if (hash2(ix, iy, 53) < (isHigh ? 0.3 : 0.46)) continue;
+      if (hash2(ix, iy, 53) < (isHigh ? 0.42 : 0.58)) continue;
 
       const phase = hash2(ix, iy, 61) * Math.PI * 2;
       const swell = reducedMotion ? 0.65 : 0.5 + 0.5 * Math.sin(time * speed + phase);
@@ -262,20 +285,22 @@ export function drawRiptideCurrents(
     traceCurrentSpline(ctx, pts);
     ctx.stroke();
 
-    // Wavy, broken streamlines that read as flowing water
-    const strandCount = isHigh ? 4 : 2;
+    // Wavy, broken streamlines that read as flowing water (capped for frame budget)
+    const strandCount = isHigh ? 2 : 1;
     for (let li = 0; li < strandCount; li++) {
-      const lateral = (li - (strandCount - 1) / 2) * cur.width * (isHigh ? 0.22 : 0.18);
+      const lateral = (li - (strandCount - 1) / 2) * cur.width * (isHigh ? 0.26 : 0.2);
       const phase = cur.phase + li * 1.35;
       const samples = sampleCurrentFlow(pts, lateral, time, phase, reducedMotion, isHigh);
       inkStroke(ctx, P.inkSoft, isHigh ? 1.7 : 1.45, isHigh ? 0.4 : 0.34);
-      strokeBrokenStream(ctx, samples, 0.48 + (li % 2) * 0.1);
-      inkStroke(ctx, P.foam, isHigh ? 1.1 : 0.95, isHigh ? 0.5 : 0.4);
-      strokeBrokenStream(ctx, samples, 0.42 + (li % 2) * 0.08);
+      strokeBrokenStream(ctx, samples, 0.5 + (li % 2) * 0.08);
+      if (isHigh) {
+        inkStroke(ctx, P.foam, 1.1, 0.48);
+        strokeBrokenStream(ctx, samples, 0.4);
+      }
     }
 
     // Curling ink flow ticks drifting along the channel
-    const tickStep = isHigh ? 1 : 2;
+    const tickStep = isHigh ? 2 : 3;
     for (let i = 0; i < pts.length - 1; i += tickStep) {
       const a = pts[i]!;
       const b = pts[i + 1]!;
@@ -313,7 +338,7 @@ function sampleCurrentFlow(
   isHigh: boolean,
 ): Array<{ x: number; y: number }> {
   const out: Array<{ x: number; y: number }> = [];
-  const step = isHigh ? 16 : 24;
+  const step = isHigh ? 22 : 32;
   let traveled = 0;
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i]!;
@@ -387,24 +412,17 @@ export function drawMapEventUnder(
   const spin = reducedMotion ? 0 : time * 1.45;
   ctx.rotate(spin);
 
-  // Outer swirling teal wash
-  const grad = ctx.createRadialGradient(0, 0, 12, 0, 0, ev.radius);
-  grad.addColorStop(0, 'rgba(6, 20, 26, 0.88)');
-  grad.addColorStop(0.24, 'rgba(13, 43, 54, 0.65)');
-  grad.addColorStop(0.65, 'rgba(57, 124, 130, 0.25)');
-  grad.addColorStop(1, 'rgba(57, 124, 130, 0)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(0, 0, ev.radius, 0, Math.PI * 2);
-  ctx.fill();
+  // Outer swirling teal wash (sprite-cached by radius bucket)
+  const wash = getWhirlpoolWash(ev.radius);
+  ctx.drawImage(wash, -ev.radius, -ev.radius, ev.radius * 2, ev.radius * 2);
 
   // Hand-inked spiral foam arms
-  for (let arm = 0; arm < 5; arm++) {
-    const baseA = (arm / 5) * Math.PI * 2;
+  for (let arm = 0; arm < 3; arm++) {
+    const baseA = (arm / 3) * Math.PI * 2;
     inkStroke(ctx, arm % 2 === 0 ? P.foam : P.ink, arm % 2 === 0 ? 2.2 : 1.8, arm % 2 === 0 ? 0.58 : 0.45);
     ctx.beginPath();
-    for (let s = 0; s <= 18; s++) {
-      const f = s / 18;
+    for (let s = 0; s <= 12; s++) {
+      const f = s / 12;
       const r = 16 + f * (ev.radius * 0.86);
       const a = baseA + f * 3.2;
       const px = Math.cos(a) * r;
@@ -436,7 +454,7 @@ export function drawObscuringClouds(
     const own = viewerId !== null && sc.ownerId === viewerId;
     // Owner keeps enemy ships faintly readable; denser for everyone else. Bots still can't target through it.
     const fillMul = own ? 0.24 : isHigh ? 0.4 : 0.36;
-    const puffCount = isHigh ? 6 : 4;
+    const puffCount = isHigh ? 4 : 3;
     const owner = ships.find((s) => s.id === sc.ownerId);
     const trailTint = owner ? resolveCosmetics(owner.cosmetics).trailTint : null;
     ctx.save();
@@ -458,7 +476,7 @@ export function drawObscuringClouds(
 
   if (ev && ev.kind === 'fog') {
     const fade = Math.min(1, ev.timeLeft / 3, (ev.maxTime - ev.timeLeft) / 2.5);
-    const fogCount = isHigh ? 8 : 5;
+    const fogCount = isHigh ? 5 : 3;
     ctx.save();
     ctx.translate(ev.x, ev.y);
     for (let i = 0; i < fogCount; i++) {
@@ -488,7 +506,7 @@ export function drawInkSmokePuff(
   tint: string | null = null,
 ): void {
   if (alpha < 0.02 || radius < 1) return;
-  const lobes = isHigh ? 9 : 6;
+  const lobes = isHigh ? 7 : 5;
   const boil = reducedMotion ? 0 : Math.floor(time * 5);
   const pts: Array<{ x: number; y: number }> = [];
   for (let i = 0; i < lobes; i++) {
@@ -538,24 +556,15 @@ export function drawInkSmokePuff(
     buildPath();
     ctx.clip();
     inkStroke(ctx, P.inkSoft, 1.15, Math.min(0.7, alpha * 0.85));
-    const hatch = Math.max(4, Math.floor(radius / 5.5));
+    const hatch = Math.max(2, Math.floor(radius / 9));
+    ctx.beginPath();
     for (let h = -hatch; h <= hatch; h++) {
-      const o = h * 5.4;
+      const o = h * 7.2;
       const skew = (hash2(seed, h + 90, 6) - 0.5) * 8;
-      ctx.beginPath();
       ctx.moveTo(x - radius * 1.1 + skew, y - radius * 0.85 + o);
       ctx.lineTo(x + radius * 1.05 + skew, y + radius * 0.2 + o);
-      ctx.stroke();
     }
-    // A few short cross-ticks for paper-grain feel
-    for (let k = 0; k < 5; k++) {
-      const hx = x + (hash2(seed, k, 70) - 0.5) * radius * 1.4;
-      const hy = y + (hash2(seed, k, 71) - 0.5) * radius * 1.2;
-      ctx.beginPath();
-      ctx.moveTo(hx - 3, hy);
-      ctx.lineTo(hx + 4, hy + 2);
-      ctx.stroke();
-    }
+    ctx.stroke();
     ctx.restore();
   }
 

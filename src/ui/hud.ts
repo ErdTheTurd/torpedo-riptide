@@ -377,7 +377,7 @@ export class Hud {
           ${activeCallout.subtitle ? `<div class="callout-sub">${escapeHtml(activeCallout.subtitle)}</div>` : ''}
         `;
       }
-      this.bannerEl.style.opacity = String(Math.min(1, activeCallout.timeLeft * 1.4));
+      this.bannerEl.style.opacity = String(Math.min(1, activeCallout.timeLeft / 0.55));
     } else if (this.lastBannerId !== -1) {
       this.lastBannerId = -1;
       this.bannerEl.classList.add('hidden');

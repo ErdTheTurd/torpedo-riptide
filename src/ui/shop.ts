@@ -100,7 +100,7 @@ export class ShipwrightShop {
           </div>
           <div class="shop-body">
             <div class="shop-preview-wrap">
-              <canvas id="shop-preview" width="280" height="200" aria-label="Ship preview"></canvas>
+              <canvas id="shop-preview" width="320" height="240" aria-label="Ship preview"></canvas>
               <div class="shop-preview-caption">Live chart preview</div>
             </div>
             <div class="shop-browse">
@@ -288,14 +288,15 @@ export class ShipwrightShop {
     const ship = makePreviewShip(previewEquip, this.previewAngle);
     const a = this.previewAngle;
     ctx.save();
-    ctx.translate(w * 0.5, h * 0.52);
+    ctx.translate(w * 0.5, h * 0.55);
+    ctx.scale(2, 2);
     const sampleWake = Array.from({ length: 12 }, (_, k) => {
-      const back = (11 - k) * 9;
+      const back = (11 - k) * 7;
       return {
         x: -Math.cos(a) * back,
         y: -Math.sin(a) * back,
         age: (11 - k) * 0.12,
-        width: 7,
+        width: 6,
         angle: a,
         isPlayer: true,
         tint: resolved.trailTint,
@@ -365,6 +366,7 @@ function makePreviewShip(
     inCurrent: false,
     isBounty: false,
     invuln: 0,
+    bornAt: 0,
     alive: true,
     sinking: 0,
     lastHitBy: null,

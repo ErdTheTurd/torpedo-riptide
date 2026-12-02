@@ -194,6 +194,19 @@ export function drawShip(
     ctx.ellipse(0, 0, L * 1.15, W * 1.38, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
+  // Faint ink spawn-protection ring (ends when invuln expires or the ship fires)
+  if (ship.invuln > 0 && sinkT === 0) {
+    const pulse = reducedMotion ? 0.85 : 0.7 + 0.3 * Math.sin(time * 4.2 + ship.bobPhase);
+    const fade = Math.min(1, ship.invuln / 1.1);
+    inkStroke(ctx, P.inkSoft, 2.1, 0.22 * fade * pulse);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, L * 1.55, W * 1.78, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    inkStroke(ctx, P.foam, 1.2, 0.35 * fade * pulse);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, L * 1.42, W * 1.62, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   if (ship.inCurrent && sinkT === 0) {
     inkStroke(ctx, P.foam, 1.6, 0.5);
     ctx.beginPath();

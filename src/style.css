@@ -456,13 +456,13 @@ body {
   border-left-color: var(--rust);
 }
 
-/* Callout / Map Event Banner */
+/* Callout / Map Event Banner — centered so it never covers the hull panel */
 .callout-banner {
   position: absolute;
-  top: 14px;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
-  padding: 7px 18px;
+  transform: translate(-50%, -50%);
+  padding: 6px 14px;
   text-align: center;
   background: linear-gradient(155deg, rgba(232, 220, 196, 0.95), rgba(214, 196, 158, 0.96));
   border: 2px solid var(--ink);
@@ -470,18 +470,18 @@ body {
   border-radius: 3px;
   pointer-events: none;
   z-index: 14;
-  max-width: min(360px, 84vw);
+  max-width: min(300px, 78vw);
   animation: bannerPop 0.3s ease-out;
 }
 
 @keyframes bannerPop {
   from {
     opacity: 0;
-    transform: translate(-50%, -10px) scale(0.95);
+    transform: translate(-50%, -58%) scale(0.95);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translate(-50%, -50%) scale(1);
   }
 }
 
@@ -907,12 +907,17 @@ body {
   }
 
   .callout-banner {
-    top: 66px;
-    padding: 5px 12px;
+    top: 50%;
+    padding: 4px 10px;
+    max-width: min(220px, 68vw);
   }
 
   .callout-title {
-    font-size: 0.92rem;
+    font-size: 0.78rem;
+  }
+
+  .callout-sub {
+    font-size: 0.62rem;
   }
 
   .tutorial-tip {
@@ -1286,6 +1291,13 @@ body {
   touch-action: none;
 }
 
+#shop-preview {
+  width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
 .shop-preview-caption {
   font-size: 0.72rem;
   color: var(--ink-soft);
@@ -1341,6 +1353,7 @@ body {
   padding: 6px 8px;
   border-radius: 2px;
   cursor: pointer;
+  font-family: var(--font-body);
 }
 
 .shop-row.selected,
@@ -1376,6 +1389,7 @@ body {
 }
 
 .shop-row-text em {
+  font-family: var(--font-body);
   font-style: normal;
   font-size: 0.72rem;
   color: var(--ink-soft);
@@ -1385,6 +1399,7 @@ body {
 }
 
 .shop-row-badge {
+  font-family: var(--font-body);
   font-size: 0.7rem;
   color: var(--ink-soft);
   white-space: nowrap;
@@ -1401,11 +1416,13 @@ body {
 }
 
 .shop-item-blurb {
+  font-family: var(--font-body);
   font-size: 0.8rem;
   color: var(--ink-soft);
 }
 
 .shop-item-price {
+  font-family: var(--font-body);
   margin-top: 2px;
   font-size: 0.85rem;
 }

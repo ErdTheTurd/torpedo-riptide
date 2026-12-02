@@ -435,12 +435,18 @@ export class Renderer {
       );
     }
 
-    // 10. Particles (Low mode thins secondary particles to keep locked 60fps!)
-    for (let i = 0; i < world.particles.length; i++) {
+    // 10. Particles (budgeted; Low thins secondary kinds harder)
+    const particleBudget = isHigh ? 120 : 64;
+    let drawnParticles = 0;
+    for (let i = world.particles.length - 1; i >= 0; i--) {
+      if (drawnParticles >= particleBudget) break;
       const p = world.particles[i]!;
-      if (!isHigh && (i & 1) === 1 && (p.kind === 'bubble' || p.kind === 'ember' || p.kind === 'droplet')) continue;
+      if (!isHigh && (i & 1) === 1 && (p.kind === 'bubble' || p.kind === 'ember' || p.kind === 'droplet' || p.kind === 'foam')) {
+        continue;
+      }
       if (!this.inView(p.x, p.y, 48)) continue;
       drawParticle(ctx, p, isHigh, this.reducedMotion);
+      drawnParticles++;
     }
 
     // 11. Obscuring Clouds (Sea Fog Bank & Runner Smoke Screen) above ships

@@ -1,4 +1,4 @@
-import { COSMETICS_KEY } from './constants';
+import { COSMETICS_KEY, FIRST_SAIL_KEY } from './constants';
 import type { Rng } from './rng';
 import type { GameStats } from './types';
 
@@ -51,6 +51,8 @@ export interface CoinBreakdown {
   placement: number;
   streak: number;
   bounty: number;
+  survival: number;
+  firstSail: number;
   total: number;
 }
 
@@ -369,20 +371,37 @@ export function equipCosmetic(state: CosmeticsSave, id: string | null, slot: Cos
   return next;
 }
 
-/** Typical 5-minute run ≈ 120–180 coins → one cheap item; priciest ≈ 10 runs. */
+/**
+ * Average 3–5 minute run ≈ 60–100 coins (one cheap item).
+ * Priciest cosmetics still take roughly ~10 solid runs.
+ * First sail grants a one-time +40 harbor stipend.
+ */
 export function computeCoinReward(
   stats: GameStats,
   placement: number,
   heldBounty: boolean,
+  isFirstSail = false,
 ): CoinBreakdown {
-  const sinks = stats.shipsSunk * 14;
+  const sinks = stats.shipsSunk * 12;
   const loot = stats.lootCollected * 4;
   const placementPay =
-    placement <= 1 ? 60 : placement === 2 ? 40 : placement === 3 ? 25 : placement <= 6 ? 12 : 5;
-  const streak = stats.bestStreak * 6;
-  const bounty = heldBounty ? 35 : 0;
-  const total = sinks + loot + placementPay + streak + bounty;
-  return { sinks, loot, placement: placementPay, streak, bounty, total };
+    placement <= 1 ? 35 : placement === 2 ? 25 : placement === 3 ? 18 : placement <= 6 ? 12 : 8;
+  const streak = stats.bestStreak * 5;
+  const bounty = heldBounty ? 30 : 0;
+  const survival = Math.min(40, Math.floor(stats.timeAlive / 10));
+  const firstSail = isFirstSail ? 40 : 0;
+  const total = sinks + loot + placementPay + streak + bounty + survival + firstSail;
+  return { sinks, loot, placement: placementPay, streak, bounty, survival, firstSail, total };
+}
+
+export function claimFirstSailBonus(): boolean {
+  try {
+    if (localStorage.getItem(FIRST_SAIL_KEY) === '1') return false;
+    localStorage.setItem(FIRST_SAIL_KEY, '1');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function grantCoins(state: CosmeticsSave, amount: number): CosmeticsSave {

@@ -9,6 +9,9 @@ import {
   ISLAND_COUNT,
   LEVEL_STEP,
   LOOT_TARGET,
+  PARTICLE_CAP_HIGH,
+  SPAWN_CLEAR_DIST,
+  SPAWN_INVULN,
   WORLD_SIZE,
 } from './constants';
 import { generateCurrents, sampleCurrent, stepWind, windSpeedFactor } from './currents';
@@ -79,6 +82,54 @@ function findSafeSpot(islands: Island[], rng: Rng, pad = 95, nearOrigin?: { min:
   return { x: 0, y: 0 };
 }
 
+/** Clear water away from islands and existing ships (wrap-aware). */
+function findClearWater(
+  islands: Island[],
+  ships: ShipState[],
+  rng: Rng,
+  padIslands = 95,
+  minShipDist = SPAWN_CLEAR_DIST,
+): { x: number; y: number } {
+  const half = WORLD_SIZE / 2 - 140;
+  for (let tries = 0; tries < 80; tries++) {
+    const x = rng.range(-half, half);
+    const y = rng.range(-half, half);
+    let ok = true;
+    for (const isl of islands) {
+      const dx = wrapDelta(x - isl.x, WORLD_SIZE);
+      const dy = wrapDelta(y - isl.y, WORLD_SIZE);
+      if (Math.hypot(dx, dy) < isl.radius + padIslands) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    for (const ship of ships) {
+      if (!ship.alive && ship.sinking <= 0) continue;
+      const dx = wrapDelta(x - ship.x, WORLD_SIZE);
+      const dy = wrapDelta(y - ship.y, WORLD_SIZE);
+      if (Math.hypot(dx, dy) < minShipDist) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return { x, y };
+  }
+  // Fallback: antipode of the first living ship, or origin
+  const anchor = ships.find((s) => s.alive) ?? ships[0];
+  if (anchor) {
+    return {
+      x: wrapCoord(anchor.x + WORLD_SIZE * 0.5, WORLD_SIZE),
+      y: wrapCoord(anchor.y + WORLD_SIZE * 0.5, WORLD_SIZE),
+    };
+  }
+  return { x: 0, y: 0 };
+}
+
+function breakSpawnProtection(ship: ShipState): void {
+  if (ship.invuln > 0) ship.invuln = 0;
+}
+
 function makeShip(
   id: number,
   name: string,
@@ -145,7 +196,8 @@ function makeShip(
     bobPhase: rng.range(0, Math.PI * 2),
     inCurrent: false,
     isBounty: false,
-    invuln: isEventGalleon ? 0.8 : 1.1,
+    invuln: isEventGalleon ? 0.8 : SPAWN_INVULN,
+    bornAt: 0,
     alive: true,
     sinking: 0,
     lastHitBy: null,
@@ -210,21 +262,21 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
   // Riptide currents weaving across the sea
   const currents = generateCurrents(rng, islands);
 
-  // Player starts at origin facing slightly NE toward starter loot & riptide current
-  const player = makeShip(nextId++, sanitizeNickname(playerName), false, 0, 0, rng);
+  // Player starts in clear water with full spawn protection
+  const playerSpot = findSafeSpot(islands, rng, 120);
+  const player = makeShip(nextId++, sanitizeNickname(playerName), false, playerSpot.x, playerSpot.y, rng);
   const savedCosmetics = loadCosmetics();
   player.cosmetics = { ...savedCosmetics.equipped };
   player.angle = -0.22;
+  player.invuln = SPAWN_INVULN;
   const ships: ShipState[] = [player];
 
-  // Bots — place 2 lively early bots near spawn so action starts within 3 seconds!
+  // Bots — keep them about 1.5 screens away so the first minute is learnable
   for (let i = 0; i < BOT_COUNT; i++) {
-    const pers = i === 0 ? 'raider' : i === 1 ? 'skirmisher' : PERSONALITIES[i % PERSONALITIES.length]!;
-    const spot =
-      i < 2
-        ? findSafeSpot(islands, rng, 70, { min: 320, max: 460 })
-        : findSafeSpot(islands, rng, 95);
+    const pers = PERSONALITIES[i % PERSONALITIES.length]!;
+    const spot = findClearWater(islands, ships, rng, 95, SPAWN_CLEAR_DIST);
     const bot = makeShip(nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers);
+    bot.invuln = Math.min(SPAWN_INVULN, 2.2);
     // Give half the room varied starting progress so the chart already feels alive!
     if (i >= 2 && i < 6) {
       bot.score = Math.round(rng.range(70, 210));
@@ -235,17 +287,25 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
     ships.push(bot);
   }
 
-  // Starter loot ahead of spawn + world loot
+  // Starter loot ahead of the player + world loot
   const loot: LootItem[] = [];
-  const starterCoords: Array<[number, number, LootKind]> = [
+  const starterOffsets: Array<[number, number, LootKind]> = [
     [135, -30, 'gold'],
     [195, 40, 'gold'],
     [105, 115, 'powder'],
     [-115, 95, 'repair'],
     [255, 85, 'torpedo'],
   ];
-  for (const [lx, ly, kind] of starterCoords) {
-    loot.push(makeLoot(nextId++, lx, ly, rng, kind));
+  for (const [ox, oy, kind] of starterOffsets) {
+    loot.push(
+      makeLoot(
+        nextId++,
+        wrapCoord(player.x + ox, WORLD_SIZE),
+        wrapCoord(player.y + oy, WORLD_SIZE),
+        rng,
+        kind,
+      ),
+    );
   }
   for (let i = loot.length; i < LOOT_TARGET; i++) {
     const spot = findSafeSpot(islands, rng, 55);
@@ -334,7 +394,7 @@ export function choosePath(world: WorldState, path: Exclude<ShipPath, 'none'>): 
   world.pendingPathChoiceFor = null;
   world.stats.path = path;
   world.events.push({ type: 'upgrade', x: player.x, y: player.y, shipId: player.id });
-  pushCallout(world, shipClassTitle(player.tier, path).toUpperCase(), `${path.toUpperCase()} LINE CHARTERED`, 'mustard', 2.8);
+  pushCallout(world, shipClassTitle(player.tier, path).toUpperCase(), `${path.toUpperCase()} LINE CHARTERED`, 'mustard', 2.0);
   openNextUpgradeOffer(world, new Rng(world.seed ^ (world.tick * 2246822519)));
 }
 
@@ -379,7 +439,8 @@ function spawnParticle(
   angle = 0,
   color?: string,
 ): void {
-  if (world.particles.length > 360) world.particles.shift();
+  const cap = PARTICLE_CAP_HIGH;
+  while (world.particles.length >= cap) world.particles.shift();
   world.particles.push({ x, y, vx, vy, size, life, maxLife: life, kind, angle, color });
 }
 
@@ -451,6 +512,7 @@ function fireBroadside(
       rng.range(0, Math.PI * 2),
     );
   }
+  breakSpawnProtection(ship);
   // Recoil heel
   ship.heel = clamp(ship.heel + (side === 'port' ? 0.5 : -0.5), -1, 1);
   world.events.push({
@@ -468,6 +530,7 @@ function fireTorpedo(world: WorldState, ship: ShipState): void {
   const stats = computeStats(ship);
   ship.torpedoCharges -= 1;
   ship.torpedoFireCd = BASE_SHIP.torpedoFireCd;
+  breakSpawnProtection(ship);
   const powderMult = ship.powderTimer > 0 ? 1.3 : 1;
   const ox = ship.x + Math.cos(ship.angle) * (ship.radius * 1.18);
   const oy = ship.y + Math.sin(ship.angle) * (ship.radius * 1.18);
@@ -1377,9 +1440,12 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
   }
   const activeNormalBots = world.ships.filter((s) => s.isBot && !s.isEventGalleon).length;
   for (let i = activeNormalBots; i < BOT_COUNT; i++) {
-    const spot = findSafeSpot(world.islands, rng, 95);
+    const spot = findClearWater(world.islands, world.ships, rng, 95, SPAWN_CLEAR_DIST * 0.72);
     const pers = PERSONALITIES[Math.floor(rng.next() * PERSONALITIES.length)]!;
-    world.ships.push(makeShip(world.nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers));
+    const bot = makeShip(world.nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers);
+    bot.bornAt = world.time;
+    bot.invuln = Math.min(SPAWN_INVULN, 2.2);
+    world.ships.push(bot);
   }
 
   // Update #1 Bounty leader

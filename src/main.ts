@@ -1,5 +1,6 @@
 import { DT, MUTE_KEY, NICK_KEY } from './game/constants';
 import {
+  claimFirstSailBonus,
   computeCoinReward,
   grantCoins,
   loadCosmetics,
@@ -160,7 +161,8 @@ function endRun(): void {
       .filter((s) => !s.isEventGalleon)
       .sort((a, b) => b.score - a.score);
     const place = Math.max(1, ranked.findIndex((s) => s.id === world!.playerId) + 1);
-    const earned = computeCoinReward(world.stats, place, world.stats.heldBounty);
+    const firstSail = claimFirstSailBonus();
+    const earned = computeCoinReward(world.stats, place, world.stats.heldBounty, firstSail);
     const purse = grantCoins(loadCosmetics(), earned.total);
     menu.showDeath(
       world.stats,

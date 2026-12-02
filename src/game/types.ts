@@ -120,6 +120,8 @@ export interface ShipState {
   inCurrent: boolean;
   isBounty: boolean;
   invuln: number;
+  /** World time when this ship entered the sea. */
+  bornAt: number;
   alive: boolean;
   sinking: number; // 0 alive, >0..1 sinking progress
   lastHitBy: number | null;
