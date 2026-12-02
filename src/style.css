@@ -1458,13 +1458,21 @@ body {
   min-width: 120px;
 }
 
-@media (pointer: coarse), (max-width: 760px) {
+/* Narrow / phone: shrink preview so the item list stays usable; Close stays pinned. */
+@media (max-width: 760px) {
   .shop-sheet {
-    width: min(390px, 96vw);
+    width: min(440px, 96vw);
+    max-height: min(94vh, 760px);
   }
 
   .shop-card {
     padding: 10px;
+    gap: 8px;
+    max-height: min(90vh, 720px);
+  }
+
+  .shop-head {
+    flex-shrink: 0;
   }
 
   .shop-title {
@@ -1473,19 +1481,103 @@ body {
 
   .shop-body {
     grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+    overflow: hidden;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .shop-preview-wrap {
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 8px;
   }
 
   #shop-preview {
-    max-width: min(320px, 100%);
+    width: 128px;
+    max-width: 36vw;
+    max-height: 96px;
+    aspect-ratio: 320 / 240;
   }
 
-  .shop-list {
-    max-height: 28vh;
+  .shop-preview-caption {
+    margin: 0;
+  }
+
+  .shop-browse {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .shop-tabs {
+    flex-shrink: 0;
   }
 
   .shop-tab {
-    font-size: 0.7rem;
-    padding: 3px 6px;
+    font-size: 0.72rem;
+    padding: 6px 8px;
+  }
+
+  .shop-list {
+    flex: 1 1 auto;
+    min-height: 11.5rem; /* ~3–4 tappable rows */
+    max-height: none;
+  }
+
+  .shop-row {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+
+  .shop-detail {
+    flex-shrink: 0;
+  }
+
+  .shop-close {
+    flex-shrink: 0;
+  }
+}
+
+/* Landscape phone: side thumbnail, maximize list height */
+@media (max-width: 900px) and (max-height: 480px) {
+  .shop-sheet {
+    width: min(96vw, 720px);
+    max-height: 96vh;
+  }
+
+  .shop-card {
+    max-height: 94vh;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .shop-body {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  .shop-preview-wrap {
+    flex-direction: column;
+    justify-content: flex-start;
+  }
+
+  #shop-preview {
+    width: 100%;
+    max-width: 112px;
+    max-height: 84px;
+  }
+
+  .shop-list {
+    min-height: 8.5rem;
+  }
+
+  .shop-tab {
+    padding: 5px 7px;
   }
 }
 
