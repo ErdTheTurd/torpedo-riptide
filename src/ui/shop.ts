@@ -5,6 +5,7 @@ import {
   buyCosmetic,
   buyMetaUpgrade,
   cosmeticsBySlot,
+  defaultIdForSlot,
   disarmBoost,
   equipCosmetic,
   isCosmeticTab,
@@ -32,7 +33,6 @@ export class ShipwrightShop {
   private tryOnId: string | null = null;
   private previewCanvas: HTMLCanvasElement | null = null;
   private previewCtx: CanvasRenderingContext2D | null = null;
-  private previewAngle = -0.55;
   private raf = 0;
   private reducedMotion = false;
   onChange: ((state: CosmeticsSave) => void) | null = null;
@@ -64,7 +64,7 @@ export class ShipwrightShop {
   open(): void {
     this.refreshFromStorage();
     this.panel.classList.remove('hidden');
-    if (!this.selectedId) this.selectedId = this.defaultSelectionForTab(this.tab);
+    this.selectedId = this.defaultSelectionForTab(this.tab);
     this.tryOnId = null;
     this.render(`.shop-tab[data-tab="${this.tab}"]`, true);
     this.startPreview();
@@ -84,7 +84,9 @@ export class ShipwrightShop {
   private defaultSelectionForTab(tab: ShopTabId): string | null {
     if (tab === 'upgrades') return META_UPGRADES[0]?.id ?? null;
     if (tab === 'boosts') return BOOST_CATALOG[0]?.id ?? null;
-    return cosmeticsBySlot(tab)[0]?.id ?? null;
+    const list = cosmeticsBySlot(tab);
+    const equippedId = this.state.equipped[tab] ?? defaultIdForSlot(tab);
+    return list.some((i) => i.id === equippedId) ? equippedId : (list[0]?.id ?? null);
   }
 
   private listIds(): string[] {
@@ -173,6 +175,8 @@ export class ShipwrightShop {
       }
     }
 
+    if (revealActiveTab) this.revealRowInList(this.panel.querySelector<HTMLElement>('.shop-row.selected'));
+
     if (restore) {
       const pickFocusable = (sel: string): HTMLElement | null => {
         const el = this.panel.querySelector(sel) as HTMLElement | null;
@@ -185,7 +189,12 @@ export class ShipwrightShop {
         pickFocusable('.shop-row.selected') ??
         (hadFocus ? pickFocusable('.shop-tab.active') : null);
       target?.focus({ preventScroll: true });
+      if (target?.classList.contains('shop-row')) this.revealRowInList(target);
     }
+  }
+
+  private revealRowInList(row: HTMLElement | null): void {
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   private renderList(): string {
@@ -194,7 +203,7 @@ export class ShipwrightShop {
         const lv = this.state.upgrades[u.id] ?? 0;
         const maxed = lv >= u.maxLevel;
         const cost = maxed ? 0 : u.costForLevel(lv + 1);
-        const badge = maxed ? `Lv ${lv}/${u.maxLevel}` : `Lv ${lv} · ${cost}c`;
+        const badge = maxed ? `Lv ${lv}/${u.maxLevel}` : `Lv ${lv}/${u.maxLevel} · ${cost} coins`;
         const sel = this.selectedId === u.id ? ' selected' : '';
         return `<button type="button" class="shop-row${sel}" data-id="${u.id}" role="option" aria-selected="${this.selectedId === u.id}">
           <span class="shop-swatch" style="background:${P.mustard}"></span>
@@ -207,7 +216,7 @@ export class ShipwrightShop {
       return BOOST_CATALOG.map((b) => {
         const count = this.state.boosts[b.id] ?? 0;
         const armed = this.state.armedBoosts.includes(b.id);
-        const badge = armed ? `Armed · ×${count}` : count > 0 ? `×${count}` : `${b.price}c`;
+        const badge = armed ? `Armed · ×${count}` : count > 0 ? `×${count}` : `${b.price} coins`;
         const sel = this.selectedId === b.id ? ' selected' : '';
         return `<button type="button" class="shop-row${sel}${armed ? ' equipped' : ''}" data-id="${b.id}" role="option" aria-selected="${this.selectedId === b.id}">
           <span class="shop-swatch" style="background:${P.rust}"></span>
@@ -236,7 +245,7 @@ export class ShipwrightShop {
         ${next ? `<div class="shop-item-blurb">Next: ${escapeHtml(next)}</div>` : '<div class="shop-item-blurb">Max level.</div>'}
         <div class="shop-actions">
           <button type="button" class="primary-btn" id="shop-buy" ${maxed || this.state.coins < cost ? 'disabled' : ''}>
-            ${maxed ? 'Maxed' : `Buy level ${lv + 1} · ${cost} coins`}
+            ${maxed ? 'Maxed' : `Buy level ${lv + 1} — ${cost} coins`}
           </button>
         </div>`;
     }
@@ -252,7 +261,7 @@ export class ShipwrightShop {
         <div class="shop-item-price">Owned ×${count} / ${b.maxStack}${armed ? ' · Armed for next run' : ''}</div>
         <div class="shop-actions">
           <button type="button" class="primary-btn" id="shop-buy" ${full || this.state.coins < b.price ? 'disabled' : ''}>
-            ${full ? 'Full' : `Buy · ${b.price} coins`}
+            ${full ? 'Full' : `Buy — ${b.price} coins`}
           </button>
           ${
             count > 0
@@ -271,13 +280,13 @@ export class ShipwrightShop {
     const isFreeDefault = isDefaultCosmetic(selected.id) || selected.price <= 0;
     return `<div class="shop-item-name">${escapeHtml(selected.name)}</div>
       <div class="shop-item-blurb">${escapeHtml(selected.blurb)}</div>
-      <div class="shop-item-price">${isFreeDefault ? 'Free · Default' : `${selected.price}c`}</div>
+      <div class="shop-item-price">${isFreeDefault ? 'Free · Default' : `${selected.price} coins`}</div>
       <div class="shop-actions">
         ${
           owned || isFreeDefault
             ? `<button type="button" class="primary-btn" id="shop-equip" ${equipped ? 'disabled' : ''}>${equipped ? 'Equipped' : 'Equip'}</button>
                <button type="button" class="ghost-btn" id="shop-unequip" ${equipped && !isFreeDefault ? '' : 'disabled'}>Unequip</button>`
-            : `<button type="button" class="primary-btn" id="shop-buy" ${this.state.coins >= selected.price ? '' : 'disabled'}>Buy · ${selected.price} coins</button>`
+            : `<button type="button" class="primary-btn" id="shop-buy" ${this.state.coins >= selected.price ? '' : 'disabled'}>Buy — ${selected.price} coins</button>`
         }
       </div>`;
   }
@@ -386,11 +395,12 @@ export class ShipwrightShop {
         ? 'Free'
         : owned
           ? 'Owned'
-          : `${item.price}c`;
+          : `${item.price} coins`;
+    const badgeClass = equipped ? 'shop-row-badge tag-equipped' : 'shop-row-badge';
     return `<button type="button" class="shop-row${sel}${owned ? ' owned' : ''}${equipped ? ' equipped' : ''}" data-id="${item.id}" role="option" aria-selected="${this.selectedId === item.id}">
       <span class="shop-swatch" data-slot="${item.slot}" style="${swatchStyle(item)}"></span>
       <span class="shop-row-text"><strong>${escapeHtml(item.name)}</strong><em>${escapeHtml(item.blurb)}</em></span>
-      <span class="shop-row-badge">${badge}</span>
+      <span class="${badgeClass}">${badge}</span>
     </button>`;
   }
 
@@ -398,7 +408,6 @@ export class ShipwrightShop {
     this.stopPreview();
     const tick = () => {
       this.drawPreview();
-      if (!this.reducedMotion) this.previewAngle += 0.012;
       this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
@@ -442,8 +451,11 @@ export class ShipwrightShop {
     }
     const resolved = resolveCosmetics(previewEquip);
 
-    const ship = makePreviewShip(previewEquip, this.previewAngle);
-    const a = this.previewAngle;
+    const t = performance.now() / 1000;
+    const sway = this.reducedMotion ? 0 : PREVIEW_SWAY_AMP * Math.sin(t * PREVIEW_SWAY_SPEED);
+    const angVel = this.reducedMotion ? 0 : PREVIEW_SWAY_AMP * PREVIEW_SWAY_SPEED * Math.cos(t * PREVIEW_SWAY_SPEED);
+    const a = PREVIEW_HEADING + sway;
+    const ship = makePreviewShip(previewEquip, a, angVel);
     ctx.save();
     ctx.translate(w * 0.5, h * 0.58);
     ctx.scale(3.1, 3.1);
@@ -462,12 +474,17 @@ export class ShipwrightShop {
     drawWake(ctx, sampleWake, true);
     ship.x = 0;
     ship.y = 0;
-    drawShip(ctx, ship, performance.now() / 1000, -0.4, this.reducedMotion, true, true, 0);
+    drawShip(ctx, ship, t, -0.4, this.reducedMotion, true, true, 0);
     ctx.restore();
   }
 }
 
-function makePreviewShip(cosmetics: CosmeticsSave['equipped'], angle: number): ShipState {
+/** Matches the sim's spawn heading so the preview sails like a fresh ship. */
+const PREVIEW_HEADING = -0.22;
+const PREVIEW_SWAY_AMP = 0.1;
+const PREVIEW_SWAY_SPEED = 0.9;
+
+function makePreviewShip(cosmetics: CosmeticsSave['equipped'], angle: number, angVel: number): ShipState {
   return {
     id: -1,
     name: 'Preview',
@@ -477,7 +494,7 @@ function makePreviewShip(cosmetics: CosmeticsSave['equipped'], angle: number): S
     vx: 40,
     vy: 0,
     angle,
-    angVel: 0.05,
+    angVel,
     hull: 120,
     maxHull: 120,
     radius: 30,
@@ -515,7 +532,7 @@ function makePreviewShip(cosmetics: CosmeticsSave['equipped'], angle: number): S
     colorSeed: 1,
     cosmetics,
     sailFill: 0.85,
-    heel: 0.08,
+    heel: Math.max(-0.75, Math.min(0.75, angVel * 0.32)),
     bobPhase: 0,
     inCurrent: false,
     isBounty: false,
