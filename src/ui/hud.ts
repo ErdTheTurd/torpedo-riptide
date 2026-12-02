@@ -22,10 +22,10 @@ const SETTINGS_ICON_SVG = `
 `;
 
 const TUTORIAL_STEPS = [
-  'Use riptide currents for a speed boost. Watch the wind compass.',
-  'Hold Q/E (or PORT/STBD) to charge stronger broadsides.',
-  'Space/F fires torpedoes. Hits from behind deal critical damage.',
-  'Hit Tier 2 to pick a ship line and unlock your R/Shift ability.',
+  'Riptide currents speed you up. The compass shows wind direction.',
+  'Hold Q or E (or PORT / STBD) to charge a broadside.',
+  'Space or F fires a torpedo. Hits from behind do more damage.',
+  'At Tier 2 you pick a ship line and unlock the R / Shift ability.',
 ];
 
 export class Hud {

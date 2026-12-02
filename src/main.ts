@@ -34,7 +34,7 @@ let deathDelay = 0;
 let accum = 0;
 let last = performance.now();
 let latestInput: InputState = emptyInput();
-let ambience: WorldState = createWorld('Harbor', 42);
+let ambience: WorldState = createWorld('Harbor', 42, { applyShopMeta: false });
 
 function resize(): void {
   renderer.resize();
@@ -162,7 +162,14 @@ function endRun(): void {
       .sort((a, b) => b.score - a.score);
     const place = Math.max(1, ranked.findIndex((s) => s.id === world!.playerId) + 1);
     const firstSail = claimFirstSailBonus();
-    const earned = computeCoinReward(world.stats, place, world.stats.heldBounty, firstSail);
+    const earned = computeCoinReward(
+      world.stats,
+      place,
+      world.stats.heldBounty,
+      firstSail,
+      world.runMods.coinMult,
+      world.runMods.doubleCoins,
+    );
     const purse = grantCoins(loadCosmetics(), earned.total);
     menu.showDeath(
       world.stats,

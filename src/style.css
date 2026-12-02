@@ -1312,6 +1312,10 @@ body {
   gap: 5px;
 }
 
+.shop-preview-dim {
+  opacity: 0.72;
+}
+
 .shop-tab {
   border: 2px solid var(--ink);
   background: rgba(255, 255, 255, 0.3);
@@ -1515,11 +1519,17 @@ body {
 
   .shop-tabs {
     flex-shrink: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    padding-bottom: 2px;
   }
 
   .shop-tab {
     font-size: 0.72rem;
     padding: 6px 8px;
+    flex: 0 0 auto;
   }
 
   .shop-list {

@@ -448,6 +448,24 @@ export function drawShip(
         ctx.globalAlpha = 1;
       } else if (cos.sailPattern === 'cross') {
         drawInkHatching(ctx, 0, -span * 0.7, depth, span * 1.4, 5.2, Math.PI * 0.22, cos.sailTint ?? P.ink, 0.22, false, ship.id + m);
+      } else if (cos.sailPattern === 'bands') {
+        ctx.fillStyle = cos.sailTint ?? stripeColor;
+        ctx.globalAlpha = 0.4;
+        for (const f of [-0.42, 0, 0.42]) {
+          ctx.fillRect(-1, span * f - span * 0.1, depth * 1.15, span * 0.16);
+        }
+        ctx.globalAlpha = 1;
+      } else if (cos.sailPattern === 'checks') {
+        ctx.fillStyle = cos.sailTint ?? stripeColor;
+        ctx.globalAlpha = 0.38;
+        const cell = span * 0.28;
+        for (let iy = -2; iy <= 2; iy++) {
+          for (let ix = 0; ix <= 2; ix++) {
+            if ((ix + iy + 10) % 2 !== 0) continue;
+            ctx.fillRect(ix * cell * 0.55, iy * cell - cell * 0.35, cell * 0.5, cell * 0.55);
+          }
+        }
+        ctx.globalAlpha = 1;
       } else {
         ctx.fillStyle = stripeColor;
         ctx.globalAlpha = ship.isEventGalleon ? 0.55 : isPlayer ? 0.35 : 0.25;
@@ -704,7 +722,7 @@ function drawShipLabel(
 
 function drawFigurehead(
   ctx: CanvasRenderingContext2D,
-  kind: 'serpent' | 'albatross' | 'ram' | 'lantern' | 'anchor',
+  kind: 'serpent' | 'albatross' | 'ram' | 'lantern' | 'anchor' | 'kraken' | 'swordfish' | 'barrel' | 'compass',
   L: number,
   W: number,
   time: number,
@@ -772,6 +790,55 @@ function drawFigurehead(
     ctx.moveTo(-5, -6);
     ctx.lineTo(5, -6);
     ctx.stroke();
+  } else if (kind === 'kraken') {
+    inkStroke(ctx, P.ink, 2.0, 0.95);
+    ctx.beginPath();
+    ctx.moveTo(-6, 2);
+    ctx.quadraticCurveTo(2, -12, 14, -4);
+    ctx.quadraticCurveTo(8, 2, 12, 8);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-4, 0);
+    ctx.quadraticCurveTo(6, 10, 11, 4);
+    ctx.stroke();
+  } else if (kind === 'swordfish') {
+    inkStroke(ctx, P.ink, 1.8, 0.95);
+    ctx.beginPath();
+    ctx.moveTo(-6, 0);
+    ctx.lineTo(16, 0);
+    ctx.moveTo(-2, -5);
+    ctx.quadraticCurveTo(4, 0, -2, 5);
+    ctx.stroke();
+  } else if (kind === 'barrel') {
+    ctx.fillStyle = P.deck;
+    ctx.beginPath();
+    ctx.ellipse(4, 0, 7, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    inkStroke(ctx, P.ink, 1.5, 0.95);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-2, -6);
+    ctx.lineTo(10, -6);
+    ctx.moveTo(-2, 6);
+    ctx.lineTo(10, 6);
+    ctx.stroke();
+  } else if (kind === 'compass') {
+    inkStroke(ctx, P.ink, 1.6, 0.95);
+    ctx.beginPath();
+    ctx.arc(4, 0, 7, 0, Math.PI * 2);
+    ctx.moveTo(4, -7);
+    ctx.lineTo(4, 7);
+    ctx.moveTo(-3, 0);
+    ctx.lineTo(11, 0);
+    ctx.stroke();
+    ctx.fillStyle = P.mustard;
+    ctx.beginPath();
+    ctx.moveTo(4, -6);
+    ctx.lineTo(6, 0);
+    ctx.lineTo(4, 6);
+    ctx.lineTo(2, 0);
+    ctx.closePath();
+    ctx.fill();
   }
   ctx.restore();
 }

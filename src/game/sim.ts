@@ -17,7 +17,8 @@ import {
 import { generateCurrents, sampleCurrent, stepWind, windSpeedFactor } from './currents';
 import { angleDiff, clamp, wrapCoord, wrapDelta } from './math';
 import { makeBotName, sanitizeNickname } from './names';
-import { loadCosmetics, randomBotCosmetics } from './cosmetics';
+import { consumeArmedBoosts, loadCosmetics, randomBotCosmetics } from './cosmetics';
+import { emptyUpgradeLevels, resolveRunMeta } from './metaProgress';
 import { Rng } from './rng';
 import { applyTierToShip, computeStats, shipClassTitle } from './shipStats';
 import type {
@@ -232,6 +233,9 @@ function makeShip(
     aiDodgeTimer: 0,
     aiDodgeDir: 1,
     fireEmitTimer: 0,
+    shopHullFlat: 0,
+    shopReloadMult: 1,
+    shopSpeedMult: 1,
   };
   if (isEventGalleon) {
     ship.upgrades.cannon = 2;
@@ -268,7 +272,12 @@ function makeLoot(id: number, x: number, y: number, rng: Rng, forcedKind?: LootK
   };
 }
 
-export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): WorldState {
+export function createWorld(
+  playerName: string,
+  seed = Date.now() & 0xfffffff,
+  opts: { applyShopMeta?: boolean } = {},
+): WorldState {
+  const applyShopMeta = opts.applyShopMeta !== false;
   const rng = new Rng(seed);
   let nextId = 1;
 
@@ -287,10 +296,32 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
   // Player starts in clear water near the chart center with full spawn protection
   const playerSpot = findSafeSpot(islands, rng, 120, { min: 0, max: 160 });
   const player = makeShip(nextId++, sanitizeNickname(playerName), false, playerSpot.x, playerSpot.y, rng);
-  const savedCosmetics = loadCosmetics();
-  player.cosmetics = { ...savedCosmetics.equipped };
+  let save = loadCosmetics();
+  let armed: string[] = [];
+  if (applyShopMeta) {
+    const consumed = consumeArmedBoosts(save);
+    save = consumed.state;
+    armed = consumed.armed;
+  }
+  const mods = resolveRunMeta(applyShopMeta ? save.upgrades : emptyUpgradeLevels(), armed);
+  player.cosmetics = { ...save.equipped };
+  player.shopHullFlat = mods.hullFlat;
+  player.shopReloadMult = mods.reloadMult;
+  player.shopSpeedMult = mods.speedMult;
   player.angle = -0.22;
-  player.invuln = SPAWN_INVULN;
+  player.invuln = SPAWN_INVULN + mods.spawnShieldBonus;
+  if (mods.headStartScore > 0) {
+    player.score = mods.headStartScore;
+    player.level = 1 + Math.floor(player.score / LEVEL_STEP);
+  }
+  applyTierToShip(player);
+  player.hull = player.maxHull;
+  if (mods.startTorps > 0 || mods.spareTorps) {
+    const bonus = mods.startTorps + (mods.spareTorps ? 1 : 0);
+    player.torpedoMaxCharges = Math.max(player.torpedoMaxCharges, BASE_SHIP.torpedoMaxCharges + bonus);
+    player.torpedoCharges = player.torpedoMaxCharges;
+  }
+  if (mods.powderStart) player.powderTimer = 10.5;
   const ships: ShipState[] = [player];
 
   // Bots — keep them about 1.5 screens away so the first minute is learnable
@@ -299,11 +330,16 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
     const spot = findClearWater(islands, ships, rng, 95, SPAWN_CLEAR_DIST, player.id);
     const bot = makeShip(nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers);
     bot.invuln = Math.min(SPAWN_INVULN, 2.2);
+    bot.skill = Math.min(0.98, (bot.skill ?? 0.5) + mods.botSkillBoost);
     // Give half the room varied starting progress so the chart already feels alive!
     if (i >= 2 && i < 6) {
-      bot.score = Math.round(rng.range(70, 210));
+      bot.score = Math.round(rng.range(70, 210) + mods.botScoreBoost * 0.35);
       bot.level = 1 + Math.floor(bot.score / LEVEL_STEP);
       if (bot.score >= 110) bot.path = chooseBotPath(bot, rng);
+      applyTierToShip(bot);
+    } else if (mods.botScoreBoost > 40 && i < 9) {
+      bot.score = Math.round(rng.range(20, 80) + mods.botScoreBoost * 0.2);
+      bot.level = 1 + Math.floor(bot.score / LEVEL_STEP);
       applyTierToShip(bot);
     }
     ships.push(bot);
@@ -371,10 +407,18 @@ export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): 
       shipsSunk: 0,
       bestStreak: 0,
       lootCollected: 0,
-      score: 0,
-      highestTier: 0,
+      score: mods.headStartScore,
+      highestTier: player.tier,
       path: 'none',
       heldBounty: false,
+    },
+    runMods: {
+      lootMagnet: mods.lootMagnet,
+      coinMult: mods.coinMult,
+      doubleCoins: mods.doubleCoins,
+      extraLives: mods.extraLives,
+      botSkillBoost: mods.botSkillBoost,
+      botScoreBoost: mods.botScoreBoost,
     },
   };
 }
@@ -416,7 +460,7 @@ export function choosePath(world: WorldState, path: Exclude<ShipPath, 'none'>): 
   world.pendingPathChoiceFor = null;
   world.stats.path = path;
   world.events.push({ type: 'upgrade', x: player.x, y: player.y, shipId: player.id });
-  pushCallout(world, shipClassTitle(player.tier, path).toUpperCase(), 'PATH CHOSEN', 'mustard', 2.0);
+  pushCallout(world, shipClassTitle(player.tier, path).toUpperCase(), 'Path selected', 'mustard', 2.0);
   openNextUpgradeOffer(world, new Rng(world.seed ^ (world.tick * 2246822519)));
 }
 
@@ -655,7 +699,7 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
       openNextUpgradeOffer(world, rng);
     }
   } else if (oldTier < ship.tier && !ship.isBot && ship.path !== 'none') {
-    pushCallout(world, shipClassTitle(ship.tier, ship.path).toUpperCase(), 'TIER UP', 'mustard', 2.4);
+    pushCallout(world, shipClassTitle(ship.tier, ship.path).toUpperCase(), 'Ship upgraded', 'mustard', 2.4);
   }
 }
 
@@ -727,9 +771,9 @@ function damageShip(
   }
 
   let label: string | undefined;
-  if (opts.sternCrit) label = 'STERN CRIT!';
-  else if (opts.isRam) label = 'RAM!';
-  else if (opts.chainShot) label = 'SLOWED!';
+  if (opts.sternCrit) label = 'Stern hit';
+  else if (opts.isRam) label = 'Ram';
+  else if (opts.chainShot) label = 'Slowed';
 
   world.events.push({
     type: opts.isRam ? 'ram' : 'hit',
@@ -804,16 +848,16 @@ function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null,
       world.stats.shipsSunk += 1;
       world.stats.bestStreak = Math.max(world.stats.bestStreak, killer.streak);
       if (wasBounty) {
-        pushCallout(world, 'BOUNTY CLAIMED', `+${BOUNTY_BONUS} · ${ship.name}`, 'mustard', 3.0);
+        pushCallout(world, 'Bounty claimed', `+${BOUNTY_BONUS} · ${ship.name}`, 'mustard', 3.0);
         world.events.push({ type: 'bounty', x: ship.x, y: ship.y, shipId: killer.id });
       } else if (isGalleon) {
-        pushCallout(world, 'TREASURE GALLEON DOWN', 'LOOT THE WRECK', 'mustard', 3.2);
+        pushCallout(world, 'Treasure galleon sunk', 'Loot dropped nearby', 'mustard', 3.2);
       } else if (killer.streak === 2) {
-        pushCallout(world, 'DOUBLE KILL', 'TWO SHIPS DOWN', 'rust', 2.4);
+        pushCallout(world, 'Double kill', undefined, 'rust', 2.4);
       } else if (killer.streak === 3) {
-        pushCallout(world, 'TRIPLE KILL', 'THREE SHIPS DOWN', 'rust', 2.6);
+        pushCallout(world, 'Triple kill', undefined, 'rust', 2.6);
       } else if (killer.streak >= 4) {
-        pushCallout(world, `${killer.streak}× STREAK`, 'KEEP IT GOING', 'rust', 2.8);
+        pushCallout(world, `${killer.streak} kill streak`, undefined, 'rust', 2.8);
       }
     }
 
@@ -838,7 +882,18 @@ function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null,
   });
 
   if (ship.id === world.playerId) {
-    world.gameOver = true;
+    if (world.runMods.extraLives > 0) {
+      world.runMods.extraLives -= 1;
+      ship.alive = true;
+      ship.sinking = 0;
+      ship.hull = Math.max(40, Math.round(ship.maxHull * 0.5));
+      ship.invuln = SPAWN_INVULN + 1.2;
+      ship.torpedoCharges = Math.max(ship.torpedoCharges, 1);
+      pushCallout(world, 'Extra life', 'Half hull remaining', 'teal', 2.8);
+      world.events.push({ type: 'loot', x: ship.x, y: ship.y, shipId: ship.id, label: 'REVIVED' });
+    } else {
+      world.gameOver = true;
+    }
   }
 }
 
@@ -960,18 +1015,18 @@ function stepMapEvents(world: WorldState, rng: Rng): void {
       const g = makeShip(world.nextId++, 'Golden Galleon', true, ex, ey, rng, undefined, true);
       world.ships.push(g);
       galleonShipId = g.id;
-      title = 'TREASURE GALLEON';
-      subtitle = 'Sink it for big loot';
+      title = 'Treasure galleon';
+      subtitle = 'High loot if you sink it';
       radius = 120;
       duration = 75;
     } else if (kind === 'whirlpool') {
-      title = 'WHIRLPOOL';
-      subtitle = 'Fast on the rim, deadly in the center';
+      title = 'Whirlpool';
+      subtitle = 'Faster on the edge. Damage in the center.';
       radius = 250;
       duration = 48;
     } else {
-      title = 'FOG BANK';
-      subtitle = 'Low visibility — good for ambush';
+      title = 'Fog bank';
+      subtitle = 'Visibility is reduced';
       radius = 300;
       duration = 52;
     }
@@ -1385,7 +1440,7 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
             sternCrit: isSternCrit,
           });
           if (isSternCrit && t.ownerId === world.playerId) {
-            pushCallout(world, 'STERN CRIT!', `-${Math.round(finalDmg)} HULL`, 'mustard', 1.8);
+            pushCallout(world, 'Stern hit', `-${Math.round(finalDmg)} hull`, 'mustard', 1.8);
           }
           remove = true;
           break;
@@ -1402,7 +1457,8 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
     for (const ship of world.ships) {
       if (!ship.alive || ship.sinking > 0 || ship.isEventGalleon) continue;
       const d = Math.hypot(wrapDelta(item.x - ship.x, WORLD_SIZE), wrapDelta(item.y - ship.y, WORLD_SIZE));
-      if (d < ship.radius + 22) {
+      const magnet = !ship.isBot && ship.id === world.playerId ? world.runMods.lootMagnet : 0;
+      if (d < ship.radius + 22 + magnet) {
         item.alive = false;
         ship.lootCollected += item.value;
         if (!ship.isBot) world.stats.lootCollected += 1;

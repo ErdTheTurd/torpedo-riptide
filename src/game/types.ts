@@ -134,6 +134,12 @@ export interface ShipState {
   aiDodgeTimer: number;
   aiDodgeDir: number;
   fireEmitTimer: number;
+  /** Flat hull from shop upgrades (player only). */
+  shopHullFlat: number;
+  /** Reload multiplier from shop (<1 = faster). */
+  shopReloadMult: number;
+  /** Speed multiplier from shop. */
+  shopSpeedMult: number;
 }
 
 export interface Cannonball {
@@ -330,4 +336,13 @@ export interface WorldState {
   pendingPathChoiceFor: number | null;
   gameOver: boolean;
   stats: GameStats;
+  /** Per-run shop mods (permanent upgrades + armed boosts). */
+  runMods: {
+    lootMagnet: number;
+    coinMult: number;
+    doubleCoins: boolean;
+    extraLives: number;
+    botSkillBoost: number;
+    botScoreBoost: number;
+  };
 }
