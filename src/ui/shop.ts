@@ -99,14 +99,14 @@ export class ShipwrightShop {
           <div class="shop-head">
             <div>
               <h2 class="shop-title">Shipwright</h2>
-              <p class="shop-tag">Cosmetic trim only — no real money, ads, or accounts. Coins from play.</p>
+              <p class="shop-tag">Looks only. Earn coins in matches. No real money.</p>
             </div>
-            <div class="shop-coins" title="Harbor coins"><span class="coin-mark" aria-hidden="true"></span><strong id="shop-coin-count">${this.state.coins}</strong> coins</div>
+            <div class="shop-coins" title="Coins"><span class="coin-mark" aria-hidden="true"></span><strong id="shop-coin-count">${this.state.coins}</strong> coins</div>
           </div>
           <div class="shop-body">
             <div class="shop-preview-wrap">
               <canvas id="shop-preview" width="320" height="240" aria-label="Ship preview"></canvas>
-              <div class="shop-preview-caption">Live chart preview</div>
+              <div class="shop-preview-caption">Preview</div>
             </div>
             <div class="shop-browse">
               <div class="shop-tabs" role="tablist" aria-label="Cosmetic categories">
@@ -132,7 +132,7 @@ export class ShipwrightShop {
                              : `<button type="button" class="primary-btn" id="shop-buy" ${this.state.coins >= selected.price ? '' : 'disabled'}>Buy · ${selected.price}</button>`
                          }
                        </div>`
-                    : '<div class="shop-item-blurb">Pick a trim from the list.</div>'
+                    : '<div class="shop-item-blurb">Pick an item.</div>'
                 }
               </div>
             </div>

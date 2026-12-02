@@ -416,7 +416,7 @@ export function choosePath(world: WorldState, path: Exclude<ShipPath, 'none'>): 
   world.pendingPathChoiceFor = null;
   world.stats.path = path;
   world.events.push({ type: 'upgrade', x: player.x, y: player.y, shipId: player.id });
-  pushCallout(world, shipClassTitle(player.tier, path).toUpperCase(), `${path.toUpperCase()} LINE CHARTERED`, 'mustard', 2.0);
+  pushCallout(world, shipClassTitle(player.tier, path).toUpperCase(), 'PATH CHOSEN', 'mustard', 2.0);
   openNextUpgradeOffer(world, new Rng(world.seed ^ (world.tick * 2246822519)));
 }
 
@@ -655,7 +655,7 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
       openNextUpgradeOffer(world, rng);
     }
   } else if (oldTier < ship.tier && !ship.isBot && ship.path !== 'none') {
-    pushCallout(world, shipClassTitle(ship.tier, ship.path).toUpperCase(), 'VESSEL UPGRADED', 'mustard', 2.4);
+    pushCallout(world, shipClassTitle(ship.tier, ship.path).toUpperCase(), 'TIER UP', 'mustard', 2.4);
   }
 }
 
@@ -804,16 +804,16 @@ function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null,
       world.stats.shipsSunk += 1;
       world.stats.bestStreak = Math.max(world.stats.bestStreak, killer.streak);
       if (wasBounty) {
-        pushCallout(world, 'BOUNTY CLAIMED!', `+${BOUNTY_BONUS} BONUS · ${ship.name}`, 'mustard', 3.0);
+        pushCallout(world, 'BOUNTY CLAIMED', `+${BOUNTY_BONUS} · ${ship.name}`, 'mustard', 3.0);
         world.events.push({ type: 'bounty', x: ship.x, y: ship.y, shipId: killer.id });
       } else if (isGalleon) {
-        pushCallout(world, 'TREASURE GALLEON SUNK!', 'LOOT THE WRECKAGE', 'mustard', 3.2);
+        pushCallout(world, 'TREASURE GALLEON DOWN', 'LOOT THE WRECK', 'mustard', 3.2);
       } else if (killer.streak === 2) {
-        pushCallout(world, 'DOUBLE SINK!', 'TWO VESSELS DOWN', 'rust', 2.4);
+        pushCallout(world, 'DOUBLE KILL', 'TWO SHIPS DOWN', 'rust', 2.4);
       } else if (killer.streak === 3) {
-        pushCallout(world, 'TRIPLE SINK!', 'SCOURGE OF THE CHART', 'rust', 2.6);
+        pushCallout(world, 'TRIPLE KILL', 'THREE SHIPS DOWN', 'rust', 2.6);
       } else if (killer.streak >= 4) {
-        pushCallout(world, `${killer.streak}× RAMPAGE!`, 'UNSTOPPABLE CAPTAIN', 'rust', 2.8);
+        pushCallout(world, `${killer.streak}× STREAK`, 'KEEP IT GOING', 'rust', 2.8);
       }
     }
 
@@ -825,7 +825,7 @@ function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null,
       killerIsPlayer || ship.id === world.playerId,
     );
   } else {
-    addSinkFeed(world, `${ship.name} went beneath`, wasBounty, ship.id === world.playerId);
+    addSinkFeed(world, `${ship.name} sank`, wasBounty, ship.id === world.playerId);
   }
 
   world.events.push({
@@ -960,18 +960,18 @@ function stepMapEvents(world: WorldState, rng: Rng): void {
       const g = makeShip(world.nextId++, 'Golden Galleon', true, ex, ey, rng, undefined, true);
       world.ships.push(g);
       galleonShipId = g.id;
-      title = 'TREASURE GALLEON SIGHTED';
-      subtitle = 'Sink the gilded hull for a king’s haul';
+      title = 'TREASURE GALLEON';
+      subtitle = 'Sink it for big loot';
       radius = 120;
       duration = 75;
     } else if (kind === 'whirlpool') {
-      title = 'MAELSTROM RISING';
-      subtitle = 'Ride the rim for speed — fear the eye';
+      title = 'WHIRLPOOL';
+      subtitle = 'Fast on the rim, deadly in the center';
       radius = 250;
       duration = 48;
     } else {
-      title = 'SEA FOG BANK';
-      subtitle = 'Visibility cut — prime waters for ambush';
+      title = 'FOG BANK';
+      subtitle = 'Low visibility — good for ambush';
       radius = 300;
       duration = 52;
     }
@@ -1385,7 +1385,7 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
             sternCrit: isSternCrit,
           });
           if (isSternCrit && t.ownerId === world.playerId) {
-            pushCallout(world, 'STERN TORPEDO CRIT!', `-${Math.round(finalDmg)} HULL`, 'mustard', 1.8);
+            pushCallout(world, 'STERN CRIT!', `-${Math.round(finalDmg)} HULL`, 'mustard', 1.8);
           }
           remove = true;
           break;

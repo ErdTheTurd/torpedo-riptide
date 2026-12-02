@@ -22,10 +22,10 @@ const SETTINGS_ICON_SVG = `
 `;
 
 const TUTORIAL_STEPS = [
-  'Ride glowing riptide channels for speed & sail with the wind compass.',
-  'Hold Q/E (or click / PORT & STBD) to charge tighter, longer broadsides.',
-  'Fire torpedoes with Space/F — rear stern hits deal massive crit damage!',
-  'Reach Tier 2 to charter a Ship Path & unlock your R/Shift ability.',
+  'Use riptide currents for a speed boost. Watch the wind compass.',
+  'Hold Q/E (or PORT/STBD) to charge stronger broadsides.',
+  'Space/F fires torpedoes. Hits from behind deal critical damage.',
+  'Hit Tier 2 to pick a ship line and unlock your R/Shift ability.',
 ];
 
 export class Hud {
@@ -116,8 +116,8 @@ export class Hud {
     this.settingsBtn = document.createElement('button');
     this.settingsBtn.type = 'button';
     this.settingsBtn.className = 'hud-settings-btn';
-    this.settingsBtn.title = 'Settings & Pause (Esc)';
-    this.settingsBtn.innerHTML = `${SETTINGS_ICON_SVG}<span class="settings-txt">Trim</span>`;
+    this.settingsBtn.title = 'Pause (Esc)';
+    this.settingsBtn.innerHTML = `${SETTINGS_ICON_SVG}<span class="settings-txt">Pause</span>`;
     this.settingsBtn.addEventListener('click', () => this.onSettingsOpen?.());
     this.fpsText = document.createElement('span');
     this.fpsText.className = 'hud-fps';
@@ -261,7 +261,7 @@ export class Hud {
       if (appendSelf) {
         rows += `<div class="lb-sep"></div>${renderRow(appendSelf, playerRank + 1, world.playerId, compact)}`;
       }
-      this.lb.innerHTML = `<div class="lb-title"><span>Chart Rankings</span>${toggleHint}</div>${rows}`;
+      this.lb.innerHTML = `<div class="lb-title"><span>Rankings</span>${toggleHint}</div>${rows}`;
     }
 
     // Player bars, torpedo pips, ability bar & touch button reload indicators
@@ -391,8 +391,8 @@ export class Hud {
         this.upgrade.classList.remove('hidden');
         this.upgrade.innerHTML = `
           <div class="upgrade-card chart-panel path-card">
-            <h2>Charter Your Vessel</h2>
-            <p class="upgrade-sub">Choose your branching ship specialization & unique ability</p>
+            <h2>Choose Your Ship</h2>
+            <p class="upgrade-sub">Pick a line and its ability</p>
             <div class="upgrade-choices path-choices">
               ${PATH_INFOS.map(
                 (p) => `
@@ -421,8 +421,8 @@ export class Hud {
         this.upgrade.classList.remove('hidden');
         this.upgrade.innerHTML = `
           <div class="upgrade-card chart-panel">
-            <h2>Charts Favor You</h2>
-            <p class="upgrade-sub">Pick a shipwright’s boon</p>
+            <h2>Pick an Upgrade</h2>
+            <p class="upgrade-sub">Choose one</p>
             <div class="upgrade-choices">
               ${world.pendingUpgrades
                 .map(

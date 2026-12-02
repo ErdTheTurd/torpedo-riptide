@@ -488,7 +488,7 @@ export class Renderer {
     if (activeGameplay) {
       if (world.activeEvent) {
         const ev = world.activeEvent;
-        const lbl = ev.kind === 'galleon' ? 'GALLEON' : ev.kind === 'whirlpool' ? 'MAELSTROM' : 'FOG BANK';
+        const lbl = ev.kind === 'galleon' ? 'GALLEON' : ev.kind === 'whirlpool' ? 'WHIRLPOOL' : 'FOG BANK';
         const col = ev.kind === 'galleon' ? P.mustardLight : ev.kind === 'whirlpool' ? P.rust : P.paper;
         drawEventEdgeIndicator(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, ev.x, ev.y, lbl, col);
       }

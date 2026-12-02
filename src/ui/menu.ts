@@ -97,12 +97,12 @@ export class Menu {
           <div class="chart-ornament" aria-hidden="true"></div>
           ${HEADER_ILLUSTRATION_SVG}
           <h1 class="menu-title">${GAME_TITLE}</h1>
-          <p class="menu-tagline">Ride the riptide. Charge your broadsides. Claim the chart.</p>
-          <div class="menu-coins" aria-label="Harbor coins"><span class="coin-mark" aria-hidden="true"></span><strong>${coins}</strong> coins</div>
+          <p class="menu-tagline">Sail. Fight. Climb the ranks.</p>
+          <div class="menu-coins" aria-label="Coins"><span class="coin-mark" aria-hidden="true"></span><strong>${coins}</strong> coins</div>
           <label class="nick-label">Callsign
             <input id="nick-input" maxlength="18" autocomplete="off" spellcheck="false" value="${escapeAttr(nick)}" placeholder="Sailor" />
           </label>
-          <button type="button" class="primary-btn" id="btn-play">Cast Off</button>
+          <button type="button" class="primary-btn" id="btn-play">Play</button>
           <button type="button" class="ghost-btn" id="btn-shipwright">Shipwright</button>
           ${this.renderQualitySwitch(quality, effectiveQuality)}
           <div class="menu-toggles">
@@ -111,7 +111,7 @@ export class Menu {
           </div>
           <div class="controls-help">
             <div><kbd>WASD</kbd>/Arrows sail · Hold <kbd>Q</kbd>/<kbd>E</kbd> or Click to charge broadsides</div>
-            <div><kbd>Space</kbd>/<kbd>F</kbd> torpedo · <kbd>R</kbd>/<kbd>Shift</kbd> path ability · <kbd>Esc</kbd> settings</div>
+            <div><kbd>Space</kbd>/<kbd>F</kbd> torpedo · <kbd>R</kbd>/<kbd>Shift</kbd> path ability · <kbd>Esc</kbd> pause</div>
             <div class="touch-hint">Touch: compass stick + hold PORT / STBD + TORP + ABILITY</div>
           </div>
           <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>
@@ -133,15 +133,14 @@ export class Menu {
         <div class="scroll-rod top" aria-hidden="true"></div>
         <div class="menu-card chart-panel pause-card">
           <div class="chart-ornament" aria-hidden="true"></div>
-          <h1 class="menu-title small">Captain’s Log</h1>
-          <p class="menu-tagline">Waters held steady while you adjust trim.</p>
+          <h1 class="menu-title small">Paused</h1>
           ${this.renderQualitySwitch(quality, effectiveQuality)}
           <div class="menu-toggles">
             <label class="check"><input type="checkbox" id="mouse-steer" ${mouseSteer ? 'checked' : ''}/> Mouse steer</label>
             <label class="check"><input type="checkbox" id="mute-toggle" ${muted ? 'checked' : ''}/> Mute sound</label>
           </div>
-          <button type="button" class="primary-btn" id="btn-resume">Resume Voyage</button>
-          <button type="button" class="ghost-btn" id="btn-harbor">Return to Harbor</button>
+          <button type="button" class="primary-btn" id="btn-resume">Resume</button>
+          <button type="button" class="ghost-btn" id="btn-harbor">Quit to Menu</button>
           <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>
         </div>
         <div class="scroll-rod bottom" aria-hidden="true"></div>
@@ -167,20 +166,19 @@ export class Menu {
         <div class="scroll-rod top" aria-hidden="true"></div>
         <div class="menu-card chart-panel death-card">
           <div class="chart-ornament" aria-hidden="true"></div>
-          <h1 class="menu-title small">Beneath the Chart</h1>
-          <p class="menu-tagline">Your wake fades. The sea keeps the tally.</p>
+          <h1 class="menu-title small">You Sank</h1>
           <ul class="stats-list">
-            <li><span>Time afloat</span><strong>${formatTime(stats.timeAlive)}</strong></li>
+            <li><span>Time</span><strong>${formatTime(stats.timeAlive)}</strong></li>
             <li><span>Ships sunk</span><strong>${stats.shipsSunk}</strong></li>
             <li><span>Best streak</span><strong>${stats.bestStreak}</strong></li>
-            <li><span>Loot claimed</span><strong>${stats.lootCollected}</strong></li>
-            <li><span>Highest vessel</span><strong>${escapeAttr(vesselLabel)}</strong></li>
-            <li><span>Chart score</span><strong>${Math.floor(stats.score)}</strong></li>
+            <li><span>Loot</span><strong>${stats.lootCollected}</strong></li>
+            <li><span>Best ship</span><strong>${escapeAttr(vesselLabel)}</strong></li>
+            <li><span>Score</span><strong>${Math.floor(stats.score)}</strong></li>
             <li class="coins-earned"><span>Coins earned</span><strong>+${coinsEarned.total}</strong></li>
-            <li><span>Harbor purse</span><strong>${totalCoins}</strong></li>
+            <li><span>Total coins</span><strong>${totalCoins}</strong></li>
           </ul>
-          <button type="button" class="primary-btn" id="btn-respawn">Set Sail Again</button>
-          <button type="button" class="ghost-btn" id="btn-menu">Return to Harbor</button>
+          <button type="button" class="primary-btn" id="btn-respawn">Play Again</button>
+          <button type="button" class="ghost-btn" id="btn-menu">Menu</button>
           <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>
         </div>
         <div class="scroll-rod bottom" aria-hidden="true"></div>
