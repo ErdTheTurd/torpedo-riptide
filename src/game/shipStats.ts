@@ -94,24 +94,28 @@ export function computeStats(ship: ShipState): DerivedShipStats {
     abilityBaseCd = 13.5;
   }
 
-  const maxHull = Math.round((BASE_SHIP.maxHull + t * 48 + u.hull * 26) * hullMult);
+  const shopHull = ship.shopHullFlat || 0;
+  const shopReload = ship.shopReloadMult > 0 ? ship.shopReloadMult : 1;
+  const shopSpeed = ship.shopSpeedMult > 0 ? ship.shopSpeedMult : 1;
+  const maxHull = Math.round((BASE_SHIP.maxHull + shopHull + t * 48 + u.hull * 26) * hullMult);
   const radius = (BASE_SHIP.radius + t * 5.2) * radiusMult;
-  const maxSpeed = (BASE_SHIP.speed - t * 6 + u.speed * 16) * speedMult;
-  const accel = (BASE_SHIP.accel + u.speed * 26) * speedMult;
+  const maxSpeed = (BASE_SHIP.speed - t * 6 + u.speed * 16) * speedMult * shopSpeed;
+  const accel = (BASE_SHIP.accel + u.speed * 26) * speedMult * shopSpeed;
   const turnRate = (BASE_SHIP.turnRate - t * 0.14 + u.speed * 0.14) * turnMult;
   const cannonCount = Math.min(6, 2 + Math.floor(t * 0.9) + Math.floor(u.cannon * 0.5) + cannonBonus);
   const cannonDamage = (BASE_SHIP.cannonDamage + t * 3 + u.cannon * 3.5) * cannonDmgMult;
   const cannonReload = Math.max(
     0.48,
-    BASE_SHIP.cannonReload * cannonReloadMult * Math.pow(0.9, u.reload),
+    BASE_SHIP.cannonReload * cannonReloadMult * shopReload * Math.pow(0.9, u.reload),
   );
   const cannonSpeed = BASE_SHIP.cannonSpeed + t * 24 + u.cannon * 18;
   const cannonRange = BASE_SHIP.cannonRange + t * 42 + u.cannon * 26;
 
-  const torpedoMaxCharges = BASE_SHIP.torpedoMaxCharges + torpChargesBonus + Math.floor(u.torpedo / 2);
+  const torpedoMaxCharges =
+    BASE_SHIP.torpedoMaxCharges + (ship.shopTorpBonus || 0) + torpChargesBonus + Math.floor(u.torpedo / 2);
   const torpedoRegen = Math.max(
     1.8,
-    BASE_SHIP.torpedoRegen * torpRegenMult * Math.pow(0.88, u.torpedo + u.reload * 0.5),
+    BASE_SHIP.torpedoRegen * torpRegenMult * shopReload * Math.pow(0.88, u.torpedo + u.reload * 0.5),
   );
   const torpedoDamage = (BASE_SHIP.torpedoDamage + t * 14 + u.torpedo * 12) * torpDmgMult;
   const torpedoSpeed = (BASE_SHIP.torpedoSpeed + u.torpedo * 24) * torpSpeedMult;

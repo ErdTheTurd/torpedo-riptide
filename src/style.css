@@ -195,11 +195,42 @@ body {
 .menu-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(2.25rem, 7vw, 3.25rem);
+  font-size: clamp(1.85rem, 5.4vw, 3.1rem);
   font-weight: 400;
-  line-height: 0.96;
+  line-height: 1.05;
   color: var(--ink);
   text-shadow: 1px 1px 0 rgba(240, 230, 208, 0.85);
+  text-align: center;
+}
+
+.menu-title-lock {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.32em;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.menu-title-name {
+  white-space: nowrap;
+}
+
+.menu-title-ver {
+  font-size: 0.5em;
+  letter-spacing: 0.02em;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  line-height: 1;
+}
+
+/* Very narrow: allow the version tag to drop under the name cleanly */
+@media (max-width: 380px) {
+  .menu-title-lock {
+    flex-wrap: wrap;
+    white-space: normal;
+    row-gap: 0.1em;
+  }
 }
 
 .menu-title.small {
@@ -210,6 +241,12 @@ body {
   margin: 6px 0 14px;
   font-size: 0.98rem;
   color: var(--ink-soft);
+}
+
+.menu-coins-earned {
+  margin: -4px auto 10px;
+  font-size: 0.92rem;
+  color: var(--rust);
 }
 
 .nick-label {
@@ -1312,6 +1349,10 @@ body {
   gap: 5px;
 }
 
+.shop-preview-dim {
+  opacity: 0.72;
+}
+
 .shop-tab {
   border: 2px solid var(--ink);
   background: rgba(255, 255, 255, 0.3);
@@ -1375,14 +1416,29 @@ body {
   font-family: var(--font-body);
 }
 
-.shop-row.selected,
 .shop-row:hover {
   border-color: var(--ink);
   background: rgba(196, 163, 90, 0.28);
 }
 
+.shop-row.selected {
+  border-color: var(--ink);
+  background: rgba(196, 163, 90, 0.55);
+  outline: 2px solid var(--ink);
+  outline-offset: -5px;
+}
+
 .shop-row.equipped {
   box-shadow: inset 3px 0 0 var(--rust);
+}
+
+.shop-row-badge.tag-equipped {
+  color: var(--rust);
+  font-weight: bold;
+  border: 1.5px solid var(--rust);
+  border-radius: 2px;
+  padding: 0 4px;
+  line-height: 1.5;
 }
 
 .shop-swatch {
@@ -1411,10 +1467,10 @@ body {
   font-family: var(--font-body);
   font-style: normal;
   font-size: 0.72rem;
+  line-height: 1.35;
   color: var(--ink-soft);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  padding-bottom: 2px;
 }
 
 .shop-row-badge {
@@ -1504,7 +1560,7 @@ body {
   }
 
   .shop-preview-caption {
-    margin: 0;
+    display: none;
   }
 
   .shop-browse {
@@ -1515,6 +1571,8 @@ body {
 
   .shop-tabs {
     flex-shrink: 0;
+    flex-wrap: wrap;
+    row-gap: 4px;
   }
 
   .shop-tab {

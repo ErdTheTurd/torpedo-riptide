@@ -4,6 +4,7 @@ import {
   computeCoinReward,
   grantCoins,
   loadCosmetics,
+  type CoinBreakdown,
 } from './game/cosmetics';
 import { choosePath, chooseUpgrade, createWorld, stepSim } from './game/sim';
 import type { InputState, ShipPath, WorldState } from './game/types';
@@ -34,7 +35,9 @@ let deathDelay = 0;
 let accum = 0;
 let last = performance.now();
 let latestInput: InputState = emptyInput();
-let ambience: WorldState = createWorld('Harbor', 42);
+let ambience: WorldState = createWorld('Harbor', 42, { applyShopMeta: false });
+/** Prevents double-paying coins if death, quit, and pagehide all fire. */
+let runCashedOut = false;
 
 function resize(): void {
   renderer.resize();
@@ -55,8 +58,10 @@ menu.onQualityChange = (q: QualitySetting) => {
 };
 menu.onResume = () => togglePause(false);
 menu.onReturnToHarbor = () => {
+  const payout = bankRunCoins();
   paused = false;
   playing = false;
+  world = null;
   document.body.classList.remove('in-game');
   setTouchVisible(false);
   hud.hide();
@@ -65,6 +70,8 @@ menu.onReturnToHarbor = () => {
     sfx.muted,
     renderer.quality.setting,
     renderer.quality.effective,
+    undefined,
+    payout && payout.total > 0 ? payout.total : undefined,
   );
 };
 
@@ -116,8 +123,18 @@ function setTouchVisible(show: boolean): void {
   tc?.setAttribute('aria-hidden', show ? 'false' : 'true');
 }
 
+/** A level-up or path picker is on screen; Pause must not stack on top of it. */
+function pickerBlocksPause(): boolean {
+  if (!world || world.gameOver) return false;
+  return (
+    world.pendingPathChoiceFor === world.playerId ||
+    (world.pendingUpgradeFor === world.playerId && world.pendingUpgrades.length > 0)
+  );
+}
+
 function togglePause(nextPaused: boolean): void {
   if (!playing) return;
+  if (nextPaused && pickerBlocksPause()) return;
   paused = nextPaused;
   if (paused) {
     setTouchVisible(false);
@@ -142,12 +159,34 @@ function startRun(name: string): void {
   paused = false;
   deathDelay = 0;
   accum = 0;
+  runCashedOut = false;
   document.body.classList.add('in-game');
   menu.hide();
   hud.show();
   hud.startTutorialIfNeeded();
   const showTouch = input.usingTouch || window.matchMedia('(pointer: coarse)').matches;
   setTouchVisible(showTouch);
+}
+
+/** Bank coins for the current run once. Returns the payout, or null if already cashed / no world. */
+function bankRunCoins(): CoinBreakdown | null {
+  if (runCashedOut || !world) return null;
+  runCashedOut = true;
+  const ranked = [...world.ships]
+    .filter((s) => !s.isEventGalleon)
+    .sort((a, b) => b.score - a.score);
+  const place = Math.max(1, ranked.findIndex((s) => s.id === world!.playerId) + 1);
+  const firstSail = claimFirstSailBonus();
+  const earned = computeCoinReward(
+    world.stats,
+    place,
+    world.stats.heldBounty,
+    firstSail,
+    world.runMods.coinMult,
+    world.runMods.doubleCoins,
+  );
+  if (earned.total > 0) grantCoins(loadCosmetics(), earned.total);
+  return earned;
 }
 
 function endRun(): void {
@@ -157,13 +196,17 @@ function endRun(): void {
   setTouchVisible(false);
   hud.hide();
   if (world) {
-    const ranked = [...world.ships]
-      .filter((s) => !s.isEventGalleon)
-      .sort((a, b) => b.score - a.score);
-    const place = Math.max(1, ranked.findIndex((s) => s.id === world!.playerId) + 1);
-    const firstSail = claimFirstSailBonus();
-    const earned = computeCoinReward(world.stats, place, world.stats.heldBounty, firstSail);
-    const purse = grantCoins(loadCosmetics(), earned.total);
+    const earned = bankRunCoins() ?? {
+      sinks: 0,
+      loot: 0,
+      placement: 0,
+      streak: 0,
+      bounty: 0,
+      survival: 0,
+      firstSail: 0,
+      total: 0,
+    };
+    const purse = loadCosmetics();
     menu.showDeath(
       world.stats,
       input.mouseSteer,
@@ -175,6 +218,13 @@ function endRun(): void {
     );
   }
 }
+
+window.addEventListener('pagehide', () => {
+  if (playing && world && !runCashedOut) bankRunCoins();
+});
+window.addEventListener('beforeunload', () => {
+  if (playing && world && !runCashedOut) bankRunCoins();
+});
 
 function firstGesture(): void {
   void sfx.unlock();

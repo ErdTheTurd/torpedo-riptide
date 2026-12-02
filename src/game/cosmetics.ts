@@ -1,6 +1,17 @@
 import { COSMETICS_KEY, FIRST_SAIL_KEY } from './constants';
 import type { Rng } from './rng';
 import type { GameStats } from './types';
+import {
+  BOOST_CATALOG,
+  META_UPGRADES,
+  emptyBoostCounts,
+  emptyUpgradeLevels,
+  getBoost,
+  getMetaUpgrade,
+  totalUpgradeLevels,
+  type BoostId,
+  type MetaUpgradeId,
+} from './metaProgress';
 
 export type CosmeticSlot = 'hull' | 'sails' | 'flag' | 'trail' | 'figurehead';
 
@@ -13,11 +24,12 @@ export interface CosmeticItem {
   /** Visual knobs consumed by the renderer (palette-limited). */
   hull?: string;
   trim?: string;
-  sailPattern?: 'plain' | 'stripes' | 'patched' | 'crest' | 'cross';
+  sailPattern?: 'plain' | 'stripes' | 'patched' | 'crest' | 'cross' | 'bands' | 'checks';
   sailTint?: string;
   flagColor?: string;
   trailTint?: string;
-  figurehead?: 'none' | 'serpent' | 'albatross' | 'ram' | 'lantern' | 'anchor';
+  figurehead?: 'none' | 'serpent' | 'albatross' | 'ram' | 'lantern' | 'anchor' | 'kraken' | 'swordfish' | 'barrel' | 'compass';
+  figureheadTint?: string;
 }
 
 export interface EquippedCosmetics {
@@ -29,20 +41,27 @@ export interface EquippedCosmetics {
 }
 
 export interface CosmeticsSave {
-  v: 1 | 2;
+  v: 1 | 2 | 3;
   coins: number;
   owned: string[];
   equipped: EquippedCosmetics;
+  /** Permanent perk levels (v3+). */
+  upgrades: Record<MetaUpgradeId, number>;
+  /** Owned one-run boost counts (v3+). */
+  boosts: Record<BoostId, number>;
+  /** Boosts armed for the next run (consumed on start). */
+  armedBoosts: BoostId[];
 }
 
 export interface ResolvedCosmetics {
   hull: string | null;
   trim: string | null;
-  sailPattern: 'plain' | 'stripes' | 'patched' | 'crest' | 'cross';
+  sailPattern: 'plain' | 'stripes' | 'patched' | 'crest' | 'cross' | 'bands' | 'checks';
   sailTint: string | null;
   flagColor: string | null;
   trailTint: string | null;
-  figurehead: 'none' | 'serpent' | 'albatross' | 'ram' | 'lantern' | 'anchor';
+  figurehead: 'none' | 'serpent' | 'albatross' | 'ram' | 'lantern' | 'anchor' | 'kraken' | 'swordfish' | 'barrel' | 'compass';
+  figureheadTint: string | null;
 }
 
 export interface CoinBreakdown {
@@ -56,7 +75,7 @@ export interface CoinBreakdown {
   total: number;
 }
 
-/** ~20 hand-drawn cosmetics. One free default per slot; cheap paid starters ~55–95; aspirational ~900–1200. */
+/** Hand-drawn cosmetics. One free default per slot; cheap ~50c up to ~1500c prestige. */
 export const COSMETIC_CATALOG: CosmeticItem[] = [
   // Hull Paint
   {
@@ -276,6 +295,270 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
     price: 1200,
     figurehead: 'anchor',
   },
+
+  // --- Extra hull paints ---
+  {
+    id: 'hull_sand_bar',
+    slot: 'hull',
+    name: 'Sand Bar',
+    blurb: 'Sandy hull paint.',
+    price: 50,
+    hull: '#bda880',
+    trim: '#6f5943',
+  },
+  {
+    id: 'hull_shoal_green',
+    slot: 'hull',
+    name: 'Shoal Green',
+    blurb: 'Muted green hull.',
+    price: 110,
+    hull: '#485d40',
+    trim: '#c4a35a',
+  },
+  {
+    id: 'hull_iron_gray',
+    slot: 'hull',
+    name: 'Iron Gray',
+    blurb: 'Cool gray hull.',
+    price: 240,
+    hull: '#4c5c63',
+    trim: '#e3c77e',
+  },
+  {
+    id: 'hull_brick_red',
+    slot: 'hull',
+    name: 'Brick Red',
+    blurb: 'Deep red hull.',
+    price: 410,
+    hull: '#732e22',
+    trim: '#c4a35a',
+  },
+  {
+    id: 'hull_night_navy',
+    slot: 'hull',
+    name: 'Night Navy',
+    blurb: 'Dark navy hull.',
+    price: 860,
+    hull: '#1a4a5a',
+    trim: '#e3c77e',
+  },
+  {
+    id: 'hull_bone_white',
+    slot: 'hull',
+    name: 'Bone White',
+    blurb: 'Pale hull, dark trim.',
+    price: 1400,
+    hull: '#d6c49e',
+    trim: '#0d2b36',
+  },
+
+  // --- Extra sails ---
+  {
+    id: 'sail_rust_bands',
+    slot: 'sails',
+    name: 'Rust Bands',
+    blurb: 'Horizontal rust bands.',
+    price: 60,
+    sailPattern: 'bands',
+    sailTint: '#a84b3a',
+  },
+  {
+    id: 'sail_teal_stripes',
+    slot: 'sails',
+    name: 'Teal Stripes',
+    blurb: 'Teal striped sails.',
+    price: 130,
+    sailPattern: 'stripes',
+    sailTint: '#397c82',
+  },
+  {
+    id: 'sail_mustard_checks',
+    slot: 'sails',
+    name: 'Mustard Checks',
+    blurb: 'Checked mustard sails.',
+    price: 290,
+    sailPattern: 'checks',
+    sailTint: '#c4a35a',
+  },
+  {
+    id: 'sail_olive_patches',
+    slot: 'sails',
+    name: 'Olive Patches',
+    blurb: 'Olive patched canvas.',
+    price: 470,
+    sailPattern: 'patched',
+    sailTint: '#6e845c',
+  },
+  {
+    id: 'sail_ink_crest',
+    slot: 'sails',
+    name: 'Ink Crest',
+    blurb: 'Dark crest on cream.',
+    price: 780,
+    sailPattern: 'crest',
+    sailTint: '#0d2b36',
+  },
+  {
+    id: 'sail_storm_cloth',
+    slot: 'sails',
+    name: 'Storm Cloth',
+    blurb: 'Dark cross-hatched sails.',
+    price: 1450,
+    sailPattern: 'cross',
+    sailTint: '#384c63',
+  },
+
+  // --- Extra flags ---
+  {
+    id: 'flag_sand',
+    slot: 'flag',
+    name: 'Sand Pennant',
+    blurb: 'Sandy flag.',
+    price: 55,
+    flagColor: '#dfd0ae',
+  },
+  {
+    id: 'flag_olive',
+    slot: 'flag',
+    name: 'Olive Banner',
+    blurb: 'Olive flag.',
+    price: 140,
+    flagColor: '#6e845c',
+  },
+  {
+    id: 'flag_plum',
+    slot: 'flag',
+    name: 'Plum Streamer',
+    blurb: 'Plum flag.',
+    price: 260,
+    flagColor: '#5b4b5c',
+  },
+  {
+    id: 'flag_bronze',
+    slot: 'flag',
+    name: 'Bronze Pennant',
+    blurb: 'Bronze flag.',
+    price: 480,
+    flagColor: '#a77e45',
+  },
+  {
+    id: 'flag_foam',
+    slot: 'flag',
+    name: 'Foam White',
+    blurb: 'Pale foam flag.',
+    price: 720,
+    flagColor: '#ece2cc',
+  },
+  {
+    id: 'flag_blood_rust',
+    slot: 'flag',
+    name: 'Dark Rust',
+    blurb: 'Dark rust flag.',
+    price: 1100,
+    flagColor: '#732e22',
+  },
+
+  // --- Extra wakes ---
+  {
+    id: 'trail_sand_wake',
+    slot: 'trail',
+    name: 'Sand Wake',
+    blurb: 'Sandy wake tint.',
+    price: 65,
+    trailTint: '#dfd0ae',
+  },
+  {
+    id: 'trail_olive_mist',
+    slot: 'trail',
+    name: 'Olive Mist',
+    blurb: 'Olive wake and smoke.',
+    price: 150,
+    trailTint: '#6e845c',
+  },
+  {
+    id: 'trail_rust_haze',
+    slot: 'trail',
+    name: 'Rust Haze',
+    blurb: 'Rust wake and smoke.',
+    price: 310,
+    trailTint: '#a84b3a',
+  },
+  {
+    id: 'trail_plum_smoke',
+    slot: 'trail',
+    name: 'Plum Smoke',
+    blurb: 'Plum wake and smoke.',
+    price: 520,
+    trailTint: '#5b4b5c',
+  },
+  {
+    id: 'trail_bronze_wake',
+    slot: 'trail',
+    name: 'Bronze Wake',
+    blurb: 'Bronze wake tint.',
+    price: 880,
+    trailTint: '#a77e45',
+  },
+  {
+    id: 'trail_night_plume',
+    slot: 'trail',
+    name: 'Night Plume',
+    blurb: 'Very dark wake.',
+    price: 1300,
+    trailTint: '#0d2b36',
+  },
+
+  // --- Extra figureheads ---
+  {
+    id: 'fig_kraken',
+    slot: 'figurehead',
+    name: 'Kraken Hook',
+    blurb: 'Tentacle figurehead.',
+    price: 95,
+    figurehead: 'kraken',
+  },
+  {
+    id: 'fig_swordfish',
+    slot: 'figurehead',
+    name: 'Swordfish',
+    blurb: 'Swordfish stem.',
+    price: 220,
+    figurehead: 'swordfish',
+  },
+  {
+    id: 'fig_barrel',
+    slot: 'figurehead',
+    name: 'Rum Barrel',
+    blurb: 'Barrel figurehead.',
+    price: 360,
+    figurehead: 'barrel',
+  },
+  {
+    id: 'fig_compass',
+    slot: 'figurehead',
+    name: 'Bow Compass',
+    blurb: 'Compass figurehead.',
+    price: 640,
+    figurehead: 'compass',
+  },
+  {
+    id: 'fig_serpent_gold',
+    slot: 'figurehead',
+    name: 'Gilded Serpent',
+    blurb: 'Gold-tinted serpent.',
+    price: 980,
+    figurehead: 'serpent',
+    figureheadTint: '#c4a35a',
+  },
+  {
+    id: 'fig_ram_dark',
+    slot: 'figurehead',
+    name: 'Iron Ram',
+    blurb: 'Dark ram figurehead.',
+    price: 1500,
+    figurehead: 'ram',
+    figureheadTint: '#2c3940',
+  },
 ];
 
 const byId = new Map(COSMETIC_CATALOG.map((c) => [c.id, c]));
@@ -329,7 +612,15 @@ function defaultEquipped(): EquippedCosmetics {
 }
 
 export function defaultSave(): CosmeticsSave {
-  return { v: 2, coins: 0, owned: defaultOwned(), equipped: defaultEquipped() };
+  return {
+    v: 3,
+    coins: 0,
+    owned: defaultOwned(),
+    equipped: defaultEquipped(),
+    upgrades: emptyUpgradeLevels(),
+    boosts: emptyBoostCounts(),
+    armedBoosts: [],
+  };
 }
 
 function normalizeEquipped(owned: string[], eq: Partial<EquippedCosmetics> | undefined): EquippedCosmetics {
@@ -346,15 +637,45 @@ function normalizeEquipped(owned: string[], eq: Partial<EquippedCosmetics> | und
   return base;
 }
 
-/** Ensure free defaults are owned; refund legacy purchases of former paid defaults. */
+function normalizeUpgrades(raw: Partial<Record<MetaUpgradeId, number>> | undefined): Record<MetaUpgradeId, number> {
+  const base = emptyUpgradeLevels();
+  for (const u of META_UPGRADES) {
+    const n = Math.floor(Number(raw?.[u.id] ?? 0));
+    base[u.id] = Math.max(0, Math.min(u.maxLevel, Number.isFinite(n) ? n : 0));
+  }
+  return base;
+}
+
+function normalizeBoosts(raw: Partial<Record<BoostId, number>> | undefined): Record<BoostId, number> {
+  const base = emptyBoostCounts();
+  for (const b of BOOST_CATALOG) {
+    const n = Math.floor(Number(raw?.[b.id] ?? 0));
+    base[b.id] = Math.max(0, Math.min(b.maxStack, Number.isFinite(n) ? n : 0));
+  }
+  return base;
+}
+
+function normalizeArmed(raw: unknown, boosts: Record<BoostId, number>): BoostId[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BoostId[] = [];
+  for (const id of raw) {
+    if (typeof id !== 'string') continue;
+    const def = getBoost(id);
+    if (!def) continue;
+    if ((boosts[def.id] ?? 0) <= 0) continue;
+    if (!out.includes(def.id)) out.push(def.id);
+  }
+  return out;
+}
+
+/** Ensure free defaults are owned; refund legacy purchases; add v3 upgrade/boost fields. */
 function migrateCosmeticsSave(parsed: Partial<CosmeticsSave>): CosmeticsSave {
   let owned = Array.isArray(parsed.owned)
     ? parsed.owned.filter((id): id is string => typeof id === 'string' && byId.has(id))
     : [];
   let coins = Math.max(0, Math.floor(parsed.coins ?? 0));
-  const needsRefund = parsed.v !== 2;
-
-  if (needsRefund) {
+  // Refund once when coming from pre-v2 saves.
+  if (parsed.v === 1 || parsed.v === undefined) {
     for (const [id, legacyPrice] of Object.entries(LEGACY_DEFAULT_PRICES)) {
       if (owned.includes(id)) coins += legacyPrice;
     }
@@ -362,7 +683,10 @@ function migrateCosmeticsSave(parsed: Partial<CosmeticsSave>): CosmeticsSave {
 
   owned = [...new Set([...owned, ...defaultOwned()])];
   const equipped = normalizeEquipped(owned, parsed.equipped);
-  return { v: 2, coins, owned, equipped };
+  const upgrades = normalizeUpgrades(parsed.upgrades);
+  const boosts = normalizeBoosts(parsed.boosts);
+  const armedBoosts = normalizeArmed(parsed.armedBoosts, boosts);
+  return { v: 3, coins, owned, equipped, upgrades, boosts, armedBoosts };
 }
 
 export function loadCosmetics(): CosmeticsSave {
@@ -370,12 +694,10 @@ export function loadCosmetics(): CosmeticsSave {
     const raw = localStorage.getItem(COSMETICS_KEY);
     if (!raw) return defaultSave();
     const parsed = JSON.parse(raw) as Partial<CosmeticsSave>;
-    if (!parsed || (parsed.v !== 1 && parsed.v !== 2) || typeof parsed.coins !== 'number') {
-      return defaultSave();
-    }
+    if (!parsed || typeof parsed.coins !== 'number') return defaultSave();
+    if (parsed.v !== 1 && parsed.v !== 2 && parsed.v !== 3) return defaultSave();
     const next = migrateCosmeticsSave(parsed);
-    // Persist migration (refunds + free defaults) so it only happens once.
-    if (parsed.v !== 2 || next.owned.length !== (parsed.owned?.length ?? 0)) {
+    if (parsed.v !== 3 || next.owned.length !== (parsed.owned?.length ?? 0)) {
       saveCosmetics(next);
     }
     return next;
@@ -386,16 +708,18 @@ export function loadCosmetics(): CosmeticsSave {
 
 export function saveCosmetics(state: CosmeticsSave): void {
   try {
+    const owned = [...new Set([...state.owned.filter((id) => byId.has(id)), ...defaultOwned()])];
+    const boosts = normalizeBoosts(state.boosts);
     localStorage.setItem(
       COSMETICS_KEY,
       JSON.stringify({
-        v: 2,
+        v: 3,
         coins: Math.max(0, Math.floor(state.coins)),
-        owned: [...new Set([...state.owned.filter((id) => byId.has(id)), ...defaultOwned()])],
-        equipped: normalizeEquipped(
-          [...new Set([...state.owned, ...defaultOwned()])],
-          state.equipped,
-        ),
+        owned,
+        equipped: normalizeEquipped(owned, state.equipped),
+        upgrades: normalizeUpgrades(state.upgrades),
+        boosts,
+        armedBoosts: normalizeArmed(state.armedBoosts, boosts),
       } satisfies CosmeticsSave),
     );
   } catch {
@@ -417,6 +741,7 @@ export function resolveCosmetics(equipped: EquippedCosmetics | null | undefined)
     flagColor: flag?.flagColor ?? null,
     trailTint: trail?.trailTint ?? null,
     figurehead: fig?.figurehead ?? 'none',
+    figureheadTint: fig?.figureheadTint ?? null,
   };
 }
 
@@ -430,7 +755,7 @@ export function buyCosmetic(state: CosmeticsSave, id: string): { ok: boolean; re
   if (state.coins < item.price) return { ok: false, reason: 'Not enough coins', state };
   const next: CosmeticsSave = {
     ...state,
-    v: 2,
+    v: 3,
     coins: state.coins - item.price,
     owned: [...new Set([...state.owned, ...defaultOwned(), id])],
     equipped: { ...state.equipped, [item.slot]: id },
@@ -445,7 +770,7 @@ export function equipCosmetic(state: CosmeticsSave, id: string | null, slot: Cos
   if (!state.owned.includes(target) && !isDefaultCosmetic(target)) return state;
   const next: CosmeticsSave = {
     ...state,
-    v: 2,
+    v: 3,
     owned: [...new Set([...state.owned, ...defaultOwned()])],
     equipped: { ...state.equipped, [slot]: target },
   };
@@ -461,15 +786,16 @@ export function isEquippedCosmetic(state: CosmeticsSave, item: CosmeticItem): bo
 }
 
 /**
- * Average 3–5 minute run ≈ 60–100 coins (one cheap item).
- * Priciest cosmetics still take roughly ~10 solid runs.
- * First sail grants a one-time +40 harbor stipend.
+ * Average 3–5 minute run ≈ 60–100 coins (cheap cosmetic or first upgrade level).
+ * First sail +50 means a fresh player can try a cosmetic and an upgrade within ~2 matches.
  */
 export function computeCoinReward(
   stats: GameStats,
   placement: number,
   heldBounty: boolean,
   isFirstSail = false,
+  coinMult = 1,
+  doubleCoins = false,
 ): CoinBreakdown {
   const sinks = stats.shipsSunk * 12;
   const loot = stats.lootCollected * 4;
@@ -477,10 +803,11 @@ export function computeCoinReward(
     placement <= 1 ? 35 : placement === 2 ? 25 : placement === 3 ? 18 : placement <= 6 ? 12 : 8;
   const streak = stats.bestStreak * 5;
   const bounty = heldBounty ? 30 : 0;
-  const survival = Math.min(40, Math.floor(stats.timeAlive / 10));
-  const firstSail = isFirstSail ? 40 : 0;
-  const total = sinks + loot + placementPay + streak + bounty + survival + firstSail;
-  return { sinks, loot, placement: placementPay, streak, bounty, survival, firstSail, total };
+  const survival = Math.min(45, Math.floor(stats.timeAlive / 9));
+  const firstSail = isFirstSail ? 50 : 0;
+  const raw = sinks + loot + placementPay + streak + bounty + survival + firstSail;
+  const scaled = Math.round(raw * Math.max(1, coinMult) * (doubleCoins ? 2 : 1));
+  return { sinks, loot, placement: placementPay, streak, bounty, survival, firstSail, total: scaled };
 }
 
 export function claimFirstSailBonus(): boolean {
@@ -515,10 +842,88 @@ export function randomBotCosmetics(rng: Rng): EquippedCosmetics {
   };
 }
 
-export const SHOP_TABS: Array<{ slot: CosmeticSlot; label: string }> = [
-  { slot: 'hull', label: 'Hull Paint' },
-  { slot: 'sails', label: 'Sails' },
-  { slot: 'flag', label: 'Flags' },
-  { slot: 'trail', label: 'Wake & Smoke' },
-  { slot: 'figurehead', label: 'Figureheads' },
+export type ShopTabId = CosmeticSlot | 'upgrades' | 'boosts';
+
+export const SHOP_TABS: Array<{ id: ShopTabId; label: string }> = [
+  { id: 'hull', label: 'Hull Paint' },
+  { id: 'sails', label: 'Sails' },
+  { id: 'flag', label: 'Flags' },
+  { id: 'trail', label: 'Wake & Smoke' },
+  { id: 'figurehead', label: 'Figureheads' },
+  { id: 'upgrades', label: 'Upgrades' },
+  { id: 'boosts', label: 'Boosts' },
 ];
+
+export function isCosmeticTab(tab: ShopTabId): tab is CosmeticSlot {
+  return tab !== 'upgrades' && tab !== 'boosts';
+}
+
+export function buyMetaUpgrade(
+  state: CosmeticsSave,
+  id: MetaUpgradeId,
+): { ok: boolean; reason?: string; state: CosmeticsSave } {
+  const def = getMetaUpgrade(id);
+  if (!def) return { ok: false, reason: 'Unknown upgrade', state };
+  const cur = state.upgrades[id] ?? 0;
+  if (cur >= def.maxLevel) return { ok: false, reason: 'Max level', state };
+  const cost = def.costForLevel(cur + 1);
+  if (state.coins < cost) return { ok: false, reason: 'Not enough coins', state };
+  const upgrades = { ...state.upgrades, [id]: cur + 1 };
+  const next: CosmeticsSave = { ...state, v: 3, coins: state.coins - cost, upgrades };
+  saveCosmetics(next);
+  return { ok: true, state: next };
+}
+
+export function buyBoost(
+  state: CosmeticsSave,
+  id: BoostId,
+): { ok: boolean; reason?: string; state: CosmeticsSave } {
+  const def = getBoost(id);
+  if (!def) return { ok: false, reason: 'Unknown boost', state };
+  const cur = state.boosts[id] ?? 0;
+  if (cur >= def.maxStack) return { ok: false, reason: 'Inventory full', state };
+  if (state.coins < def.price) return { ok: false, reason: 'Not enough coins', state };
+  const boosts = { ...state.boosts, [id]: cur + 1 };
+  const next: CosmeticsSave = { ...state, v: 3, coins: state.coins - def.price, boosts };
+  saveCosmetics(next);
+  return { ok: true, state: next };
+}
+
+export function armBoost(state: CosmeticsSave, id: BoostId): CosmeticsSave {
+  const def = getBoost(id);
+  if (!def) return state;
+  if ((state.boosts[id] ?? 0) <= 0) return state;
+  if (state.armedBoosts.includes(id)) return state;
+  const next: CosmeticsSave = { ...state, v: 3, armedBoosts: [...state.armedBoosts, id] };
+  saveCosmetics(next);
+  return next;
+}
+
+export function disarmBoost(state: CosmeticsSave, id: BoostId): CosmeticsSave {
+  const next: CosmeticsSave = {
+    ...state,
+    v: 3,
+    armedBoosts: state.armedBoosts.filter((b) => b !== id),
+  };
+  saveCosmetics(next);
+  return next;
+}
+
+/** Consume armed boosts at run start; returns remaining inventory + which effects fired. */
+export function consumeArmedBoosts(state: CosmeticsSave): {
+  state: CosmeticsSave;
+  armed: BoostId[];
+} {
+  const armed = [...state.armedBoosts];
+  const boosts = { ...state.boosts };
+  for (const id of armed) {
+    boosts[id] = Math.max(0, (boosts[id] ?? 0) - 1);
+  }
+  const next: CosmeticsSave = { ...state, v: 3, boosts, armedBoosts: [] };
+  saveCosmetics(next);
+  return { state: next, armed };
+}
+
+export function metaUpgradeTotal(state: CosmeticsSave): number {
+  return totalUpgradeLevels(state.upgrades);
+}

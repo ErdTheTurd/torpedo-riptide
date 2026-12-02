@@ -5,7 +5,7 @@ import { sanitizeNickname } from '../game/names';
 import { shipClassTitle } from '../game/shipStats';
 import type { GameStats } from '../game/types';
 import type { QualitySetting, ResolvedQuality } from '../render/quality';
-import { GAME_TITLE, GAME_TITLE_VERSIONED } from '../version';
+import { GAME_TITLE, GAME_TITLE_VERSIONED, VERSION } from '../version';
 
 const HEADER_ILLUSTRATION_SVG = `
 <svg class="title-emblem" viewBox="0 0 260 68" width="260" height="68" aria-hidden="true">
@@ -86,9 +86,14 @@ export class Menu {
     quality: QualitySetting,
     effectiveQuality: ResolvedQuality,
     nickDraft?: string,
+    coinsEarnedNote?: number,
   ): void {
     const nick = nickDraft ?? localStorage.getItem(NICK_KEY) ?? '';
     const coins = loadCosmetics().coins;
+    const earnedNote =
+      coinsEarnedNote !== undefined && coinsEarnedNote > 0
+        ? `<div class="menu-coins-earned" role="status">Coins earned: +${coinsEarnedNote}</div>`
+        : '';
     this.panel.classList.remove('hidden');
     this.panel.innerHTML = `
       <div class="parchment-scroll">
@@ -96,9 +101,9 @@ export class Menu {
         <div class="menu-card chart-panel title-card">
           <div class="chart-ornament" aria-hidden="true"></div>
           ${HEADER_ILLUSTRATION_SVG}
-          <h1 class="menu-title">${GAME_TITLE}</h1>
-          <p class="menu-tagline">Sail. Fight. Climb the ranks.</p>
+          <h1 class="menu-title" aria-label="${GAME_TITLE_VERSIONED}"><span class="menu-title-lock"><span class="menu-title-name">${GAME_TITLE}</span><span class="menu-title-ver">${VERSION}</span></span></h1>
           <div class="menu-coins" aria-label="Coins"><span class="coin-mark" aria-hidden="true"></span><strong>${coins}</strong> coins</div>
+          ${earnedNote}
           <label class="nick-label">Callsign
             <input id="nick-input" maxlength="18" autocomplete="off" spellcheck="false" value="${escapeAttr(nick)}" placeholder="Sailor" />
           </label>
@@ -110,11 +115,10 @@ export class Menu {
             <label class="check"><input type="checkbox" id="mute-toggle" ${muted ? 'checked' : ''}/> Mute sound</label>
           </div>
           <div class="controls-help">
-            <div><kbd>WASD</kbd>/Arrows sail · Hold <kbd>Q</kbd>/<kbd>E</kbd> or Click to charge broadsides</div>
-            <div><kbd>Space</kbd>/<kbd>F</kbd> torpedo · <kbd>R</kbd>/<kbd>Shift</kbd> path ability · <kbd>Esc</kbd> pause</div>
-            <div class="touch-hint">Touch: compass stick + hold PORT / STBD + TORP + ABILITY</div>
+            <div>Move: <kbd>WASD</kbd> or arrows. Fire left/right: hold <kbd>Q</kbd> / <kbd>E</kbd> or click.</div>
+            <div>Torpedo: <kbd>Space</kbd> or <kbd>F</kbd>. Ability: <kbd>R</kbd> or <kbd>Shift</kbd>. Pause: <kbd>Esc</kbd>.</div>
+            <div class="touch-hint">Touch: move stick, hold PORT / STBD, TORP, ABILITY.</div>
           </div>
-          <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>
         </div>
         <div class="scroll-rod bottom" aria-hidden="true"></div>
       </div>`;

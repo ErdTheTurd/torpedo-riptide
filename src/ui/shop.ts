@@ -1,15 +1,22 @@
 import {
   SHOP_TABS,
+  armBoost,
+  buyBoost,
   buyCosmetic,
+  buyMetaUpgrade,
   cosmeticsBySlot,
+  defaultIdForSlot,
+  disarmBoost,
   equipCosmetic,
+  isCosmeticTab,
   isDefaultCosmetic,
   isEquippedCosmetic,
   loadCosmetics,
   type CosmeticItem,
-  type CosmeticSlot,
   type CosmeticsSave,
+  type ShopTabId,
 } from '../game/cosmetics';
+import { BOOST_CATALOG, META_UPGRADES, getBoost, getMetaUpgrade, type BoostId, type MetaUpgradeId } from '../game/metaProgress';
 import type { ShipPath } from '../game/types';
 import { P } from '../render/palette';
 import { drawShip } from '../render/shipArt';
@@ -21,12 +28,11 @@ export class ShipwrightShop {
   root: HTMLElement;
   private panel: HTMLElement;
   private state: CosmeticsSave;
-  private tab: CosmeticSlot = 'hull';
+  private tab: ShopTabId = 'hull';
   private selectedId: string | null = null;
   private tryOnId: string | null = null;
   private previewCanvas: HTMLCanvasElement | null = null;
   private previewCtx: CanvasRenderingContext2D | null = null;
-  private previewAngle = -0.55;
   private raf = 0;
   private reducedMotion = false;
   onChange: ((state: CosmeticsSave) => void) | null = null;
@@ -58,11 +64,9 @@ export class ShipwrightShop {
   open(): void {
     this.refreshFromStorage();
     this.panel.classList.remove('hidden');
-    if (!this.selectedId) {
-      this.selectedId = cosmeticsBySlot(this.tab)[0]?.id ?? null;
-    }
+    this.selectedId = this.defaultSelectionForTab(this.tab);
     this.tryOnId = null;
-    this.render(`.shop-tab[data-slot="${this.tab}"]`);
+    this.render(`.shop-tab[data-tab="${this.tab}"]`, true);
     this.startPreview();
   }
 
@@ -77,20 +81,36 @@ export class ShipwrightShop {
     return !this.panel.classList.contains('hidden');
   }
 
-  private render(focusSelector: string | null = null): void {
+  private defaultSelectionForTab(tab: ShopTabId): string | null {
+    if (tab === 'upgrades') return META_UPGRADES[0]?.id ?? null;
+    if (tab === 'boosts') return BOOST_CATALOG[0]?.id ?? null;
+    const list = cosmeticsBySlot(tab);
+    const equippedId = this.state.equipped[tab] ?? defaultIdForSlot(tab);
+    return list.some((i) => i.id === equippedId) ? equippedId : (list[0]?.id ?? null);
+  }
+
+  private listIds(): string[] {
+    if (this.tab === 'upgrades') return META_UPGRADES.map((u) => u.id);
+    if (this.tab === 'boosts') return BOOST_CATALOG.map((b) => b.id);
+    return cosmeticsBySlot(this.tab).map((i) => i.id);
+  }
+
+  private render(focusSelector: string | null = null, revealActiveTab = false): void {
     const active = document.activeElement as HTMLElement | null;
     const hadFocus = !!active && this.panel.contains(active);
     const restore = focusSelector ?? (hadFocus ? focusSelectorOf(active) : null);
-    const items = cosmeticsBySlot(this.tab);
-    if (!this.selectedId || !items.some((i) => i.id === this.selectedId)) {
-      this.selectedId = items[0]?.id ?? null;
+    const prevTabsScroll = this.panel.querySelector('.shop-tabs')?.scrollLeft ?? 0;
+    const ids = this.listIds();
+    if (!this.selectedId || !ids.includes(this.selectedId)) {
+      this.selectedId = ids[0] ?? null;
     }
-    const selected = items.find((i) => i.id === this.selectedId) ?? null;
-    const owned = selected
-      ? this.state.owned.includes(selected.id) || isDefaultCosmetic(selected.id)
-      : false;
-    const equipped = selected ? isEquippedCosmetic(this.state, selected) : false;
-    const isFreeDefault = selected ? isDefaultCosmetic(selected.id) || selected.price <= 0 : false;
+
+    const shopTag =
+      this.tab === 'upgrades'
+        ? 'Upgrades last forever and apply every match.'
+        : this.tab === 'boosts'
+          ? 'Boosts last one match. Buy before you play.'
+          : 'Cosmetic only. You earn coins by playing.';
 
     this.panel.innerHTML = `
       <div class="shop-sheet parchment-scroll">
@@ -99,41 +119,27 @@ export class ShipwrightShop {
           <div class="shop-head">
             <div>
               <h2 class="shop-title">Shipwright</h2>
-              <p class="shop-tag">Looks only. Earn coins in matches. No real money.</p>
+              <p class="shop-tag">${shopTag}</p>
             </div>
             <div class="shop-coins" title="Coins"><span class="coin-mark" aria-hidden="true"></span><strong id="shop-coin-count">${this.state.coins}</strong> coins</div>
           </div>
           <div class="shop-body">
-            <div class="shop-preview-wrap">
+            <div class="shop-preview-wrap${this.tab === 'upgrades' || this.tab === 'boosts' ? ' shop-preview-dim' : ''}">
               <canvas id="shop-preview" width="320" height="240" aria-label="Ship preview"></canvas>
               <div class="shop-preview-caption">Preview</div>
             </div>
             <div class="shop-browse">
-              <div class="shop-tabs" role="tablist" aria-label="Cosmetic categories">
+              <div class="shop-tabs" role="tablist" aria-label="Shop categories">
                 ${SHOP_TABS.map(
                   (t) =>
-                    `<button type="button" class="shop-tab${t.slot === this.tab ? ' active' : ''}" data-slot="${t.slot}" role="tab" aria-selected="${t.slot === this.tab}">${t.label}</button>`,
+                    `<button type="button" class="shop-tab${t.id === this.tab ? ' active' : ''}" data-tab="${t.id}" role="tab" aria-selected="${t.id === this.tab}">${t.label}</button>`,
                 ).join('')}
               </div>
               <div class="shop-list" role="listbox" aria-label="Items">
-                ${items.map((item) => this.renderRow(item)).join('')}
+                ${this.renderList()}
               </div>
               <div class="shop-detail">
-                ${
-                  selected
-                    ? `<div class="shop-item-name">${escapeHtml(selected.name)}</div>
-                       <div class="shop-item-blurb">${escapeHtml(selected.blurb)}</div>
-                       <div class="shop-item-price">${isFreeDefault ? 'Free · Default' : `${selected.price} coins`}</div>
-                       <div class="shop-actions">
-                         ${
-                           owned || isFreeDefault
-                             ? `<button type="button" class="primary-btn" id="shop-equip" ${equipped ? 'disabled' : ''}>${equipped ? 'Equipped' : 'Equip'}</button>
-                                <button type="button" class="ghost-btn" id="shop-unequip" ${equipped && !isFreeDefault ? '' : 'disabled'}>Unequip</button>`
-                             : `<button type="button" class="primary-btn" id="shop-buy" ${this.state.coins >= selected.price ? '' : 'disabled'}>Buy · ${selected.price}</button>`
-                         }
-                       </div>`
-                    : '<div class="shop-item-blurb">Pick an item.</div>'
-                }
+                ${this.renderDetail()}
               </div>
             </div>
           </div>
@@ -146,7 +152,7 @@ export class ShipwrightShop {
     this.previewCtx = this.previewCanvas?.getContext('2d') ?? null;
 
     this.panel.querySelectorAll<HTMLElement>('.shop-tab').forEach((btn) => {
-      btn.addEventListener('click', () => this.switchTab(btn.dataset.slot as CosmeticSlot));
+      btn.addEventListener('click', () => this.switchTab(btn.dataset.tab as ShopTabId));
     });
     this.panel.querySelectorAll<HTMLElement>('.shop-row').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -155,39 +161,190 @@ export class ShipwrightShop {
       });
     });
     document.getElementById('shop-close')?.addEventListener('click', () => this.close());
-    document.getElementById('shop-buy')?.addEventListener('click', () => {
-      if (!this.selectedId) return;
-      this.refreshFromStorage();
-      const res = buyCosmetic(this.state, this.selectedId);
-      this.state = res.state;
-      this.onChange?.(this.state);
-      this.render(res.ok ? '#shop-equip' : '#shop-buy');
-      this.startPreview();
-    });
-    document.getElementById('shop-equip')?.addEventListener('click', () => {
-      if (!this.selectedId) return;
-      this.refreshFromStorage();
-      this.state = equipCosmetic(this.state, this.selectedId, this.tab);
-      this.tryOnId = null;
-      this.onChange?.(this.state);
-      this.render('#shop-unequip');
-      this.startPreview();
-    });
-    document.getElementById('shop-unequip')?.addEventListener('click', () => {
-      this.refreshFromStorage();
-      this.state = equipCosmetic(this.state, null, this.tab);
-      this.tryOnId = null;
-      this.onChange?.(this.state);
-      this.render('#shop-equip');
-      this.startPreview();
-    });
+    document.getElementById('shop-buy')?.addEventListener('click', () => this.onBuy());
+    document.getElementById('shop-equip')?.addEventListener('click', () => this.onEquip());
+    document.getElementById('shop-unequip')?.addEventListener('click', () => this.onUnequip());
+    document.getElementById('shop-arm')?.addEventListener('click', () => this.onArm());
+    document.getElementById('shop-disarm')?.addEventListener('click', () => this.onDisarm());
+
+    const tabsEl = this.panel.querySelector('.shop-tabs');
+    if (tabsEl) {
+      tabsEl.scrollLeft = prevTabsScroll;
+      if (revealActiveTab) {
+        tabsEl.querySelector('.shop-tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      }
+    }
+
+    if (revealActiveTab) this.revealRowInList(this.panel.querySelector<HTMLElement>('.shop-row.selected'));
 
     if (restore) {
+      const pickFocusable = (sel: string): HTMLElement | null => {
+        const el = this.panel.querySelector(sel) as HTMLElement | null;
+        if (!el) return null;
+        if (el instanceof HTMLButtonElement && el.disabled) return null;
+        return el;
+      };
       const target =
-        (this.panel.querySelector(restore) as HTMLElement | null) ??
-        (hadFocus ? (this.panel.querySelector('.shop-tab.active') as HTMLElement | null) : null);
+        pickFocusable(restore) ??
+        pickFocusable('.shop-row.selected') ??
+        (hadFocus ? pickFocusable('.shop-tab.active') : null);
       target?.focus({ preventScroll: true });
+      if (target?.classList.contains('shop-row')) this.revealRowInList(target);
     }
+  }
+
+  private revealRowInList(row: HTMLElement | null): void {
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  private renderList(): string {
+    if (this.tab === 'upgrades') {
+      return META_UPGRADES.map((u) => {
+        const lv = this.state.upgrades[u.id] ?? 0;
+        const maxed = lv >= u.maxLevel;
+        const cost = maxed ? 0 : u.costForLevel(lv + 1);
+        const badge = maxed ? `Lv ${lv}/${u.maxLevel}` : `Lv ${lv}/${u.maxLevel} · ${cost} coins`;
+        const sel = this.selectedId === u.id ? ' selected' : '';
+        return `<button type="button" class="shop-row${sel}" data-id="${u.id}" role="option" aria-selected="${this.selectedId === u.id}">
+          <span class="shop-swatch" style="background:${P.mustard}"></span>
+          <span class="shop-row-text"><strong>${escapeHtml(u.name)}</strong><em>${escapeHtml(u.blurb)}</em></span>
+          <span class="shop-row-badge">${badge}</span>
+        </button>`;
+      }).join('');
+    }
+    if (this.tab === 'boosts') {
+      return BOOST_CATALOG.map((b) => {
+        const count = this.state.boosts[b.id] ?? 0;
+        const armed = this.state.armedBoosts.includes(b.id);
+        const badge = armed ? `Armed · ×${count}` : count > 0 ? `×${count}` : `${b.price} coins`;
+        const sel = this.selectedId === b.id ? ' selected' : '';
+        return `<button type="button" class="shop-row${sel}${armed ? ' equipped' : ''}" data-id="${b.id}" role="option" aria-selected="${this.selectedId === b.id}">
+          <span class="shop-swatch" style="background:${P.rust}"></span>
+          <span class="shop-row-text"><strong>${escapeHtml(b.name)}</strong><em>${escapeHtml(b.blurb)}</em></span>
+          <span class="shop-row-badge">${badge}</span>
+        </button>`;
+      }).join('');
+    }
+    return cosmeticsBySlot(this.tab).map((item) => this.renderCosmeticRow(item)).join('');
+  }
+
+  private renderDetail(): string {
+    if (!this.selectedId) return '<div class="shop-item-blurb">Pick an item.</div>';
+
+    if (this.tab === 'upgrades') {
+      const u = getMetaUpgrade(this.selectedId);
+      if (!u) return '<div class="shop-item-blurb">Pick an item.</div>';
+      const lv = this.state.upgrades[u.id] ?? 0;
+      const maxed = lv >= u.maxLevel;
+      const cur = u.currentEffect(lv);
+      const next = maxed ? null : u.nextEffect(lv);
+      const cost = maxed ? 0 : u.costForLevel(lv + 1);
+      return `<div class="shop-item-name">${escapeHtml(u.name)}</div>
+        <div class="shop-item-blurb">${escapeHtml(u.blurb)}</div>
+        <div class="shop-item-price">Level ${lv} / ${u.maxLevel}${cur ? ` — ${escapeHtml(cur)}` : ''}</div>
+        ${next ? `<div class="shop-item-blurb">Next: ${escapeHtml(next)}</div>` : '<div class="shop-item-blurb">Max level.</div>'}
+        <div class="shop-actions">
+          <button type="button" class="primary-btn" id="shop-buy" ${maxed || this.state.coins < cost ? 'disabled' : ''}>
+            ${maxed ? 'Maxed' : `Buy level ${lv + 1} — ${cost} coins`}
+          </button>
+        </div>`;
+    }
+
+    if (this.tab === 'boosts') {
+      const b = getBoost(this.selectedId);
+      if (!b) return '<div class="shop-item-blurb">Pick an item.</div>';
+      const count = this.state.boosts[b.id] ?? 0;
+      const armed = this.state.armedBoosts.includes(b.id);
+      const full = count >= b.maxStack;
+      return `<div class="shop-item-name">${escapeHtml(b.name)}</div>
+        <div class="shop-item-blurb">${escapeHtml(b.blurb)}</div>
+        <div class="shop-item-price">Owned ×${count} / ${b.maxStack}${armed ? ' · Armed for next run' : ''}</div>
+        <div class="shop-actions">
+          <button type="button" class="primary-btn" id="shop-buy" ${full || this.state.coins < b.price ? 'disabled' : ''}>
+            ${full ? 'Full' : `Buy — ${b.price} coins`}
+          </button>
+          ${
+            count > 0
+              ? armed
+                ? `<button type="button" class="ghost-btn" id="shop-disarm">Disarm</button>`
+                : `<button type="button" class="ghost-btn" id="shop-arm">Arm for next run</button>`
+              : ''
+          }
+        </div>`;
+    }
+
+    const selected = cosmeticsBySlot(this.tab).find((i) => i.id === this.selectedId) ?? null;
+    if (!selected) return '<div class="shop-item-blurb">Pick an item.</div>';
+    const owned = this.state.owned.includes(selected.id) || isDefaultCosmetic(selected.id);
+    const equipped = isEquippedCosmetic(this.state, selected);
+    const isFreeDefault = isDefaultCosmetic(selected.id) || selected.price <= 0;
+    return `<div class="shop-item-name">${escapeHtml(selected.name)}</div>
+      <div class="shop-item-blurb">${escapeHtml(selected.blurb)}</div>
+      <div class="shop-item-price">${isFreeDefault ? 'Free · Default' : `${selected.price} coins`}</div>
+      <div class="shop-actions">
+        ${
+          owned || isFreeDefault
+            ? `<button type="button" class="primary-btn" id="shop-equip" ${equipped ? 'disabled' : ''}>${equipped ? 'Equipped' : 'Equip'}</button>
+               <button type="button" class="ghost-btn" id="shop-unequip" ${equipped && !isFreeDefault ? '' : 'disabled'}>Unequip</button>`
+            : `<button type="button" class="primary-btn" id="shop-buy" ${this.state.coins >= selected.price ? '' : 'disabled'}>Buy — ${selected.price} coins</button>`
+        }
+      </div>`;
+  }
+
+  private onBuy(): void {
+    if (!this.selectedId) return;
+    this.refreshFromStorage();
+    let nextFocus = '#shop-buy';
+    if (this.tab === 'upgrades') {
+      const res = buyMetaUpgrade(this.state, this.selectedId as MetaUpgradeId);
+      this.state = res.state;
+    } else if (this.tab === 'boosts') {
+      const res = buyBoost(this.state, this.selectedId as BoostId);
+      this.state = res.state;
+    } else {
+      const res = buyCosmetic(this.state, this.selectedId);
+      this.state = res.state;
+      if (res.ok) nextFocus = '#shop-unequip';
+    }
+    this.onChange?.(this.state);
+    this.render(nextFocus);
+    this.startPreview();
+  }
+
+  private onEquip(): void {
+    if (!this.selectedId || !isCosmeticTab(this.tab)) return;
+    this.refreshFromStorage();
+    this.state = equipCosmetic(this.state, this.selectedId, this.tab);
+    this.tryOnId = null;
+    this.onChange?.(this.state);
+    this.render('#shop-unequip');
+    this.startPreview();
+  }
+
+  private onUnequip(): void {
+    if (!isCosmeticTab(this.tab)) return;
+    this.refreshFromStorage();
+    this.state = equipCosmetic(this.state, null, this.tab);
+    this.tryOnId = null;
+    this.onChange?.(this.state);
+    this.render('#shop-equip');
+    this.startPreview();
+  }
+
+  private onArm(): void {
+    if (!this.selectedId || this.tab !== 'boosts') return;
+    this.refreshFromStorage();
+    this.state = armBoost(this.state, this.selectedId as BoostId);
+    this.onChange?.(this.state);
+    this.render('#shop-disarm');
+  }
+
+  private onDisarm(): void {
+    if (!this.selectedId || this.tab !== 'boosts') return;
+    this.refreshFromStorage();
+    this.state = disarmBoost(this.state, this.selectedId as BoostId);
+    this.onChange?.(this.state);
+    this.render('#shop-arm');
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -196,39 +353,39 @@ export class ShipwrightShop {
     if (target.classList.contains('shop-tab')) {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
-      const idx = SHOP_TABS.findIndex((t) => t.slot === this.tab);
+      const idx = SHOP_TABS.findIndex((t) => t.id === this.tab);
       const step = e.key === 'ArrowRight' ? 1 : -1;
-      const next = SHOP_TABS[(idx + step + SHOP_TABS.length) % SHOP_TABS.length]!.slot;
+      const next = SHOP_TABS[(idx + step + SHOP_TABS.length) % SHOP_TABS.length]!.id;
       this.switchTab(next);
       return;
     }
     if (target.classList.contains('shop-row')) {
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
       e.preventDefault();
-      const items = cosmeticsBySlot(this.tab);
-      const idx = items.findIndex((i) => i.id === this.selectedId);
+      const items = this.listIds();
+      const idx = items.findIndex((i) => i === this.selectedId);
       const step = e.key === 'ArrowDown' ? 1 : -1;
       const next = items[Math.min(items.length - 1, Math.max(0, idx + step))];
-      if (next) this.selectItem(next.id, `.shop-row[data-id="${next.id}"]`);
+      if (next) this.selectItem(next, `.shop-row[data-id="${next}"]`);
     }
   }
 
-  private switchTab(slot: CosmeticSlot): void {
-    this.tab = slot;
-    this.selectedId = cosmeticsBySlot(slot)[0]?.id ?? null;
+  private switchTab(tab: ShopTabId): void {
+    this.tab = tab;
+    this.selectedId = this.defaultSelectionForTab(tab);
     this.tryOnId = null;
-    this.render(`.shop-tab[data-slot="${slot}"]`);
+    this.render(`.shop-tab[data-tab="${tab}"]`, true);
     this.startPreview();
   }
 
   private selectItem(id: string, focusSelector: string): void {
     this.selectedId = id;
-    this.tryOnId = id;
+    this.tryOnId = isCosmeticTab(this.tab) ? id : null;
     this.render(focusSelector);
     this.startPreview();
   }
 
-  private renderRow(item: CosmeticItem): string {
+  private renderCosmeticRow(item: CosmeticItem): string {
     const owned = this.state.owned.includes(item.id) || isDefaultCosmetic(item.id);
     const equipped = isEquippedCosmetic(this.state, item);
     const sel = this.selectedId === item.id ? ' selected' : '';
@@ -238,11 +395,12 @@ export class ShipwrightShop {
         ? 'Free'
         : owned
           ? 'Owned'
-          : `${item.price}c`;
+          : `${item.price} coins`;
+    const badgeClass = equipped ? 'shop-row-badge tag-equipped' : 'shop-row-badge';
     return `<button type="button" class="shop-row${sel}${owned ? ' owned' : ''}${equipped ? ' equipped' : ''}" data-id="${item.id}" role="option" aria-selected="${this.selectedId === item.id}">
       <span class="shop-swatch" data-slot="${item.slot}" style="${swatchStyle(item)}"></span>
       <span class="shop-row-text"><strong>${escapeHtml(item.name)}</strong><em>${escapeHtml(item.blurb)}</em></span>
-      <span class="shop-row-badge">${badge}</span>
+      <span class="${badgeClass}">${badge}</span>
     </button>`;
   }
 
@@ -250,7 +408,6 @@ export class ShipwrightShop {
     this.stopPreview();
     const tick = () => {
       this.drawPreview();
-      if (!this.reducedMotion) this.previewAngle += 0.012;
       this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
@@ -269,7 +426,6 @@ export class ShipwrightShop {
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    // Little sea swatch
     const sea = ctx.createLinearGradient(0, 0, 0, h);
     sea.addColorStop(0, P.seaMid);
     sea.addColorStop(1, P.seaDeep);
@@ -279,7 +435,6 @@ export class ShipwrightShop {
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, w - 2, h - 2);
 
-    // Soft current ribbon
     ctx.strokeStyle = P.currentTint;
     ctx.globalAlpha = 0.22;
     ctx.lineWidth = 18;
@@ -290,14 +445,17 @@ export class ShipwrightShop {
     ctx.globalAlpha = 1;
 
     const previewEquip = { ...this.state.equipped };
-    if (this.tryOnId) {
+    if (this.tryOnId && isCosmeticTab(this.tab)) {
       const item = cosmeticsBySlot(this.tab).find((i) => i.id === this.tryOnId);
       if (item) previewEquip[item.slot] = item.id;
     }
     const resolved = resolveCosmetics(previewEquip);
 
-    const ship = makePreviewShip(previewEquip, this.previewAngle);
-    const a = this.previewAngle;
+    const t = performance.now() / 1000;
+    const sway = this.reducedMotion ? 0 : PREVIEW_SWAY_AMP * Math.sin(t * PREVIEW_SWAY_SPEED);
+    const angVel = this.reducedMotion ? 0 : PREVIEW_SWAY_AMP * PREVIEW_SWAY_SPEED * Math.cos(t * PREVIEW_SWAY_SPEED);
+    const a = PREVIEW_HEADING + sway;
+    const ship = makePreviewShip(previewEquip, a, angVel);
     ctx.save();
     ctx.translate(w * 0.5, h * 0.58);
     ctx.scale(3.1, 3.1);
@@ -316,15 +474,17 @@ export class ShipwrightShop {
     drawWake(ctx, sampleWake, true);
     ship.x = 0;
     ship.y = 0;
-    drawShip(ctx, ship, performance.now() / 1000, -0.4, this.reducedMotion, true, true, 0);
+    drawShip(ctx, ship, t, -0.4, this.reducedMotion, true, true, 0);
     ctx.restore();
   }
 }
 
-function makePreviewShip(
-  cosmetics: CosmeticsSave['equipped'],
-  angle: number,
-): ShipState {
+/** Matches the sim's spawn heading so the preview sails like a fresh ship. */
+const PREVIEW_HEADING = -0.22;
+const PREVIEW_SWAY_AMP = 0.1;
+const PREVIEW_SWAY_SPEED = 0.9;
+
+function makePreviewShip(cosmetics: CosmeticsSave['equipped'], angle: number, angVel: number): ShipState {
   return {
     id: -1,
     name: 'Preview',
@@ -334,7 +494,7 @@ function makePreviewShip(
     vx: 40,
     vy: 0,
     angle,
-    angVel: 0.05,
+    angVel,
     hull: 120,
     maxHull: 120,
     radius: 30,
@@ -372,7 +532,7 @@ function makePreviewShip(
     colorSeed: 1,
     cosmetics,
     sailFill: 0.85,
-    heel: 0.08,
+    heel: Math.max(-0.75, Math.min(0.75, angVel * 0.32)),
     bobPhase: 0,
     inCurrent: false,
     isBounty: false,
@@ -390,6 +550,10 @@ function makePreviewShip(
     aiDodgeTimer: 0,
     aiDodgeDir: 1,
     fireEmitTimer: 0,
+    shopHullFlat: 0,
+    shopReloadMult: 1,
+    shopSpeedMult: 1,
+    shopTorpBonus: 0,
   };
 }
 
@@ -397,7 +561,7 @@ function focusSelectorOf(el: HTMLElement | null): string | null {
   if (!el) return null;
   if (el.id) return `#${el.id}`;
   if (el.classList.contains('shop-row') && el.dataset.id) return `.shop-row[data-id="${el.dataset.id}"]`;
-  if (el.classList.contains('shop-tab') && el.dataset.slot) return `.shop-tab[data-slot="${el.dataset.slot}"]`;
+  if (el.classList.contains('shop-tab') && el.dataset.tab) return `.shop-tab[data-tab="${el.dataset.tab}"]`;
   return null;
 }
 
@@ -407,6 +571,7 @@ function swatchStyle(item: CosmeticItem): string {
     item.flagColor ||
     item.trailTint ||
     item.sailTint ||
+    item.figureheadTint ||
     (item.figurehead && item.figurehead !== 'none' ? P.mustard : P.paper);
   return `background:${c}`;
 }
@@ -414,4 +579,3 @@ function swatchStyle(item: CosmeticItem): string {
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
-
