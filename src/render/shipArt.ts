@@ -258,7 +258,7 @@ export function drawShip(
   ctx.drawImage(hullSprite.canvas, -hullSprite.cx, -hullSprite.cy, hullSprite.w, hullSprite.h);
 
   if (!ship.isEventGalleon && cos.figurehead !== 'none' && sinkT === 0) {
-    drawFigurehead(ctx, cos.figurehead, L, W, time, reducedMotion);
+    drawFigurehead(ctx, cos.figurehead, L, W, time, reducedMotion, cos.figureheadTint);
   }
 
   // Ironclad Brace active shield rim
@@ -428,10 +428,10 @@ export function drawShip(
         }
         ctx.globalAlpha = 1;
       } else if (cos.sailPattern === 'patched') {
-        ctx.globalAlpha = 0.35;
-        ctx.fillStyle = P.sailShade;
+        ctx.globalAlpha = cos.sailTint ? 0.48 : 0.35;
+        ctx.fillStyle = cos.sailTint ?? P.sailShade;
         ctx.fillRect(depth * 0.15, -span * 0.55, depth * 0.45, span * 0.35);
-        ctx.fillStyle = P.paperDeep;
+        ctx.fillStyle = cos.sailTint ? P.grassDark : P.paperDeep;
         ctx.fillRect(depth * 0.4, span * 0.05, depth * 0.4, span * 0.4);
         inkStroke(ctx, P.inkSoft, 1.1, 0.55);
         ctx.strokeRect(depth * 0.15, -span * 0.55, depth * 0.45, span * 0.35);
@@ -727,18 +727,27 @@ function drawFigurehead(
   W: number,
   time: number,
   reducedMotion: boolean,
+  tint: string | null,
 ): void {
   const tip = L * 1.05;
   ctx.save();
   ctx.translate(tip, 0);
   if (kind === 'serpent') {
-    inkStroke(ctx, P.ink, 2.2, 0.95);
+    if (tint) {
+      inkStroke(ctx, tint, 3.8, 0.92);
+      ctx.beginPath();
+      ctx.moveTo(-8, 0);
+      ctx.quadraticCurveTo(4, -10, 14, -2);
+      ctx.quadraticCurveTo(8, 6, -2, 4);
+      ctx.stroke();
+    }
+    inkStroke(ctx, P.ink, tint ? 1.5 : 2.2, 0.95);
     ctx.beginPath();
     ctx.moveTo(-8, 0);
     ctx.quadraticCurveTo(4, -10, 14, -2);
     ctx.quadraticCurveTo(8, 6, -2, 4);
     ctx.stroke();
-    ctx.fillStyle = P.grassDark;
+    ctx.fillStyle = tint ?? P.grassDark;
     ctx.beginPath();
     ctx.arc(12, -2, 3.2, 0, Math.PI * 2);
     ctx.fill();
@@ -758,7 +767,7 @@ function drawFigurehead(
     ctx.arc(2, 0, 2.6, 0, Math.PI * 2);
     ctx.fill();
   } else if (kind === 'ram') {
-    ctx.fillStyle = P.bronze;
+    ctx.fillStyle = tint ?? P.bronze;
     ctx.beginPath();
     ctx.moveTo(-4, -W * 0.22);
     ctx.lineTo(12, 0);

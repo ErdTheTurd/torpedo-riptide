@@ -111,10 +111,11 @@ export function computeStats(ship: ShipState): DerivedShipStats {
   const cannonSpeed = BASE_SHIP.cannonSpeed + t * 24 + u.cannon * 18;
   const cannonRange = BASE_SHIP.cannonRange + t * 42 + u.cannon * 26;
 
-  const torpedoMaxCharges = BASE_SHIP.torpedoMaxCharges + torpChargesBonus + Math.floor(u.torpedo / 2);
+  const torpedoMaxCharges =
+    BASE_SHIP.torpedoMaxCharges + (ship.shopTorpBonus || 0) + torpChargesBonus + Math.floor(u.torpedo / 2);
   const torpedoRegen = Math.max(
     1.8,
-    BASE_SHIP.torpedoRegen * torpRegenMult * Math.pow(0.88, u.torpedo + u.reload * 0.5),
+    BASE_SHIP.torpedoRegen * torpRegenMult * shopReload * Math.pow(0.88, u.torpedo + u.reload * 0.5),
   );
   const torpedoDamage = (BASE_SHIP.torpedoDamage + t * 14 + u.torpedo * 12) * torpDmgMult;
   const torpedoSpeed = (BASE_SHIP.torpedoSpeed + u.torpedo * 24) * torpSpeedMult;

@@ -66,7 +66,7 @@ export class ShipwrightShop {
     this.panel.classList.remove('hidden');
     if (!this.selectedId) this.selectedId = this.defaultSelectionForTab(this.tab);
     this.tryOnId = null;
-    this.render(`.shop-tab[data-tab="${this.tab}"]`);
+    this.render(`.shop-tab[data-tab="${this.tab}"]`, true);
     this.startPreview();
   }
 
@@ -93,10 +93,11 @@ export class ShipwrightShop {
     return cosmeticsBySlot(this.tab).map((i) => i.id);
   }
 
-  private render(focusSelector: string | null = null): void {
+  private render(focusSelector: string | null = null, revealActiveTab = false): void {
     const active = document.activeElement as HTMLElement | null;
     const hadFocus = !!active && this.panel.contains(active);
     const restore = focusSelector ?? (hadFocus ? focusSelectorOf(active) : null);
+    const prevTabsScroll = this.panel.querySelector('.shop-tabs')?.scrollLeft ?? 0;
     const ids = this.listIds();
     if (!this.selectedId || !ids.includes(this.selectedId)) {
       this.selectedId = ids[0] ?? null;
@@ -164,10 +165,25 @@ export class ShipwrightShop {
     document.getElementById('shop-arm')?.addEventListener('click', () => this.onArm());
     document.getElementById('shop-disarm')?.addEventListener('click', () => this.onDisarm());
 
+    const tabsEl = this.panel.querySelector('.shop-tabs');
+    if (tabsEl) {
+      tabsEl.scrollLeft = prevTabsScroll;
+      if (revealActiveTab) {
+        tabsEl.querySelector('.shop-tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      }
+    }
+
     if (restore) {
+      const pickFocusable = (sel: string): HTMLElement | null => {
+        const el = this.panel.querySelector(sel) as HTMLElement | null;
+        if (!el) return null;
+        if (el instanceof HTMLButtonElement && el.disabled) return null;
+        return el;
+      };
       const target =
-        (this.panel.querySelector(restore) as HTMLElement | null) ??
-        (hadFocus ? (this.panel.querySelector('.shop-tab.active') as HTMLElement | null) : null);
+        pickFocusable(restore) ??
+        pickFocusable('.shop-row.selected') ??
+        (hadFocus ? pickFocusable('.shop-tab.active') : null);
       target?.focus({ preventScroll: true });
     }
   }
@@ -269,6 +285,7 @@ export class ShipwrightShop {
   private onBuy(): void {
     if (!this.selectedId) return;
     this.refreshFromStorage();
+    let nextFocus = '#shop-buy';
     if (this.tab === 'upgrades') {
       const res = buyMetaUpgrade(this.state, this.selectedId as MetaUpgradeId);
       this.state = res.state;
@@ -278,9 +295,10 @@ export class ShipwrightShop {
     } else {
       const res = buyCosmetic(this.state, this.selectedId);
       this.state = res.state;
+      if (res.ok) nextFocus = '#shop-unequip';
     }
     this.onChange?.(this.state);
-    this.render('#shop-buy');
+    this.render(nextFocus);
     this.startPreview();
   }
 
@@ -347,7 +365,7 @@ export class ShipwrightShop {
     this.tab = tab;
     this.selectedId = this.defaultSelectionForTab(tab);
     this.tryOnId = null;
-    this.render(`.shop-tab[data-tab="${tab}"]`);
+    this.render(`.shop-tab[data-tab="${tab}"]`, true);
     this.startPreview();
   }
 
@@ -518,6 +536,7 @@ function makePreviewShip(cosmetics: CosmeticsSave['equipped'], angle: number): S
     shopHullFlat: 0,
     shopReloadMult: 1,
     shopSpeedMult: 1,
+    shopTorpBonus: 0,
   };
 }
 
@@ -535,6 +554,7 @@ function swatchStyle(item: CosmeticItem): string {
     item.flagColor ||
     item.trailTint ||
     item.sailTint ||
+    item.figureheadTint ||
     (item.figurehead && item.figurehead !== 'none' ? P.mustard : P.paper);
   return `background:${c}`;
 }

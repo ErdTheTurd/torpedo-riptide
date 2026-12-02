@@ -140,6 +140,8 @@ export interface ShipState {
   shopReloadMult: number;
   /** Speed multiplier from shop. */
   shopSpeedMult: number;
+  /** Extra torpedo max charges from shop upgrades/boosts. */
+  shopTorpBonus: number;
 }
 
 export interface Cannonball {

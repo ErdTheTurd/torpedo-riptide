@@ -236,6 +236,7 @@ function makeShip(
     shopHullFlat: 0,
     shopReloadMult: 1,
     shopSpeedMult: 1,
+    shopTorpBonus: 0,
   };
   if (isEventGalleon) {
     ship.upgrades.cannon = 2;
@@ -308,6 +309,7 @@ export function createWorld(
   player.shopHullFlat = mods.hullFlat;
   player.shopReloadMult = mods.reloadMult;
   player.shopSpeedMult = mods.speedMult;
+  player.shopTorpBonus = mods.startTorps + (mods.spareTorps ? 1 : 0);
   player.angle = -0.22;
   player.invuln = SPAWN_INVULN + mods.spawnShieldBonus;
   if (mods.headStartScore > 0) {
@@ -316,11 +318,7 @@ export function createWorld(
   }
   applyTierToShip(player);
   player.hull = player.maxHull;
-  if (mods.startTorps > 0 || mods.spareTorps) {
-    const bonus = mods.startTorps + (mods.spareTorps ? 1 : 0);
-    player.torpedoMaxCharges = Math.max(player.torpedoMaxCharges, BASE_SHIP.torpedoMaxCharges + bonus);
-    player.torpedoCharges = player.torpedoMaxCharges;
-  }
+  player.torpedoCharges = player.torpedoMaxCharges;
   if (mods.powderStart) player.powderTimer = 10.5;
   const ships: ShipState[] = [player];
 
@@ -1523,6 +1521,7 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
     const bot = makeShip(world.nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers);
     bot.bornAt = world.time;
     bot.invuln = Math.min(SPAWN_INVULN, 2.2);
+    bot.skill = Math.min(0.98, (bot.skill ?? 0.5) + world.runMods.botSkillBoost);
     world.ships.push(bot);
   }
 

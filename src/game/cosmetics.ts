@@ -29,6 +29,7 @@ export interface CosmeticItem {
   flagColor?: string;
   trailTint?: string;
   figurehead?: 'none' | 'serpent' | 'albatross' | 'ram' | 'lantern' | 'anchor' | 'kraken' | 'swordfish' | 'barrel' | 'compass';
+  figureheadTint?: string;
 }
 
 export interface EquippedCosmetics {
@@ -60,6 +61,7 @@ export interface ResolvedCosmetics {
   flagColor: string | null;
   trailTint: string | null;
   figurehead: 'none' | 'serpent' | 'albatross' | 'ram' | 'lantern' | 'anchor' | 'kraken' | 'swordfish' | 'barrel' | 'compass';
+  figureheadTint: string | null;
 }
 
 export interface CoinBreakdown {
@@ -546,6 +548,7 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
     blurb: 'Gold-tinted serpent.',
     price: 980,
     figurehead: 'serpent',
+    figureheadTint: '#c4a35a',
   },
   {
     id: 'fig_ram_dark',
@@ -554,6 +557,7 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
     blurb: 'Dark ram figurehead.',
     price: 1500,
     figurehead: 'ram',
+    figureheadTint: '#2c3940',
   },
 ];
 
@@ -737,6 +741,7 @@ export function resolveCosmetics(equipped: EquippedCosmetics | null | undefined)
     flagColor: flag?.flagColor ?? null,
     trailTint: trail?.trailTint ?? null,
     figurehead: fig?.figurehead ?? 'none',
+    figureheadTint: fig?.figureheadTint ?? null,
   };
 }
 
