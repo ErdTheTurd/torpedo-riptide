@@ -1,5 +1,5 @@
 /** Single source of truth — bump this for later releases. */
-export const VERSION = 'v3';
+export const VERSION = 'v1';
 
 /** Display form: name then version. */
 export const GAME_TITLE = 'Torpedo Riptide';
