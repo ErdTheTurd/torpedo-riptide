@@ -73,7 +73,7 @@ export class QualityController {
         this.autoDropped = true;
         this.lowFpsSeconds = 0;
         this.onChange?.();
-        this.onAutoDrop?.('Switched to Low graphics to keep 60fps');
+        this.onAutoDrop?.('Switched to Low for 60fps');
       }
     } else {
       this.lowFpsSeconds = Math.max(0, this.lowFpsSeconds - dt * 1.5);

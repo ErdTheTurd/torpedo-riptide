@@ -152,21 +152,21 @@ export function applyTierToShip(ship: ShipState): void {
 }
 
 export const UPGRADE_LABELS: Record<UpgradeKind, string> = {
-  reload: 'Swift Powder',
-  hull: 'Oak Planking',
-  speed: 'Trimmed Canvas',
-  torpedo: 'Brass Torpedoes',
-  cannon: 'Heavy Broadside',
-  ability: 'Captain’s Drill',
+  reload: 'Faster Reload',
+  hull: 'More Hull',
+  speed: 'More Speed',
+  torpedo: 'Better Torpedoes',
+  cannon: 'Better Cannons',
+  ability: 'Faster Ability',
 };
 
 export const UPGRADE_BLURBS: Record<UpgradeKind, string> = {
-  reload: 'Faster broadside & torpedo reload',
-  hull: 'Thicker hull timbers & instant repair',
-  speed: 'Higher top speed & tighter helm',
-  torpedo: 'Faster, harder torpedoes & extra stock',
-  cannon: 'More broadside reach & heavier shot',
-  ability: 'Shorter path ability cooldown',
+  reload: 'Cannons and torpedoes reload faster',
+  hull: 'More max hull and a small repair',
+  speed: 'Higher top speed and turn rate',
+  torpedo: 'Stronger torpedoes and more charges',
+  cannon: 'More range and damage',
+  ability: 'Shorter ability cooldown',
 };
 
 export interface PathInfo {
@@ -181,27 +181,27 @@ export interface PathInfo {
 export const PATH_INFOS: PathInfo[] = [
   {
     id: 'gunner',
-    name: 'Gunner Line',
+    name: 'Gunner',
     tagline: 'Brigantine → Frigate → Man-o’-War',
     abilityName: 'Chain Shot',
-    abilityBlurb: 'Next broadside shreds enemy sails, slowing them 45%.',
-    traits: 'Extra guns, faster reload, stronger broadsides',
+    abilityBlurb: 'Next broadside slows the target by 45%.',
+    traits: 'More guns, faster reload, stronger broadsides',
   },
   {
     id: 'runner',
-    name: 'Torpedo Runner',
+    name: 'Runner',
     tagline: 'Cutter → Corsair → Riptide Dart',
     abilityName: 'Smoke Screen',
-    abilityBlurb: 'Drop an obscuring smoke cloud & surge forward.',
-    traits: 'Fast nimble hull, more torpedo stock & quicker regen',
+    abilityBlurb: 'Drop smoke and get a short speed boost.',
+    traits: 'Faster ship, more torpedoes, quicker regen',
   },
   {
     id: 'ironclad',
-    name: 'Ironclad Line',
+    name: 'Ironclad',
     tagline: 'Ram Barge → Dreadhull → Leviathan',
     abilityName: 'Brace & Ram',
-    abilityBlurb: '55% damage reduction & crushing bow ram boost.',
-    traits: 'Armored hull, bronze prow ram, heavy knockback',
+    abilityBlurb: 'Take 55% less damage and deal harder rams.',
+    traits: 'Tankier hull, stronger bow ram',
   },
 ];
 
