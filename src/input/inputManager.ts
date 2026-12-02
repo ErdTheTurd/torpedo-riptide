@@ -49,7 +49,7 @@ export class InputManager {
       this.onPauseToggle?.();
       return;
     }
-    if (isEditableTarget(e.target)) return;
+    if (isUiTarget(e.target)) return;
     if (e.repeat) {
       this.keys.add(e.code);
       return;
@@ -229,9 +229,11 @@ export class InputManager {
   }
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
+function isUiTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+  const editable =
+    target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+  return editable || target.closest('.shop-overlay, .menu-overlay') !== null;
 }
 
 function clamp(v: number, lo: number, hi: number): number {

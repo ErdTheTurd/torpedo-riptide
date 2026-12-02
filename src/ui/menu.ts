@@ -85,8 +85,9 @@ export class Menu {
     muted: boolean,
     quality: QualitySetting,
     effectiveQuality: ResolvedQuality,
+    nickDraft?: string,
   ): void {
-    const nick = localStorage.getItem(NICK_KEY) ?? '';
+    const nick = nickDraft ?? localStorage.getItem(NICK_KEY) ?? '';
     const coins = loadCosmetics().coins;
     this.panel.classList.remove('hidden');
     this.panel.innerHTML = `

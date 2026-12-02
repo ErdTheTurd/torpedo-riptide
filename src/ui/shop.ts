@@ -12,6 +12,8 @@ import type { ShipPath } from '../game/types';
 import { P } from '../render/palette';
 import { drawShip } from '../render/shipArt';
 import type { ShipState } from '../game/types';
+import { resolveCosmetics } from '../game/cosmetics';
+import { drawWake } from '../render/seaArt';
 
 export class ShipwrightShop {
   root: HTMLElement;
@@ -19,6 +21,7 @@ export class ShipwrightShop {
   private state: CosmeticsSave;
   private tab: CosmeticSlot = 'hull';
   private selectedId: string | null = null;
+  private tryOnId: string | null = null;
   private previewCanvas: HTMLCanvasElement | null = null;
   private previewCtx: CanvasRenderingContext2D | null = null;
   private previewAngle = -0.55;
@@ -39,6 +42,7 @@ export class ShipwrightShop {
     window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', (e) => {
       this.reducedMotion = e.matches;
     });
+    this.panel.addEventListener('keydown', (e) => this.onKey(e));
   }
 
   getState(): CosmeticsSave {
@@ -55,11 +59,13 @@ export class ShipwrightShop {
     if (!this.selectedId) {
       this.selectedId = cosmeticsBySlot(this.tab)[0]?.id ?? null;
     }
-    this.render();
+    this.tryOnId = null;
+    this.render(`.shop-tab[data-slot="${this.tab}"]`);
     this.startPreview();
   }
 
   close(): void {
+    if (!this.isOpen()) return;
     this.stopPreview();
     this.panel.classList.add('hidden');
     this.onClose?.();
@@ -69,7 +75,10 @@ export class ShipwrightShop {
     return !this.panel.classList.contains('hidden');
   }
 
-  private render(): void {
+  private render(focusSelector: string | null = null): void {
+    const active = document.activeElement as HTMLElement | null;
+    const hadFocus = !!active && this.panel.contains(active);
+    const restore = focusSelector ?? (hadFocus ? focusSelectorOf(active) : null);
     const items = cosmeticsBySlot(this.tab);
     if (!this.selectedId || !items.some((i) => i.id === this.selectedId)) {
       this.selectedId = items[0]?.id ?? null;
@@ -79,7 +88,7 @@ export class ShipwrightShop {
     const equipped = selected ? this.state.equipped[this.tab] === selected.id : false;
 
     this.panel.innerHTML = `
-      <div class="shop-sheet parchment-scroll compact-scroll">
+      <div class="shop-sheet parchment-scroll">
         <div class="scroll-rod top" aria-hidden="true"></div>
         <div class="shop-card chart-panel">
           <div class="shop-head">
@@ -131,47 +140,87 @@ export class ShipwrightShop {
     this.previewCanvas = document.getElementById('shop-preview') as HTMLCanvasElement | null;
     this.previewCtx = this.previewCanvas?.getContext('2d') ?? null;
 
-    this.panel.querySelectorAll('.shop-tab').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.tab = (btn as HTMLElement).dataset.slot as CosmeticSlot;
-        this.selectedId = cosmeticsBySlot(this.tab)[0]?.id ?? null;
-        this.render();
-        this.startPreview();
-      });
+    this.panel.querySelectorAll<HTMLElement>('.shop-tab').forEach((btn) => {
+      btn.addEventListener('click', () => this.switchTab(btn.dataset.slot as CosmeticSlot));
     });
-    this.panel.querySelectorAll('.shop-row').forEach((btn) => {
+    this.panel.querySelectorAll<HTMLElement>('.shop-row').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.selectedId = (btn as HTMLElement).dataset.id ?? null;
-        this.render();
-        this.startPreview();
+        const id = btn.dataset.id;
+        if (id) this.selectItem(id, `.shop-row[data-id="${id}"]`);
       });
     });
     document.getElementById('shop-close')?.addEventListener('click', () => this.close());
     document.getElementById('shop-buy')?.addEventListener('click', () => {
       if (!this.selectedId) return;
+      this.refreshFromStorage();
       const res = buyCosmetic(this.state, this.selectedId);
       this.state = res.state;
       this.onChange?.(this.state);
-      this.render();
+      this.render(res.ok ? '#shop-equip' : '#shop-buy');
       this.startPreview();
     });
     document.getElementById('shop-equip')?.addEventListener('click', () => {
       if (!this.selectedId) return;
+      this.refreshFromStorage();
       this.state = equipCosmetic(this.state, this.selectedId, this.tab);
+      this.tryOnId = null;
       this.onChange?.(this.state);
-      this.render();
+      this.render('#shop-unequip');
       this.startPreview();
     });
     document.getElementById('shop-unequip')?.addEventListener('click', () => {
+      this.refreshFromStorage();
       this.state = equipCosmetic(this.state, null, this.tab);
+      this.tryOnId = null;
       this.onChange?.(this.state);
-      this.render();
+      this.render('#shop-equip');
       this.startPreview();
     });
 
-    // Keyboard: Esc closes, arrows move selection
-    this.panel.tabIndex = -1;
-    this.panel.focus({ preventScroll: true });
+    if (restore) {
+      const target =
+        (this.panel.querySelector(restore) as HTMLElement | null) ??
+        (hadFocus ? (this.panel.querySelector('.shop-tab.active') as HTMLElement | null) : null);
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.classList.contains('shop-tab')) {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const idx = SHOP_TABS.findIndex((t) => t.slot === this.tab);
+      const step = e.key === 'ArrowRight' ? 1 : -1;
+      const next = SHOP_TABS[(idx + step + SHOP_TABS.length) % SHOP_TABS.length]!.slot;
+      this.switchTab(next);
+      return;
+    }
+    if (target.classList.contains('shop-row')) {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      const items = cosmeticsBySlot(this.tab);
+      const idx = items.findIndex((i) => i.id === this.selectedId);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const next = items[Math.min(items.length - 1, Math.max(0, idx + step))];
+      if (next) this.selectItem(next.id, `.shop-row[data-id="${next.id}"]`);
+    }
+  }
+
+  private switchTab(slot: CosmeticSlot): void {
+    this.tab = slot;
+    this.selectedId = cosmeticsBySlot(slot)[0]?.id ?? null;
+    this.tryOnId = null;
+    this.render(`.shop-tab[data-slot="${slot}"]`);
+    this.startPreview();
+  }
+
+  private selectItem(id: string, focusSelector: string): void {
+    this.selectedId = id;
+    this.tryOnId = id;
+    this.render(focusSelector);
+    this.startPreview();
   }
 
   private renderRow(item: CosmeticItem): string {
@@ -230,15 +279,29 @@ export class ShipwrightShop {
     ctx.globalAlpha = 1;
 
     const previewEquip = { ...this.state.equipped };
-    if (this.selectedId) {
-      const item = cosmeticsBySlot(this.tab).find((i) => i.id === this.selectedId);
+    if (this.tryOnId) {
+      const item = cosmeticsBySlot(this.tab).find((i) => i.id === this.tryOnId);
       if (item) previewEquip[item.slot] = item.id;
     }
+    const resolved = resolveCosmetics(previewEquip);
 
     const ship = makePreviewShip(previewEquip, this.previewAngle);
+    const a = this.previewAngle;
     ctx.save();
     ctx.translate(w * 0.5, h * 0.52);
-    // drawShip expects world coords; temporarily shift ship to 0,0 by translating then drawing at origin
+    const sampleWake = Array.from({ length: 12 }, (_, k) => {
+      const back = (11 - k) * 9;
+      return {
+        x: -Math.cos(a) * back,
+        y: -Math.sin(a) * back,
+        age: (11 - k) * 0.12,
+        width: 7,
+        angle: a,
+        isPlayer: true,
+        tint: resolved.trailTint,
+      };
+    });
+    drawWake(ctx, sampleWake, true);
     ship.x = 0;
     ship.y = 0;
     drawShip(ctx, ship, performance.now() / 1000, -0.4, this.reducedMotion, true, true, 0);
@@ -315,6 +378,14 @@ function makePreviewShip(
     aiDodgeDir: 1,
     fireEmitTimer: 0,
   };
+}
+
+function focusSelectorOf(el: HTMLElement | null): string | null {
+  if (!el) return null;
+  if (el.id) return `#${el.id}`;
+  if (el.classList.contains('shop-row') && el.dataset.id) return `.shop-row[data-id="${el.dataset.id}"]`;
+  if (el.classList.contains('shop-tab') && el.dataset.slot) return `.shop-tab[data-slot="${el.dataset.slot}"]`;
+  return null;
 }
 
 function swatchStyle(item: CosmeticItem): string {

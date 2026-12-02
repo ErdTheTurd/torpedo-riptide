@@ -440,7 +440,7 @@ export class Renderer {
       const p = world.particles[i]!;
       if (!isHigh && (i & 1) === 1 && (p.kind === 'bubble' || p.kind === 'ember' || p.kind === 'droplet')) continue;
       if (!this.inView(p.x, p.y, 48)) continue;
-      drawParticle(ctx, p, isHigh);
+      drawParticle(ctx, p, isHigh, this.reducedMotion);
     }
 
     // 11. Obscuring Clouds (Sea Fog Bank & Runner Smoke Screen) above ships
@@ -501,7 +501,7 @@ export class Renderer {
   }
 }
 
-function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, isHigh: boolean): void {
+function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, isHigh: boolean, reducedMotion: boolean): void {
   const t = Math.max(0, p.life / p.maxLife);
   ctx.globalAlpha = t;
 
@@ -601,7 +601,7 @@ function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, isHigh: boolea
       p.maxLife - p.life,
       t * (isHigh ? 0.55 : 0.42),
       isHigh,
-      false,
+      reducedMotion,
     );
   } else if (p.kind === 'bubble') {
     inkStroke(ctx, P.foam, 1.2, t * 0.85);

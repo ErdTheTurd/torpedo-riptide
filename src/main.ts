@@ -72,7 +72,9 @@ menu.onPlay = (name) => {
   startRun(name);
 };
 
+let callsignDraft: string | null = null;
 menu.onOpenShop = () => {
+  callsignDraft = (document.getElementById('nick-input') as HTMLInputElement | null)?.value ?? null;
   menu.hide();
   shop.open();
 };
@@ -82,7 +84,9 @@ shop.onClose = () => {
     sfx.muted,
     renderer.quality.setting,
     renderer.quality.effective,
+    callsignDraft ?? undefined,
   );
+  callsignDraft = null;
 };
 shop.onChange = () => {
   // Purse / equipped loadout already persisted inside the shop helpers.

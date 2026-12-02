@@ -1264,6 +1264,7 @@ body {
   grid-template-columns: minmax(180px, 240px) 1fr;
   gap: 12px;
   min-height: 0;
+  overflow-y: auto;
   flex: 1;
 }
 

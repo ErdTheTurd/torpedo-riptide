@@ -353,10 +353,10 @@ export class Hud {
     }
 
     // Sink Feed (up to 3 slips)
-    const feedKey = world.sinkFeed.map((e) => e.id).join(',');
+    const feedLimit = this.isCompactScreen() ? 2 : 3;
+    const feedKey = `${feedLimit}|${world.sinkFeed.map((e) => e.id).join(',')}`;
     if (feedKey !== this.lastFeedKey) {
       this.lastFeedKey = feedKey;
-      const feedLimit = this.isCompactScreen() ? 2 : 3;
       this.feedEl.innerHTML = world.sinkFeed
         .slice(0, feedLimit)
         .map(
@@ -460,7 +460,8 @@ function renderRow(
   const { base, isBot } = botDisplayParts(s.name);
   const you = s.id === playerId ? ' you' : '';
   const crown = s.isBounty ? '<span class="bounty-star">★ </span>' : '';
-  const shown = compact && base.length > 11 ? `${base.slice(0, 10)}…` : base;
+  const chars = Array.from(base);
+  const shown = compact && chars.length > 11 ? `${chars.slice(0, 10).join('')}…` : base;
   const bot = isBot ? '<span class="bot-tag"> [BOT]</span>' : '';
   return `<div class="lb-row${you}"><span class="lb-rank">${rank}</span><span class="lb-name">${crown}${escapeHtml(shown)}${bot}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
 }

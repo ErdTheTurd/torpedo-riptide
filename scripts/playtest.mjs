@@ -219,6 +219,28 @@ try {
     await saveShot(page, 'desktop-high.png');
     await page.keyboard.up('KeyQ');
 
+    // Pause / Settings panel -> switch to Low and verify localStorage persistence
+    await clearUpgrades();
+    await page.locator('.hud-settings-btn').click();
+    await page.waitForTimeout(280);
+    const pauseVisible = await page.locator('#btn-resume').isVisible();
+    await page.locator('.pause-card .seg-btn[data-q="low"]').click();
+    await page.waitForTimeout(150);
+    const savedQuality = await page.evaluate(() => localStorage.getItem('tr_quality_v1'));
+    await page.locator('#btn-resume').click();
+    await page.waitForTimeout(250);
+
+    // Matching Low combat screenshot right after resuming
+    await clearUpgrades();
+    await page.keyboard.down('KeyQ');
+    await page.waitForTimeout(480);
+    await clearUpgrades();
+    await saveShot(page, 'desktop-low.png');
+    await page.keyboard.up('KeyQ');
+
+    // Measure Low FPS over 3.0s
+    const lowFps = await sampleFps(page, 3000);
+
     // Hand-inked Smoke Screen capture (force a cloud + nearby bot for readability check)
     await clearUpgrades();
     await page.evaluate(() => {
@@ -248,28 +270,6 @@ try {
     });
     await page.waitForTimeout(280);
     await saveShot(page, 'desktop-smoke.png');
-
-    // Pause / Settings panel -> switch to Low and verify localStorage persistence
-    await clearUpgrades();
-    await page.locator('.hud-settings-btn').click();
-    await page.waitForTimeout(280);
-    const pauseVisible = await page.locator('#btn-resume').isVisible();
-    await page.locator('.pause-card .seg-btn[data-q="low"]').click();
-    await page.waitForTimeout(150);
-    const savedQuality = await page.evaluate(() => localStorage.getItem('tr_quality_v1'));
-    await page.locator('#btn-resume').click();
-    await page.waitForTimeout(250);
-
-    // Matching Low combat screenshot right after resuming
-    await clearUpgrades();
-    await page.keyboard.down('KeyQ');
-    await page.waitForTimeout(480);
-    await clearUpgrades();
-    await saveShot(page, 'desktop-low.png');
-    await page.keyboard.up('KeyQ');
-
-    // Measure Low FPS over 3.0s
-    const lowFps = await sampleFps(page, 3000);
     await page.keyboard.up('KeyW');
 
     // Verify Death Recap screen
