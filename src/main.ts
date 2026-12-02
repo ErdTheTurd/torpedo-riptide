@@ -123,8 +123,18 @@ function setTouchVisible(show: boolean): void {
   tc?.setAttribute('aria-hidden', show ? 'false' : 'true');
 }
 
+/** A level-up or path picker is on screen; Pause must not stack on top of it. */
+function pickerBlocksPause(): boolean {
+  if (!world || world.gameOver) return false;
+  return (
+    world.pendingPathChoiceFor === world.playerId ||
+    (world.pendingUpgradeFor === world.playerId && world.pendingUpgrades.length > 0)
+  );
+}
+
 function togglePause(nextPaused: boolean): void {
   if (!playing) return;
+  if (nextPaused && pickerBlocksPause()) return;
   paused = nextPaused;
   if (paused) {
     setTouchVisible(false);
