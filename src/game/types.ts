@@ -1,13 +1,37 @@
-/** Player / bot / network inputs as a plain struct (future MP ready). */
+export type BotPersonality =
+  | 'raider'
+  | 'skirmisher'
+  | 'ironram'
+  | 'scavenger'
+  | 'hunter'
+  | 'bountyhunter';
+
+export type ShipPath = 'none' | 'gunner' | 'runner' | 'ironclad';
+
+export type UpgradeKind =
+  | 'reload'
+  | 'hull'
+  | 'speed'
+  | 'torpedo'
+  | 'cannon'
+  | 'ability';
+
+export type LootKind = 'gold' | 'repair' | 'powder' | 'torpedo';
+
+export type MapEventKind = 'galleon' | 'whirlpool' | 'fog';
+
 export interface InputState {
-  thrust: number; // -1..1 (forward/back)
-  turn: number; // -1..1 (left/right)
-  aimX: number; // world aim for mouse steering / display
+  thrust: number; // -0.4..1
+  turn: number; // -1..1
+  aimX: number;
   aimY: number;
   mouseSteer: boolean;
   firePort: boolean;
   fireStarboard: boolean;
+  holdPort: boolean;
+  holdStarboard: boolean;
   fireTorpedo: boolean;
+  useAbility: boolean;
 }
 
 export function emptyInput(): InputState {
@@ -19,52 +43,86 @@ export function emptyInput(): InputState {
     mouseSteer: false,
     firePort: false,
     fireStarboard: false,
+    holdPort: false,
+    holdStarboard: false,
     fireTorpedo: false,
+    useAbility: false,
   };
 }
 
-export type BotPersonality = 'trader' | 'hunter' | 'scavenger';
-
-export type LootKind = 'barrel' | 'crate' | 'gold';
-
-export type UpgradeKind = 'reload' | 'hull' | 'speed' | 'torpedo';
-
-export interface Vec2 {
-  x: number;
-  y: number;
+export interface DamageMark {
+  lx: number;
+  ly: number;
+  rot: number;
+  size: number;
+  scorch: boolean;
 }
 
 export interface ShipState {
   id: number;
   name: string;
   isBot: boolean;
-  personality: BotPersonality | null;
+  isEventGalleon?: boolean;
+  personality?: BotPersonality;
+  skill?: number; // 0.35..1.0 bot skill weight
   x: number;
   y: number;
   vx: number;
   vy: number;
-  angle: number; // radians, 0 = +x
-  heel: number;
-  bob: number;
-  sailFill: number;
+  angle: number;
+  angVel: number;
   hull: number;
   maxHull: number;
+  radius: number;
+  tier: number; // 0..3
+  path: ShipPath;
   score: number;
   level: number;
-  tier: number;
-  radius: number;
-  gunsPerSide: number;
-  alive: boolean;
-  sinking: number; // 0..1 progress when dying
+  lootCollected: number;
+  kills: number;
+  streak: number;
+  bestStreak: number;
+  lastKillTime: number;
   portReload: number;
   starReload: number;
-  torpedoReload: number;
-  upgrades: Record<UpgradeKind, number>;
-  kills: number;
-  lootCollected: number;
-  spawnTime: number;
+  portCharge: number; // 0..1 while holding
+  starCharge: number; // 0..1 while holding
+  torpedoCharges: number;
+  torpedoMaxCharges: number;
+  torpedoRegenTimer: number;
+  torpedoFireCd: number;
+  abilityCooldown: number;
+  abilityMaxCooldown: number;
+  abilityActiveTimer: number;
+  chainShotReady: boolean;
+  slowTimer: number; // from enemy chain shot
+  stealthTimer: number; // from smoke screen
+  braceTimer: number; // from ironclad brace
+  powderTimer: number; // from powder keg loot buff
+  ramCooldown: number;
+  hitFlash: number; // 0..1 brief impact flash
+  hitMarkerTimer: number; // brief hit X indicator on target
+  hitMarkerHeavy: boolean;
+  damageMarks: DamageMark[];
+  colorSeed: number;
+  sailFill: number; // 0..1 visual billow
+  heel: number; // -1..1 visual lean
+  bobPhase: number;
+  inCurrent: boolean;
+  isBounty: boolean;
   invuln: number;
-  colorIndex: number;
+  alive: boolean;
+  sinking: number; // 0 alive, >0..1 sinking progress
+  lastHitBy: number | null;
+  upgrades: Record<UpgradeKind, number>;
+  aiTimer: number;
+  aiTargetId: number | null;
+  aiState: 'loot' | 'fight' | 'flee' | 'event' | 'roam';
+  aiHoldSide: 'none' | 'port' | 'starboard';
+  aiHoldTime: number;
+  aiDodgeTimer: number;
+  aiDodgeDir: number;
+  fireEmitTimer: number;
 }
 
 export interface Cannonball {
@@ -76,9 +134,11 @@ export interface Cannonball {
   vy: number;
   z: number;
   vz: number;
-  life: number;
   damage: number;
-  alive: boolean;
+  life: number;
+  maxLife: number;
+  chainShot: boolean;
+  charged: boolean;
 }
 
 export interface Torpedo {
@@ -86,19 +146,20 @@ export interface Torpedo {
   ownerId: number;
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   angle: number;
-  speed: number;
-  life: number;
   damage: number;
-  alive: boolean;
+  life: number;
+  maxLife: number;
   wakePhase: number;
 }
 
-export interface Loot {
+export interface LootItem {
   id: number;
-  kind: LootKind;
   x: number;
   y: number;
+  kind: LootKind;
   value: number;
   bob: number;
   alive: boolean;
@@ -110,12 +171,48 @@ export interface Island {
   y: number;
   radius: number;
   seed: number;
-  variant: number;
+  verts: Array<{ a: number; r: number }>;
+}
+
+export interface RiptideCurrent {
+  id: number;
+  points: Array<{ x: number; y: number }>;
+  width: number;
+  strength: number;
+  phase: number;
+}
+
+export interface WindState {
+  angle: number;
+  targetAngle: number;
+  strength: number;
+  shiftTimer: number;
+}
+
+export interface MapEvent {
+  id: number;
+  kind: MapEventKind;
+  x: number;
+  y: number;
+  radius: number;
+  timeLeft: number;
+  maxTime: number;
+  galleonShipId: number | null;
+  title: string;
+  subtitle: string;
+}
+
+export interface SmokeCloud {
+  id: number;
+  ownerId: number;
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface Particle {
-  id: number;
-  kind: 'splash' | 'smoke' | 'splinter' | 'bubble' | 'foam' | 'muzzle';
   x: number;
   y: number;
   vx: number;
@@ -123,21 +220,39 @@ export interface Particle {
   life: number;
   maxLife: number;
   size: number;
+  kind:
+    | 'splash'
+    | 'smoke'
+    | 'bubble'
+    | 'splinter'
+    | 'foam'
+    | 'muzzle'
+    | 'spark'
+    | 'ring'
+    | 'ember'
+    | 'plume'
+    | 'debris'
+    | 'swirl'
+    | 'droplet';
   angle: number;
+  color?: string;
 }
 
-export interface WakePoint {
-  x: number;
-  y: number;
-  age: number;
-  width: number;
+export interface SinkFeedEntry {
+  id: number;
+  text: string;
+  isBounty: boolean;
+  isPlayer: boolean;
+  time: number;
 }
 
-export interface GameStats {
-  timeAlive: number;
-  shipsSunk: number;
-  lootCollected: number;
-  score: number;
+export interface CalloutBanner {
+  id: number;
+  title: string;
+  subtitle?: string;
+  accent: 'mustard' | 'rust' | 'teal';
+  timeLeft: number;
+  maxTime: number;
 }
 
 export interface SimEvent {
@@ -145,34 +260,60 @@ export interface SimEvent {
     | 'cannon_fire'
     | 'torpedo_fire'
     | 'hit'
-    | 'sink'
-    | 'loot'
     | 'splash'
-    | 'upgrade_offer'
-    | 'level_up';
+    | 'loot'
+    | 'sink'
+    | 'upgrade'
+    | 'ability'
+    | 'ram'
+    | 'event_start'
+    | 'bounty';
   x: number;
   y: number;
   shipId?: number;
+  attackerId?: number;
   side?: 'port' | 'starboard';
   value?: number;
-  upgrades?: UpgradeKind[];
+  heavy?: boolean;
+  label?: string;
+  ability?: ShipPath;
 }
 
-/** Fully serializable world snapshot for future host-auth MP. */
+export interface GameStats {
+  timeAlive: number;
+  shipsSunk: number;
+  bestStreak: number;
+  lootCollected: number;
+  score: number;
+  highestTier: number;
+  path: ShipPath;
+}
+
 export interface WorldState {
   tick: number;
   time: number;
   seed: number;
+  worldSize: number;
+  nextId: number;
+  playerId: number;
+  bountyShipId: number | null;
   ships: ShipState[];
   cannonballs: Cannonball[];
   torpedoes: Torpedo[];
-  loot: Loot[];
+  loot: LootItem[];
   islands: Island[];
+  currents: RiptideCurrent[];
+  smokeClouds: SmokeCloud[];
+  wind: WindState;
+  activeEvent: MapEvent | null;
+  nextEventTimer: number;
   particles: Particle[];
+  sinkFeed: SinkFeedEntry[];
+  callouts: CalloutBanner[];
   events: SimEvent[];
   pendingUpgradeFor: number | null;
   pendingUpgrades: UpgradeKind[];
-  playerId: number;
+  pendingPathChoiceFor: number | null;
   gameOver: boolean;
   stats: GameStats;
 }

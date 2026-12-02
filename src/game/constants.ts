@@ -1,37 +1,39 @@
 export const TICK_HZ = 60;
 export const DT = 1 / TICK_HZ;
 
-export const WORLD_SIZE = 4800;
-export const WORLD_HALF = WORLD_SIZE / 2;
-
-export const BOT_COUNT = 18;
-export const LOOT_TARGET = 55;
-export const ISLAND_COUNT = 22;
+export const WORLD_SIZE = 3400;
+export const BOT_COUNT = 12;
+export const LOOT_TARGET = 78;
+export const ISLAND_COUNT = 14;
+export const CURRENT_COUNT = 6;
 
 export const BASE_SHIP = {
-  mass: 1,
-  thrust: 140,
-  maxSpeed: 165,
-  turnRate: 1.85,
-  drag: 0.985,
-  lateralDrag: 0.94,
-  radius: 18,
-  hull: 100,
-  gunsPerSide: 2,
-  cannonDamage: 14,
-  cannonSpeed: 380,
+  maxHull: 120,
+  radius: 30,
+  speed: 192,
+  accel: 300,
+  turnRate: 2.3,
+  drag: 1.55,
   cannonReload: 1.35,
-  cannonRange: 420,
-  torpedoDamage: 55,
-  torpedoSpeed: 210,
-  torpedoReload: 4.2,
-  torpedoRange: 520,
+  cannonDamage: 16,
+  cannonSpeed: 495,
+  cannonRange: 440,
+  torpedoMaxCharges: 3,
+  torpedoRegen: 5.2,
+  torpedoFireCd: 0.55,
+  torpedoDamage: 56,
+  torpedoSpeed: 390,
+  torpedoLife: 3.1,
 };
 
-export const TIER_THRESHOLDS = [0, 80, 200, 400, 700, 1100, 1600, 2300];
+export const CHARGE_TIME = 0.82;
+export const BOUNTY_MIN_SCORE = 70;
+export const BOUNTY_BONUS = 150;
 
-export const UPGRADE_EVERY_LEVELS = 2;
+export const TIER_THRESHOLDS = [0, 110, 290, 560];
+export const LEVEL_STEP = 68;
 
-export const NICK_KEY = 'tr_nickname';
-export const MUTE_KEY = 'tr_muted';
-export const MOUSE_STEER_KEY = 'tr_mouse_steer';
+export const NICK_KEY = 'tr_nickname_v1';
+export const MUTE_KEY = 'tr_muted_v1';
+export const MOUSE_STEER_KEY = 'tr_mouse_steer_v1';
+export const TUTORIAL_KEY = 'tr_tut_done_v1';

@@ -1,9 +1,10 @@
 import { DT, MUTE_KEY, NICK_KEY } from './game/constants';
-import { chooseUpgrade, createWorld, stepSim } from './game/sim';
-import type { InputState, WorldState } from './game/types';
+import { choosePath, chooseUpgrade, createWorld, stepSim } from './game/sim';
+import type { InputState, ShipPath, WorldState } from './game/types';
 import { emptyInput } from './game/types';
 import { Sfx } from './audio/sfx';
 import { InputManager } from './input/inputManager';
+import type { QualitySetting } from './render/quality';
 import { Renderer } from './render/renderer';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
@@ -20,6 +21,7 @@ const hud = new Hud(uiRoot);
 
 let world: WorldState | null = null;
 let playing = false;
+let paused = false;
 let deathDelay = 0;
 let accum = 0;
 let last = performance.now();
@@ -32,12 +34,30 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
+renderer.quality.onAutoDrop = (msg) => {
+  hud.showToast(msg);
+  menu.updateQualityButtons(renderer.quality.setting, renderer.quality.effective);
+};
+
 menu.onMouseSteerToggle = (on) => input.setMouseSteer(on);
-menu.onMuteToggle = () => {
-  const el = document.getElementById('mute-toggle') as HTMLInputElement | null;
-  const wantMute = el?.checked ?? true;
-  sfx.setMuted(wantMute);
-  return sfx.muted;
+menu.onMuteToggle = (wantMute) => sfx.setMuted(wantMute);
+menu.onQualityChange = (q: QualitySetting) => {
+  renderer.quality.setSetting(q);
+  menu.updateQualityButtons(renderer.quality.setting, renderer.quality.effective);
+};
+menu.onResume = () => togglePause(false);
+menu.onReturnToHarbor = () => {
+  paused = false;
+  playing = false;
+  document.body.classList.remove('in-game');
+  setTouchVisible(false);
+  hud.hide();
+  menu.showTitle(
+    input.mouseSteer,
+    sfx.muted,
+    renderer.quality.setting,
+    renderer.quality.effective,
+  );
 };
 
 menu.onPlay = (name) => {
@@ -48,23 +68,71 @@ menu.onPlay = (name) => {
 hud.setUpgradeHandler((kind) => {
   if (world) chooseUpgrade(world, kind);
 });
+hud.setPathHandler((path) => {
+  if (world) choosePath(world, path);
+});
+hud.setSettingsHandler(() => {
+  if (playing) togglePause(!paused);
+});
+input.onPauseToggle = () => {
+  if (playing && world && !world.gameOver) togglePause(!paused);
+};
+
+function setTouchVisible(show: boolean): void {
+  const tc = document.getElementById('touch-controls');
+  tc?.classList.toggle('hidden', !show);
+  tc?.setAttribute('aria-hidden', show ? 'false' : 'true');
+}
+
+function togglePause(nextPaused: boolean): void {
+  if (!playing) return;
+  paused = nextPaused;
+  if (paused) {
+    setTouchVisible(false);
+    menu.showPause(
+      input.mouseSteer,
+      sfx.muted,
+      renderer.quality.setting,
+      renderer.quality.effective,
+    );
+  } else {
+    menu.hide();
+    const showTouch = input.usingTouch || window.matchMedia('(pointer: coarse)').matches;
+    setTouchVisible(showTouch);
+    last = performance.now();
+  }
+}
 
 function startRun(name: string): void {
   localStorage.setItem(NICK_KEY, name);
   world = createWorld(name);
   playing = true;
+  paused = false;
   deathDelay = 0;
   accum = 0;
+  document.body.classList.add('in-game');
   menu.hide();
   hud.show();
+  hud.startTutorialIfNeeded();
   const showTouch = input.usingTouch || window.matchMedia('(pointer: coarse)').matches;
-  document.getElementById('touch-controls')?.classList.toggle('hidden', !showTouch);
+  setTouchVisible(showTouch);
 }
 
 function endRun(): void {
   playing = false;
+  paused = false;
+  document.body.classList.remove('in-game');
+  setTouchVisible(false);
   hud.hide();
-  if (world) menu.showDeath(world.stats, input.mouseSteer, sfx.muted);
+  if (world) {
+    menu.showDeath(
+      world.stats,
+      input.mouseSteer,
+      sfx.muted,
+      renderer.quality.setting,
+      renderer.quality.effective,
+    );
+  }
 }
 
 function firstGesture(): void {
@@ -74,28 +142,37 @@ window.addEventListener('pointerdown', firstGesture, { once: true });
 window.addEventListener('keydown', firstGesture, { once: true });
 
 hud.hide();
-menu.showTitle(input.mouseSteer, localStorage.getItem(MUTE_KEY) === '1');
+menu.showTitle(
+  input.mouseSteer,
+  localStorage.getItem(MUTE_KEY) === '1',
+  renderer.quality.setting,
+  renderer.quality.effective,
+);
 
 function frame(now: number): void {
   const rawDt = Math.min(0.05, (now - last) / 1000);
   last = now;
 
   if (playing && world) {
-    latestInput = input.sample();
-    accum += rawDt;
-    let steps = 0;
-    while (accum >= DT && steps < 5) {
-      stepSim(world, latestInput);
-      sfx.handleEvents(world.events);
-      accum -= DT;
-      steps++;
-    }
-    renderer.render(world, rawDt);
-    hud.render(world, renderer.fps);
+    if (!paused) {
+      latestInput = input.sample();
+      accum += rawDt;
+      let steps = 0;
+      while (accum >= DT && steps < 5) {
+        stepSim(world, latestInput);
+        sfx.handleEvents(world.events);
+        accum -= DT;
+        steps++;
+      }
+      renderer.render(world, rawDt, true);
+      hud.render(world, renderer.fps, rawDt, renderer.quality.effective);
 
-    if (world.gameOver) {
-      deathDelay += rawDt;
-      if (deathDelay > 1.6) endRun();
+      if (world.gameOver) {
+        deathDelay += rawDt;
+        if (deathDelay > 1.65) endRun();
+      }
+    } else {
+      renderer.render(world, 0, false);
     }
   } else {
     // Slow ambient backdrop behind menus
@@ -104,7 +181,7 @@ function frame(now: number): void {
       stepSim(ambience, emptyInput());
       accum = 0;
     }
-    renderer.render(ambience, rawDt);
+    renderer.render(ambience, rawDt, false);
   }
 
   requestAnimationFrame(frame);
@@ -123,6 +200,11 @@ declare global {
       fps: () => number;
       inject: (partial: Partial<InputState>) => void;
       chooseUpgrade: (i: number) => void;
+      choosePath: (p: Exclude<ShipPath, 'none'>) => void;
+      setQuality: (q: QualitySetting) => void;
+      quality: () => { setting: QualitySetting; effective: string };
+      togglePause: (on?: boolean) => void;
+      dismissTutorial: () => void;
       version: string;
     };
   }
@@ -139,5 +221,19 @@ window.__TR = {
     if (!world || !world.pendingUpgrades[i]) return;
     chooseUpgrade(world, world.pendingUpgrades[i]!);
   },
+  choosePath: (p) => {
+    if (!world) return;
+    choosePath(world, p);
+  },
+  setQuality: (q) => {
+    renderer.quality.setSetting(q);
+    menu.updateQualityButtons(renderer.quality.setting, renderer.quality.effective);
+  },
+  quality: () => ({
+    setting: renderer.quality.setting,
+    effective: renderer.quality.effective,
+  }),
+  togglePause: (on) => togglePause(on ?? !paused),
+  dismissTutorial: () => hud.dismissTutorial(),
   version: GAME_TITLE_VERSIONED,
 };

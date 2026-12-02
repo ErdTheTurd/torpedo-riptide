@@ -1,356 +1,632 @@
 import { botDisplayParts } from '../game/names';
-import type { ShipState } from '../game/types';
-import { boil, hatchRect, inkStroke, jaggedEllipse, wobblePath } from './handdrawn';
-import { P, SHIP_HULL_COLORS } from './palette';
+import { computeStats, mastsForTier } from '../game/shipStats';
+import type { Island, LootKind, ShipState } from '../game/types';
+import { boilOffset, drawInkHatching, inkStroke, watercolorWashFill, wobblePolygon } from './handdrawn';
+import { BOT_HULL_LIVERIES, P } from './palette';
+import { SUN_SHADOW_X, SUN_SHADOW_Y } from './quality';
+import { getHullSprite, getIslandSprite, getLootSprite } from './sprites';
 
-export function drawShip(
+/** Draw hand-illustrated island (2x offscreen cached sprite + live animated double surf foam rings). */
+export function drawIsland(
   ctx: CanvasRenderingContext2D,
-  ship: ShipState,
+  isl: Island,
   time: number,
   reducedMotion: boolean,
-  isPlayer: boolean,
+  isHigh: boolean,
 ): void {
-  const amp = reducedMotion ? 0.15 : 0.55;
-  const bob = Math.sin(ship.bob) * (2.2 + ship.radius * 0.04) * (reducedMotion ? 0.3 : 1);
-  const sink = ship.sinking;
-  const scale = 1 - sink * 0.35;
-  const alpha = 1 - sink * 0.75;
+  const sprite = getIslandSprite(isl);
+  ctx.drawImage(sprite.canvas, isl.x - sprite.cx, isl.y - sprite.cy, sprite.w, sprite.h);
 
+  // Animated pulsing surf foam ring around coastline
+  const pulse = reducedMotion ? 0 : Math.sin(time * 1.95 + isl.seed) * 2.8;
   ctx.save();
-  ctx.translate(ship.x, ship.y + bob + sink * 18);
-  ctx.rotate(ship.angle + ship.heel * 0.15);
-  ctx.scale(scale, scale * (1 - sink * 0.2));
-  ctx.globalAlpha = alpha;
-
-  const r = ship.radius;
-  const hullColor = SHIP_HULL_COLORS[ship.colorIndex % SHIP_HULL_COLORS.length]!;
-  const seed = ship.id * 17.3;
-
-  // Soft water shadow
-  ctx.fillStyle = P.shadow;
-  ctx.beginPath();
-  ctx.ellipse(0, r * 0.35, r * 1.15, r * 0.35, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Hull silhouette (organic)
-  const hull = [
-    { x: r * 1.35, y: 0 },
-    { x: r * 0.7, y: r * 0.55 + boil(seed, time, amp) },
-    { x: -r * 0.55, y: r * 0.5 },
-    { x: -r * 1.05, y: r * 0.15 },
-    { x: -r * 1.05, y: -r * 0.15 },
-    { x: -r * 0.55, y: -r * 0.5 },
-    { x: r * 0.7, y: -r * 0.55 - boil(seed + 1, time, amp) },
-  ];
-  wobblePath(ctx, hull, 1.1 * amp + 0.4, seed + time * (reducedMotion ? 0 : 0.4), true);
-  ctx.fillStyle = hullColor;
-  ctx.fill();
-  inkStroke(ctx, P.ink, 1.8, 0.95);
+  ctx.translate(isl.x, isl.y);
+  const ring1 = isl.verts.map((v) => ({
+    x: Math.cos(v.a) * (v.r + 5.5 + pulse),
+    y: Math.sin(v.a) * (v.r + 5.5 + pulse),
+  }));
+  wobblePolygon(ctx, ring1, 1.3, isl.seed + 22);
+  inkStroke(ctx, P.foam, 2.2, 0.56 + (reducedMotion ? 0 : Math.sin(time * 1.95 + isl.seed) * 0.18));
   ctx.stroke();
 
-  // Gunwale line
-  wobblePath(
-    ctx,
-    [
-      { x: r * 1.05, y: -r * 0.22 },
-      { x: 0, y: -r * 0.32 },
-      { x: -r * 0.75, y: -r * 0.18 },
-    ],
-    0.8,
-    seed + 2,
-  );
-  inkStroke(ctx, P.ink, 1.2, 0.7);
-  ctx.stroke();
-
-  // Deck hatch shading
-  hatchRect(ctx, -r * 0.55, -r * 0.22, r * 1.1, r * 0.44, 4.5, -0.5, P.ink, 0.18);
-
-  // Cabin / cuddy — small box aft of mast
-  wobblePath(
-    ctx,
-    [
-      { x: -r * 0.55, y: -r * 0.18 },
-      { x: -r * 0.15, y: -r * 0.22 },
-      { x: -r * 0.12, y: r * 0.18 },
-      { x: -r * 0.55, y: r * 0.16 },
-    ],
-    0.7,
-    seed + 11,
-    true,
-  );
-  ctx.fillStyle = P.woodLight;
-  ctx.fill();
-  inkStroke(ctx, P.ink, 1.3, 0.85);
-  ctx.stroke();
-  // Tiny cabin window
-  ctx.fillStyle = P.mustardLight;
-  ctx.globalAlpha = alpha * 0.8;
-  ctx.beginPath();
-  ctx.arc(-r * 0.34, -r * 0.02, r * 0.07, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = alpha;
-
-  // Rail posts
-  inkStroke(ctx, P.ink, 1.1, 0.7);
-  for (let i = 0; i < 4; i++) {
-    const px = -r * 0.4 + i * r * 0.35;
-    ctx.beginPath();
-    ctx.moveTo(px, -r * 0.42);
-    ctx.lineTo(px, -r * 0.28);
+  if (isHigh) {
+    const pulse2 = reducedMotion ? 0 : Math.sin(time * 1.95 + isl.seed + 1.8) * 3.2;
+    const ring2 = isl.verts.map((v) => ({
+      x: Math.cos(v.a) * (v.r + 12.5 + pulse2),
+      y: Math.sin(v.a) * (v.r + 12.5 + pulse2),
+    }));
+    wobblePolygon(ctx, ring2, 1.5, isl.seed + 29);
+    inkStroke(ctx, P.foam, 1.3, 0.28);
     ctx.stroke();
   }
-
-  // Mast
-  inkStroke(ctx, P.ink, 2.2, 1);
-  ctx.beginPath();
-  ctx.moveTo(-r * 0.05, 0);
-  ctx.lineTo(-r * 0.05, -r * 1.55 + boil(seed, time, amp * 0.5));
-  ctx.stroke();
-
-  // Yard
-  ctx.beginPath();
-  ctx.moveTo(-r * 0.55, -r * 0.85);
-  ctx.lineTo(r * 0.45, -r * 0.95);
-  ctx.stroke();
-
-  // Rope coil on deck
-  inkStroke(ctx, P.ink, 1.1, 0.55);
-  ctx.beginPath();
-  ctx.arc(r * 0.35, r * 0.08, r * 0.12, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(r * 0.35, r * 0.08, r * 0.07, 0.2, Math.PI * 1.6);
-  ctx.stroke();
-
-  // Sail — fills/luffs with sailFill
-  const fill = ship.sailFill;
-  const belly = (0.25 + fill * 0.85) * r * 0.55;
-  const sailPts = [
-    { x: -r * 0.05, y: -r * 1.45 },
-    { x: r * 0.35 + belly * 0.2, y: -r * 1.15 },
-    { x: r * 0.4 + belly, y: -r * 0.7 },
-    { x: r * 0.2, y: -r * 0.35 },
-    { x: -r * 0.05, y: -r * 0.25 },
-  ];
-  wobblePath(ctx, sailPts, 1.2 * amp, seed + 4 + time * (reducedMotion ? 0 : 0.6), true);
-  ctx.fillStyle = P.sail;
-  ctx.fill();
-  inkStroke(ctx, P.ink, 1.5, 0.9);
-  ctx.stroke();
-
-  // Sail patches
-  ctx.fillStyle = P.sailPatch;
-  ctx.globalAlpha = alpha * 0.85;
-  ctx.beginPath();
-  ctx.moveTo(r * 0.05, -r * 1.05);
-  ctx.lineTo(r * 0.22, -r * 0.95);
-  ctx.lineTo(r * 0.12, -r * 0.75);
-  ctx.closePath();
-  ctx.fill();
-  inkStroke(ctx, P.ink, 1, 0.6);
-  ctx.stroke();
-  ctx.globalAlpha = alpha;
-
-  // Rope / stays
-  inkStroke(ctx, P.ink, 1, 0.55);
-  ctx.beginPath();
-  ctx.moveTo(-r * 0.05, -r * 1.45);
-  ctx.lineTo(-r * 0.7, -r * 0.1);
-  ctx.moveTo(-r * 0.05, -r * 1.45);
-  ctx.lineTo(r * 0.9, r * 0.05);
-  ctx.stroke();
-
-  // Flag
-  const flap = Math.sin(time * 6 + ship.id) * (reducedMotion ? 0.5 : 3);
-  wobblePath(
-    ctx,
-    [
-      { x: -r * 0.05, y: -r * 1.55 },
-      { x: -r * 0.35 + flap, y: -r * 1.48 },
-      { x: -r * 0.05, y: -r * 1.35 },
-    ],
-    0.8,
-    seed + 9,
-    true,
-  );
-  ctx.fillStyle = isPlayer ? P.mustard : P.rust;
-  ctx.fill();
-  inkStroke(ctx, P.ink, 1, 0.85);
-  ctx.stroke();
-
-  // Cannons along sides
-  const guns = ship.gunsPerSide;
-  for (let i = 0; i < guns; i++) {
-    const along = (i - (guns - 1) / 2) * (r * 0.5);
-    for (const side of [-1, 1]) {
-      ctx.fillStyle = P.ink;
-      ctx.beginPath();
-      ctx.ellipse(along, side * r * 0.42, 3.2, 2.1, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Bowsprit
-  inkStroke(ctx, P.ink, 1.6, 0.9);
-  ctx.beginPath();
-  ctx.moveTo(r * 1.05, -r * 0.05);
-  ctx.lineTo(r * 1.55, -r * 0.2);
-  ctx.stroke();
-
   ctx.restore();
-
-  // Nameplate
-  drawNameplate(ctx, ship, bob + sink * 18, isPlayer);
 }
 
-function drawNameplate(ctx: CanvasRenderingContext2D, ship: ShipState, yOff: number, isPlayer: boolean): void {
-  const { base, isBot } = botDisplayParts(ship.name);
-  const y = ship.y + yOff + ship.radius + 16;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  // Hull bar
-  const bw = 36 + ship.tier * 4;
-  const bh = 4;
-  ctx.fillStyle = P.ink;
-  ctx.globalAlpha = 0.35;
-  ctx.fillRect(ship.x - bw / 2, y - 14, bw, bh);
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = isPlayer ? P.mustard : P.teal;
-  const hw = bw * clamp01(ship.hull / ship.maxHull);
-  ctx.fillRect(ship.x - bw / 2, y - 14, hw, bh);
-  inkStroke(ctx, P.ink, 1, 0.5);
-  ctx.strokeRect(ship.x - bw / 2, y - 14, bw, bh);
-
-  ctx.font = '600 12px "IM Fell English", serif';
-  ctx.fillStyle = P.ink;
-  ctx.globalAlpha = 0.92;
-  ctx.fillText(base, ship.x - (isBot ? 14 : 0), y);
-  if (isBot) {
-    ctx.font = '500 9px "IM Fell English", serif';
-    ctx.globalAlpha = 0.55;
-    const baseW = ctx.measureText(base).width;
-    // measure with main font width approx
-    ctx.font = '600 12px "IM Fell English", serif';
-    const w = ctx.measureText(base).width;
-    ctx.font = '500 9px "IM Fell English", serif';
-    ctx.fillText('[BOT]', ship.x + w / 2 + 12, y + 1);
-    void baseW;
-  }
-  ctx.globalAlpha = 1;
-}
-
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
-}
-
+/** Draw illustrated loot pickup (2x offscreen cached sprite + gentle swell bob & water ripple). */
 export function drawLoot(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  kind: 'barrel' | 'crate' | 'gold',
+  kind: LootKind,
   bob: number,
   time: number,
+  reducedMotion: boolean,
 ): void {
-  const by = y + Math.sin(bob) * 2.5;
+  const bobY = reducedMotion ? 0 : Math.sin(time * 2.6 + bob) * 2.6;
+  const ripple = reducedMotion ? 16 : 15 + Math.sin(time * 2.6 + bob) * 2.8;
+  const sprite = getLootSprite(kind);
+
   ctx.save();
-  ctx.translate(x, by);
-  if (kind === 'gold') {
-    const pts = jaggedEllipse(0, 0, 7, 5, time + x * 0.01, 8);
-    wobblePath(ctx, pts, 0.6, x + time * 0.2, true);
-    ctx.fillStyle = P.gold;
-    ctx.fill();
-    inkStroke(ctx, P.ink, 1.3, 0.9);
-    ctx.stroke();
-  } else if (kind === 'crate') {
-    wobblePath(
-      ctx,
-      [
-        { x: -8, y: -6 },
-        { x: 8, y: -6 },
-        { x: 8, y: 7 },
-        { x: -8, y: 7 },
-      ],
-      0.7,
-      x,
-      true,
-    );
-    ctx.fillStyle = P.crate;
-    ctx.fill();
-    inkStroke(ctx, P.ink, 1.4, 0.9);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-8, 0);
-    ctx.lineTo(8, 0);
-    ctx.moveTo(0, -6);
-    ctx.lineTo(0, 7);
-    ctx.stroke();
-  } else {
-    wobblePath(
-      ctx,
-      [
-        { x: -6, y: -7 },
-        { x: 6, y: -7 },
-        { x: 7, y: 7 },
-        { x: -7, y: 7 },
-      ],
-      0.6,
-      x * 0.1,
-      true,
-    );
-    ctx.fillStyle = P.barrel;
-    ctx.fill();
-    inkStroke(ctx, P.ink, 1.3, 0.9);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-6, -2);
-    ctx.lineTo(6, -2);
-    ctx.moveTo(-6.5, 3);
-    ctx.lineTo(6.5, 3);
-    ctx.stroke();
+  ctx.translate(x, y + bobY);
+
+  // Soft water ripple halo so loot reads unmistakably against the sea
+  inkStroke(ctx, P.foam, 1.3, 0.42);
+  ctx.beginPath();
+  ctx.ellipse(0, 4, ripple, ripple * 0.68, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Powder keg subtle warm fuse glimmer / Gold subtle glint ticks
+  ctx.drawImage(sprite.canvas, -sprite.cx, -sprite.cy, sprite.w, sprite.h);
+
+  if (!reducedMotion && (kind === 'gold' || kind === 'powder')) {
+    const g = 0.5 + 0.5 * Math.sin(time * 5.2 + bob);
+    if (g > 0.65) {
+      inkStroke(ctx, P.mustardLight, 1.5, g * 0.88);
+      ctx.beginPath();
+      const gx = kind === 'powder' ? 14 : 6;
+      const gy = -10;
+      ctx.moveTo(gx - 3.5, gy);
+      ctx.lineTo(gx + 3.5, gy);
+      ctx.moveTo(gx, gy - 3.5);
+      ctx.lineTo(gx, gy + 3.5);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
 
-export function drawIsland(
+/**
+ * Draw full top-down illustrated sailing ship:
+ * - NW->SE soft painted shadow of hull & sails
+ * - Wobbling sail water reflection (High)
+ * - Pre-rendered high-res hull sprite (distinct tier + path silhouette)
+ * - Accumulating damage decals, low-hull flickering fires, buff auras
+ * - Subtle inked broadside charge aim arc while holding Q/E or click
+ * - Dynamic segmented billowing/luffing sails with watercolor wash, cross-hatching, torn damage, & 10fps boil
+ * - Wind-fluttering pennant & #1 Bounty Flag
+ * - Sinking list/collapse + expanding swirl ring
+ * - Crisp cream-with-dark-ink-outline nameplate, hull bar & hit marker X
+ */
+export function drawShip(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  radius: number,
-  seed: number,
-  variant: number,
+  ship: ShipState,
   time: number,
+  windAngle: number,
   reducedMotion: boolean,
+  isHigh: boolean,
+  isPlayer: boolean,
 ): void {
-  const amp = reducedMotion ? 0.2 : 0.7;
-  const pts = jaggedEllipse(x, y, radius, radius * 0.86, seed, 16 + variant * 2);
-  // nudge with boil
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i]!;
-    p.x += boil(seed + i, time, amp);
-    p.y += boil(seed + i + 3, time, amp * 0.7);
+  const stats = computeStats(ship);
+  const sinkT = ship.sinking;
+  const alpha = sinkT > 0 ? Math.max(0, 1 - sinkT * 1.1) : ship.stealthTimer > 0 ? (isPlayer ? 0.58 : 0.24) : 1;
+  if (alpha <= 0.02) return;
+
+  const L = ship.radius * 1.44;
+  const W = ship.radius * 0.66;
+  const masts = mastsForTier(ship.tier, ship.path);
+  const boilFrame = isHigh && !reducedMotion ? Math.floor(time * 10) : -1;
+
+  // Gentle swell bob + heel tilt + sinking list
+  const bob = reducedMotion ? 0 : Math.sin(time * 2.2 + ship.bobPhase) * 0.022;
+  const sinkScale = 1 - sinkT * 0.34;
+  const heelSquash = 1 - Math.abs(ship.heel) * 0.08 - sinkT * 0.25;
+  const heelShiftY = ship.heel * 3.2 + sinkT * 7;
+
+  // 1. Expanding sinking swirl ring beneath sinking ship
+  if (sinkT > 0) {
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    ctx.rotate(time * 2.4);
+    const swirlR = ship.radius * (0.9 + sinkT * 0.9);
+    inkStroke(ctx, P.foam, 2.2, (1 - sinkT) * 0.72);
+    ctx.beginPath();
+    ctx.arc(0, 0, swirlR, 0, Math.PI * 1.55);
+    ctx.stroke();
+    inkStroke(ctx, P.ink, 1.5, (1 - sinkT) * 0.45);
+    ctx.beginPath();
+    ctx.arc(0, 0, swirlR * 0.72, Math.PI * 0.4, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.restore();
   }
-  wobblePath(ctx, pts, 1.5, seed, true);
-  ctx.fillStyle = variant % 2 === 0 ? '#6e8b6a' : '#5f7d62';
+
+  // 2. Subtle inked broadside aim arc while charging Port or Starboard!
+  if (sinkT === 0 && (ship.portCharge > 0 || ship.starCharge > 0)) {
+    drawChargeAimArc(ctx, ship, stats.cannonRange, isPlayer);
+  }
+
+  // 3. Consistent NW->SE cast water shadow of hull & sails (world space)
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.32;
+  ctx.translate(ship.x + SUN_SHADOW_X * (9 + ship.tier * 2.5), ship.y + SUN_SHADOW_Y * (9 + ship.tier * 2.5));
+  ctx.rotate(ship.angle);
+  ctx.scale(sinkScale, sinkScale * heelSquash);
+  ctx.fillStyle = '#071b23';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, L * 1.06, W * 1.05, 0, 0, Math.PI * 2);
   ctx.fill();
-  inkStroke(ctx, P.ink, 2, 0.95);
-  ctx.stroke();
+  // Cast sail shadow down-right
+  ctx.beginPath();
+  ctx.ellipse(L * 0.1, W * 0.3, L * 0.52, W * 1.38, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 
-  // Interior hatch
-  hatchRect(ctx, x - radius, y - radius, radius * 2, radius * 2, 7, 0.7 + variant * 0.2, P.ink, 0.12);
-
-  // Rocks / scrub
-  const rocks = 2 + (seed % 3);
-  for (let i = 0; i < rocks; i++) {
-    const a = seed * 0.1 + i * 2.1;
-    const rr = radius * (0.25 + (i % 3) * 0.08);
-    const rx = x + Math.cos(a) * radius * 0.35;
-    const ry = y + Math.sin(a) * radius * 0.3;
-    const rp = jaggedEllipse(rx, ry, rr, rr * 0.7, seed + i * 9, 7);
-    wobblePath(ctx, rp, 0.8, seed + i, true);
-    ctx.fillStyle = i % 2 === 0 ? '#8a7a5c' : '#4d6350';
+  // 4. High-quality faint wobbling sail reflection in the water!
+  if (isHigh && sinkT === 0) {
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.14;
+    const wob = reducedMotion ? 0 : Math.sin(time * 3.8 + ship.bobPhase) * 2.8;
+    ctx.translate(ship.x + SUN_SHADOW_X * 14 + wob, ship.y + SUN_SHADOW_Y * 14);
+    ctx.rotate(ship.angle);
+    ctx.fillStyle = P.sail;
+    ctx.beginPath();
+    ctx.ellipse(0, W * 0.35, L * 0.48, W * 1.25, 0, 0, Math.PI * 2);
     ctx.fill();
-    inkStroke(ctx, P.ink, 1.2, 0.8);
+    ctx.restore();
+  }
+
+  // 5. Ship Local Transform (Hull + Details + Sails + Pennants)
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(ship.x, ship.y);
+  ctx.rotate(ship.angle + sinkT * 0.42);
+  ctx.scale(sinkScale * (1 + bob), sinkScale * heelSquash * (1 - bob * 0.5));
+  ctx.translate(0, heelShiftY);
+
+  const spd = Math.hypot(ship.vx, ship.vy);
+
+  // Subtle player beacon ring on water + Riptide slipstream aura
+  if (isPlayer && sinkT === 0) {
+    inkStroke(ctx, P.mustardLight, 1.5, 0.38);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, L * 1.15, W * 1.38, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
+  if (ship.inCurrent && sinkT === 0) {
+    inkStroke(ctx, P.foam, 1.6, 0.5);
+    ctx.beginPath();
+    ctx.moveTo(L * 1.12, 0);
+    ctx.quadraticCurveTo(L * 0.6, -W * 1.3, -L * 0.45, -W * 1.45);
+    ctx.moveTo(L * 1.12, 0);
+    ctx.quadraticCurveTo(L * 0.6, W * 1.3, -L * 0.45, W * 1.45);
+    ctx.stroke();
+  }
+
+  // Bow foam V-wave when underway
+  if (spd > 28 && sinkT === 0) {
+    const waveAlpha = Math.min(0.75, spd / 170);
+    inkStroke(ctx, P.foam, 2.2, waveAlpha);
+    ctx.beginPath();
+    ctx.moveTo(L * 1.06, 0);
+    ctx.quadraticCurveTo(L * 0.72, -W * 0.92, L * 0.16, -W * 1.28);
+    ctx.moveTo(L * 1.06, 0);
+    ctx.quadraticCurveTo(L * 0.72, W * 0.92, L * 0.16, W * 1.28);
+    ctx.stroke();
+  }
+
+  // Pre-rendered 2x Illustrated Hull Sprite!
+  const liveryIdx = ship.isEventGalleon ? 99 : isPlayer ? -1 : ship.colorSeed % BOT_HULL_LIVERIES.length;
+  const hullSprite = getHullSprite(
+    ship.tier,
+    ship.path,
+    liveryIdx,
+    Boolean(ship.isEventGalleon),
+    ship.radius,
+    stats.cannonCount,
+  );
+  ctx.drawImage(hullSprite.canvas, -hullSprite.cx, -hullSprite.cy, hullSprite.w, hullSprite.h);
+
+  // Ironclad Brace active shield rim
+  if (ship.braceTimer > 0 && sinkT === 0) {
+    inkStroke(ctx, P.mustardLight, 3.0, 0.85);
+    ctx.beginPath();
+    ctx.ellipse(L * 0.08, 0, L * 1.18, W * 1.18, 0, -Math.PI * 0.62, Math.PI * 0.62);
+    ctx.stroke();
+    inkStroke(ctx, P.ink, 1.2, 0.75);
+    ctx.stroke();
+  }
+
+  // Powder Keg active damage buff subtle warm brass trim glow
+  if (ship.powderTimer > 0 && sinkT === 0) {
+    const p = 0.55 + 0.35 * Math.sin(time * 9);
+    inkStroke(ctx, P.rust, 2.4, p);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, L * 1.08, W * 1.12, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Chain Shot loaded glint on gunports
+  if (ship.chainShotReady && sinkT === 0) {
+    inkStroke(ctx, P.mustardLight, 2.2, 0.8);
+    ctx.beginPath();
+    ctx.moveTo(-L * 0.5, -W * 1.06);
+    ctx.lineTo(L * 0.5, -W * 1.06);
+    ctx.moveTo(-L * 0.5, W * 1.06);
+    ctx.lineTo(L * 0.5, W * 1.06);
+    ctx.stroke();
+  }
+
+  // Accumulating Battle Damage Decals (scorch & splinter scars on deck)
+  for (const dm of ship.damageMarks) {
+    ctx.save();
+    ctx.translate(dm.lx, dm.ly);
+    ctx.rotate(dm.rot);
+    if (dm.scorch) {
+      ctx.fillStyle = 'rgba(13, 28, 34, 0.52)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, dm.size * 0.8, dm.size * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    inkStroke(ctx, P.ink, 1.5, 0.88);
+    ctx.beginPath();
+    ctx.moveTo(-dm.size * 0.65, -dm.size * 0.3);
+    ctx.lineTo(dm.size * 0.65, dm.size * 0.3);
+    ctx.moveTo(-dm.size * 0.45, dm.size * 0.45);
+    ctx.lineTo(dm.size * 0.5, -dm.size * 0.35);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Flickering small deck fires when hull < 42%!
+  const hpRatio = ship.hull / Math.max(1, ship.maxHull);
+  if (hpRatio < 0.42 && sinkT === 0) {
+    const fires = hpRatio < 0.22 ? 2 : 1;
+    for (let f = 0; f < fires; f++) {
+      const fx = f === 0 ? -L * 0.12 : L * 0.32;
+      const fy = f === 0 ? W * 0.16 : -W * 0.14;
+      const flick = reducedMotion ? 1 : 0.8 + 0.35 * Math.sin(time * 18 + f * 3 + ship.id);
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.fillStyle = P.rust;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2 * flick, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = P.mustardLight;
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.7 * flick, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 6. Dynamic Segmented Billowing & Luffing Sails (collapse inward when sinking!)
+  const luff = reducedMotion ? 0 : Math.sin(time * 9 + ship.id) * Math.min(1, Math.abs(ship.angVel) * 0.75);
+  const billow = (0.35 + ship.sailFill * 0.85) * (1 - sinkT * 0.9);
+  const sailTorn = hpRatio < 0.55;
+
+  // Fore triangular jib sail (non-Ironclad)
+  if (ship.path !== 'ironclad' && sinkT < 0.85) {
+    const jb = boilOffset(ship.id * 11, boilFrame, 0.7);
+    ctx.beginPath();
+    ctx.moveTo(L * 0.65, 0);
+    ctx.quadraticCurveTo(
+      L * 1.02,
+      (W * 0.36 + luff * 3) * (1 - sinkT * 0.8) + jb.dy,
+      L * 1.42,
+      jb.dx * 0.4,
+    );
+    ctx.quadraticCurveTo(L * 1.0, W * 0.08, L * 0.65, 0);
+    ctx.closePath();
+    ctx.fillStyle = P.sail;
+    ctx.fill();
+    inkStroke(ctx, P.ink, 1.3, 0.88);
+    ctx.stroke();
+  }
+
+  // Mast positions by tier
+  const mastXs =
+    masts === 1
+      ? [L * 0.08]
+      : masts === 2
+        ? [L * 0.3, -L * 0.3]
+        : [L * 0.44, L * 0.02, -L * 0.42];
+  const botLiv = BOT_HULL_LIVERIES[ship.colorSeed % BOT_HULL_LIVERIES.length]!;
+  const stripeColor = ship.isEventGalleon
+    ? P.mustard
+    : isPlayer
+      ? P.rust
+      : ship.path === 'ironclad'
+        ? P.iron
+        : botLiv.flag;
+
+  for (let m = 0; m < mastXs.length; m++) {
+    const mx = mastXs[m]!;
+    const isMain = masts === 1 || (masts === 2 && m === 0) || (masts === 3 && m === 1);
+    const span = W * (isMain ? 1.56 : 1.24) * (ship.path === 'runner' ? 0.9 : 1) * (1 - sinkT * 0.65);
+    const depth = (8.5 + billow * 13.5) * (isMain ? 1.14 : 0.92);
+    const yardRot = clamp(-ship.angVel * 0.16, -0.32, 0.32);
+
+    ctx.save();
+    ctx.translate(mx, 0);
+    ctx.rotate(yardRot);
+
+    // Segmented billowing sail cloth with watercolor edge darkening, lee cross-hatching, & tear notches!
+    const b0 = boilOffset(ship.id * 17 + m * 5, boilFrame, 0.95);
+    const b1 = boilOffset(ship.id * 17 + m * 5 + 1, boilFrame, 0.95);
+    const luffWave = luff * 3.8;
+
+    ctx.beginPath();
+    ctx.moveTo(0, -span);
+    ctx.bezierCurveTo(
+      depth + b0.dx,
+      -span * 0.62 + luffWave,
+      depth + b1.dx,
+      span * 0.62 - luffWave,
+      0,
+      span,
+    );
+    // Trailing edge (adds jagged torn notch when damaged < 55% hull!)
+    if (sailTorn && m === 0) {
+      ctx.lineTo(depth * 0.22, span * 0.48);
+      ctx.lineTo(depth * 0.58, span * 0.22);
+      ctx.lineTo(depth * 0.16, -span * 0.04);
+      ctx.quadraticCurveTo(depth * 0.3, -span * 0.55, 0, -span);
+    } else {
+      ctx.quadraticCurveTo(depth * 0.36, 0, 0, -span);
+    }
+    ctx.closePath();
+
+    watercolorWashFill(ctx, sailTorn ? P.sailTorn : P.sail, P.sailShade, depth * 0.4, 0, span, 3.8, 0.38);
+
+    // Decorative path/faction sail stripe & lee cross-hatching clipped inside sail
+    ctx.save();
+    ctx.clip();
+    // Faction stripe band on main sail
+    if (isMain) {
+      ctx.fillStyle = stripeColor;
+      ctx.globalAlpha = ship.isEventGalleon ? 0.55 : isPlayer ? 0.35 : 0.25;
+      ctx.fillRect(-2, -span * 0.24, depth * 1.3, span * 0.48);
+      ctx.globalAlpha = 1;
+    }
+    // Cloth panel seam lines
+    inkStroke(ctx, P.sailShade, 0.95, 0.8);
+    for (const f of [-0.52, 0, 0.52]) {
+      ctx.beginPath();
+      ctx.moveTo(0, span * f);
+      ctx.lineTo(depth * 0.9, span * f);
+      ctx.stroke();
+    }
+    // Cross-hatched lee shade on bottom half of sail (High quality)
+    if (isHigh) {
+      drawInkHatching(ctx, 0, span * 0.05, depth, span, 4.4, Math.PI * 0.26, P.ink, 0.15, false, ship.id + m);
+    }
+    ctx.restore();
+
+    // Crisp hand-inked sail outline (re-stroke)
+    inkStroke(ctx, P.ink, 1.85, 0.96);
+    ctx.stroke();
+
+    // Wooden yardarm spar & mast cap
+    inkStroke(ctx, P.ink, 3.8, 0.96);
+    ctx.beginPath();
+    ctx.moveTo(-1, -span * 1.06);
+    ctx.lineTo(-1, span * 1.06);
+    ctx.stroke();
+    inkStroke(ctx, P.deckPlank, 1.8, 0.95);
+    ctx.beginPath();
+    ctx.moveTo(-1, -span * 1.04);
+    ctx.lineTo(-1, span * 1.04);
+    ctx.stroke();
+
+    ctx.fillStyle = P.deckDark;
+    ctx.beginPath();
+    ctx.arc(-1, 0, isMain ? 4.4 : 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    inkStroke(ctx, P.ink, 1.4, 0.95);
+    ctx.stroke();
+
+    // Slowed by Chain Shot visual tangled chains on main yard
+    if (isMain && ship.slowTimer > 0) {
+      ctx.setLineDash([3, 3]);
+      inkStroke(ctx, P.ironDark, 2.2, 0.9);
+      ctx.beginPath();
+      ctx.moveTo(-3, -span * 0.7);
+      ctx.lineTo(depth * 0.6, span * 0.7);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Wind-fluttering swallowtail pennant atop mainmast!
+    if (isMain && sinkT < 0.7) {
+      const relWind = windAngle - ship.angle;
+      const flutter = reducedMotion ? 0 : Math.sin(time * 9.5 + ship.id) * 3.2;
+      ctx.save();
+      ctx.rotate(relWind);
+      const pLen = 19 + ship.tier * 3.2;
+      ctx.fillStyle = ship.isBounty ? P.mustardLight : stripeColor;
+      ctx.beginPath();
+      ctx.moveTo(0, -3.4);
+      ctx.quadraticCurveTo(pLen * 0.5, -4.6 + flutter, pLen, -2.5 + flutter * 1.2);
+      ctx.lineTo(pLen * 0.74, flutter * 0.9);
+      ctx.lineTo(pLen, 2.5 + flutter * 1.2);
+      ctx.quadraticCurveTo(pLen * 0.5, 4.4 + flutter, 0, 3.4);
+      ctx.closePath();
+      ctx.fill();
+      inkStroke(ctx, P.ink, 1.35, 0.96);
+      ctx.stroke();
+
+      // Bounty star mark on #1 leader's gold pennant!
+      if (ship.isBounty) {
+        ctx.fillStyle = P.rust;
+        ctx.beginPath();
+        ctx.arc(pLen * 0.35, flutter * 0.3, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // Hit flash impact overlay
+  if (ship.hitFlash > 0.01) {
+    ctx.fillStyle = P.paper;
+    ctx.globalAlpha = ship.hitFlash * 0.52;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, L * 1.05, W * 1.05, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // 7. Brief Subtle Hit Marker X on damaged ships
+  if (ship.hitMarkerTimer > 0) {
+    const hmAlpha = Math.min(1, ship.hitMarkerTimer * 3.5);
+    const s = ship.hitMarkerHeavy ? 13 : 9;
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    inkStroke(ctx, P.ink, 4.2, hmAlpha * 0.85);
+    drawCross(ctx, s);
+    inkStroke(ctx, ship.hitMarkerHeavy ? P.mustardLight : P.paper, 2.0, hmAlpha);
+    drawCross(ctx, s);
+    ctx.restore();
+  }
+
+  // 8. Upright Cream-with-Dark-Ink-Outline Nameplate & Hull Bar
+  if (sinkT < 0.25) {
+    drawShipLabel(ctx, ship, L, isPlayer);
+  }
+}
+
+function drawCross(ctx: CanvasRenderingContext2D, s: number): void {
+  const inner = s * 0.38;
+  ctx.beginPath();
+  ctx.moveTo(-s, -s);
+  ctx.lineTo(-inner, -inner);
+  ctx.moveTo(s, -s);
+  ctx.lineTo(inner, -inner);
+  ctx.moveTo(-s, s);
+  ctx.lineTo(-inner, inner);
+  ctx.moveTo(s, s);
+  ctx.lineTo(inner, inner);
+  ctx.stroke();
+}
+
+/** Subtle inked broadside aim arc drawn while charging Port or Starboard. */
+function drawChargeAimArc(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  baseRange: number,
+  isPlayer: boolean,
+): void {
+  const drawSide = (side: 'port' | 'starboard', charge: number) => {
+    if (charge <= 0.02) return;
+    const sideAngle = ship.angle + (side === 'port' ? -Math.PI / 2 : Math.PI / 2);
+    const halfCone = (0.32 - charge * 0.19);
+    const reach = baseRange * (0.72 + charge * 0.44);
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    // Faint watercolor aim wedge
+    ctx.fillStyle = ship.chainShotReady
+      ? 'rgba(227, 199, 126, 0.16)'
+      : isPlayer
+        ? 'rgba(236, 226, 204, 0.13)'
+        : 'rgba(168, 75, 58, 0.12)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, reach, sideAngle - halfCone, sideAngle + halfCone);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inked dashed sightline edges + outer range arc
+    ctx.setLineDash([7, 7]);
+    inkStroke(ctx, ship.chainShotReady ? P.mustardLight : P.foam, 1.6, 0.5 + charge * 0.35);
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(sideAngle - halfCone) * ship.radius, Math.sin(sideAngle - halfCone) * ship.radius);
+    ctx.lineTo(Math.cos(sideAngle - halfCone) * reach, Math.sin(sideAngle - halfCone) * reach);
+    ctx.moveTo(Math.cos(sideAngle + halfCone) * ship.radius, Math.sin(sideAngle + halfCone) * ship.radius);
+    ctx.lineTo(Math.cos(sideAngle + halfCone) * reach, Math.sin(sideAngle + halfCone) * reach);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    inkStroke(ctx, ship.chainShotReady ? P.mustardLight : P.foam, 2.0, 0.55 + charge * 0.35);
+    ctx.beginPath();
+    ctx.arc(0, 0, reach, sideAngle - halfCone, sideAngle + halfCone);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawSide('port', ship.portCharge);
+  drawSide('starboard', ship.starCharge);
+}
+
+function drawShipLabel(ctx: CanvasRenderingContext2D, ship: ShipState, L: number, isPlayer: boolean): void {
+  const { base, isBot } = botDisplayParts(ship.name);
+  const labelY = ship.y - L * 0.88 - 18;
+
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+
+  const prefix = ship.isBounty ? '★ ' : '';
+  const nameFont = isPlayer || ship.isEventGalleon ? '700 13.5px Fondamento, serif' : '600 12.5px "IM Fell English", serif';
+  const tagFont = '600 10px "IM Fell English", serif';
+
+  ctx.font = nameFont;
+  const fullName = prefix + base;
+  const baseW = ctx.measureText(fullName).width;
+  ctx.font = tagFont;
+  const tagText = isBot && !ship.isEventGalleon ? ' [BOT]' : '';
+  const tagW = tagText ? ctx.measureText(tagText).width : 0;
+  const totalW = baseW + tagW;
+  const startX = ship.x - totalW / 2;
+
+  // Subtle dark parchment pill backing for player, bounty leader, or treasure galleon
+  if (isPlayer || ship.isBounty || ship.isEventGalleon) {
+    const padX = 8;
+    const pillH = 19;
+    ctx.fillStyle = ship.isBounty || ship.isEventGalleon ? 'rgba(34, 24, 14, 0.72)' : 'rgba(13, 43, 54, 0.65)';
+    ctx.beginPath();
+    ctx.roundRect(startX - padX, labelY - pillH / 2, totalW + padX * 2, pillH, 4);
+    ctx.fill();
+    inkStroke(ctx, ship.isBounty || ship.isEventGalleon ? P.mustardLight : P.mustard, 1.3, 0.85);
+    ctx.stroke();
+  }
+
+  // Name in warm cream/gold with crisp thick dark ink halo
+  ctx.font = nameFont;
+  ctx.textAlign = 'left';
+  ctx.lineWidth = 4.2;
+  ctx.strokeStyle = P.ink;
+  ctx.strokeText(fullName, startX, labelY);
+  ctx.fillStyle = ship.isBounty || ship.isEventGalleon ? P.mustardLight : isPlayer ? P.paperWarm : P.paper;
+  ctx.fillText(fullName, startX, labelY);
+
+  if (tagText) {
+    ctx.font = tagFont;
+    ctx.lineWidth = 3.4;
+    ctx.strokeStyle = P.ink;
+    ctx.strokeText(tagText, startX + baseW, labelY + 0.5);
+    ctx.fillStyle = '#c4baa3';
+    ctx.fillText(tagText, startX + baseW, labelY + 0.5);
+  }
+
+  // Crisp hull bar directly beneath name
+  const bw = Math.max(46, ship.radius * 1.55);
+  const bh = ship.isEventGalleon ? 7 : 5.5;
+  const bx = ship.x - bw / 2;
+  const by = labelY + 11.5;
+  const pct = Math.max(0, ship.hull / Math.max(1, ship.maxHull));
+  ctx.fillStyle = 'rgba(13, 43, 54, 0.82)';
+  ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+  ctx.fillStyle = ship.isEventGalleon ? P.mustardLight : isPlayer ? P.mustard : pct < 0.35 ? P.rust : '#8fb381';
+  ctx.fillRect(bx, by, bw * pct, bh);
+  inkStroke(ctx, P.ink, 1.2, 0.95);
+  ctx.strokeRect(bx - 1, by - 1, bw + 2, bh + 2);
+
+  ctx.restore();
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }

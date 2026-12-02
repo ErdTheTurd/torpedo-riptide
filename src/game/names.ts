@@ -1,6 +1,6 @@
-import { pick } from './rng';
+import { pick, Rng } from './rng';
 
-type Rng = () => number;
+type RngLike = Rng | (() => number);
 
 /** Original nautical nicknames — never end with [BOT] themselves. */
 const FIRST = [
@@ -90,17 +90,18 @@ export function sanitizeNickname(raw: string): string {
   return n;
 }
 
-export function makeBotName(rng: Rng, used: Set<string>): string {
+export function makeBotName(rng: RngLike, used?: Set<string>): string {
+  const next = typeof rng === 'function' ? rng : () => rng.next();
   let name = '';
   for (let i = 0; i < 20; i++) {
-    if (rng() < 0.35) {
-      name = pick(rng, SOLO);
+    if (next() < 0.35) {
+      name = pick(next, SOLO);
     } else {
-      name = `${pick(rng, FIRST)} ${pick(rng, SECOND)}`;
+      name = `${pick(next, FIRST)} ${pick(next, SECOND)}`;
     }
-    if (!used.has(name)) break;
+    if (!used || !used.has(name)) break;
   }
-  used.add(name);
+  used?.add(name);
   return `${name} [BOT]`;
 }
 

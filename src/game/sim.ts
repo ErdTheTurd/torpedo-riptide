@@ -1,845 +1,1375 @@
+import { chooseBotPath, computeBotInput } from './ai';
 import {
   BASE_SHIP,
   BOT_COUNT,
+  BOUNTY_BONUS,
+  BOUNTY_MIN_SCORE,
+  CHARGE_TIME,
   DT,
   ISLAND_COUNT,
+  LEVEL_STEP,
   LOOT_TARGET,
-  UPGRADE_EVERY_LEVELS,
-  WORLD_HALF,
   WORLD_SIZE,
 } from './constants';
-import { resetAiMemory, thinkBot } from './ai';
-import { angleDiff, clamp, lerp, normalizeAngle, wrapDist, wrapWorld } from './math';
+import { generateCurrents, sampleCurrent, stepWind, windSpeedFactor } from './currents';
+import { angleDiff, clamp, wrapCoord, wrapDelta } from './math';
 import { makeBotName, sanitizeNickname } from './names';
-import { createRng, rngInt, rngRange } from './rng';
-import {
-  applyTierToShip,
-  cannonDamageFor,
-  cannonReloadFor,
-  emptyUpgrades,
-  maxSpeedFor,
-  thrustFor,
-  torpedoDamageFor,
-  torpedoReloadFor,
-  turnRateFor,
-} from './shipStats';
+import { Rng } from './rng';
+import { applyTierToShip, computeStats, shipClassTitle } from './shipStats';
 import type {
   BotPersonality,
   InputState,
   Island,
-  Loot,
+  LootItem,
   LootKind,
-  Particle,
+  MapEventKind,
+  ShipPath,
   ShipState,
   UpgradeKind,
   WorldState,
 } from './types';
-import { emptyInput } from './types';
 
-let nextId = 1;
-function id(): number {
-  return nextId++;
+const PERSONALITIES: BotPersonality[] = [
+  'raider',
+  'skirmisher',
+  'ironram',
+  'scavenger',
+  'hunter',
+  'bountyhunter',
+];
+const ALL_UPGRADES: UpgradeKind[] = ['reload', 'hull', 'speed', 'torpedo', 'cannon', 'ability'];
+
+function makeIsland(id: number, x: number, y: number, r: number, rng: Rng): Island {
+  const verts: Array<{ a: number; r: number }> = [];
+  const n = 16;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const wob = 0.78 + rng.next() * 0.34;
+    verts.push({ a, r: r * wob });
+  }
+  return { id, x, y, radius: r, seed: Math.floor(rng.next() * 10000), verts };
 }
 
-function spawnPoint(rng: () => number, islands: Island[], minClear = 90): { x: number; y: number } {
-  for (let i = 0; i < 40; i++) {
-    const x = rngRange(rng, -WORLD_HALF + 200, WORLD_HALF - 200);
-    const y = rngRange(rng, -WORLD_HALF + 200, WORLD_HALF - 200);
+function findSafeSpot(islands: Island[], rng: Rng, pad = 95, nearOrigin?: { min: number; max: number }): { x: number; y: number } {
+  const half = WORLD_SIZE / 2 - 140;
+  for (let tries = 0; tries < 50; tries++) {
+    let x: number;
+    let y: number;
+    if (nearOrigin) {
+      const ang = rng.range(0, Math.PI * 2);
+      const dist = rng.range(nearOrigin.min, nearOrigin.max);
+      x = wrapCoord(Math.cos(ang) * dist, WORLD_SIZE);
+      y = wrapCoord(Math.sin(ang) * dist, WORLD_SIZE);
+    } else {
+      x = rng.range(-half, half);
+      y = rng.range(-half, half);
+    }
     let ok = true;
     for (const isl of islands) {
-      if (Math.hypot(x - isl.x, y - isl.y) < isl.radius + minClear) {
+      const dx = wrapDelta(x - isl.x, WORLD_SIZE);
+      const dy = wrapDelta(y - isl.y, WORLD_SIZE);
+      if (Math.hypot(dx, dy) < isl.radius + pad) {
         ok = false;
         break;
       }
     }
     if (ok) return { x, y };
   }
-  return { x: rngRange(rng, -500, 500), y: rngRange(rng, -500, 500) };
-}
-
-function makeIslands(rng: () => number): Island[] {
-  const islands: Island[] = [];
-  for (let i = 0; i < ISLAND_COUNT; i++) {
-    let x = 0;
-    let y = 0;
-    let radius = 0;
-    for (let attempt = 0; attempt < 30; attempt++) {
-      x = rngRange(rng, -WORLD_HALF + 250, WORLD_HALF - 250);
-      y = rngRange(rng, -WORLD_HALF + 250, WORLD_HALF - 250);
-      radius = rngRange(rng, 55, 140);
-      // Keep center clear for opening
-      if (Math.hypot(x, y) < 380) continue;
-      let ok = true;
-      for (const o of islands) {
-        if (Math.hypot(x - o.x, y - o.y) < radius + o.radius + 80) {
-          ok = false;
-          break;
-        }
-      }
-      if (ok) break;
-    }
-    islands.push({
-      id: id(),
-      x,
-      y,
-      radius,
-      seed: rngInt(rng, 1, 999999),
-      variant: rngInt(rng, 0, 3),
-    });
-  }
-  return islands;
+  return { x: 0, y: 0 };
 }
 
 function makeShip(
+  id: number,
   name: string,
   isBot: boolean,
-  personality: BotPersonality | null,
   x: number,
   y: number,
-  angle: number,
-  colorIndex: number,
-  time: number,
+  rng: Rng,
+  personality?: BotPersonality,
+  isEventGalleon = false,
 ): ShipState {
   const ship: ShipState = {
-    id: id(),
+    id,
     name,
     isBot,
+    isEventGalleon,
     personality,
+    skill: isBot ? rng.range(0.38, 0.94) : 1,
     x,
     y,
     vx: 0,
     vy: 0,
-    angle,
+    angle: rng.range(-Math.PI, Math.PI),
+    angVel: 0,
+    hull: isEventGalleon ? 540 : BASE_SHIP.maxHull,
+    maxHull: isEventGalleon ? 540 : BASE_SHIP.maxHull,
+    radius: isEventGalleon ? 54 : BASE_SHIP.radius,
+    tier: isEventGalleon ? 3 : 0,
+    path: isEventGalleon ? 'gunner' : 'none',
+    score: isEventGalleon ? 280 : 0,
+    level: isEventGalleon ? 4 : 1,
+    lootCollected: 0,
+    kills: 0,
+    streak: 0,
+    bestStreak: 0,
+    lastKillTime: -99,
+    portReload: 0,
+    starReload: 0,
+    portCharge: 0,
+    starCharge: 0,
+    torpedoCharges: BASE_SHIP.torpedoMaxCharges,
+    torpedoMaxCharges: BASE_SHIP.torpedoMaxCharges,
+    torpedoRegenTimer: 0,
+    torpedoFireCd: 0,
+    abilityCooldown: 0,
+    abilityMaxCooldown: 12.5,
+    abilityActiveTimer: 0,
+    chainShotReady: false,
+    slowTimer: 0,
+    stealthTimer: 0,
+    braceTimer: 0,
+    powderTimer: 0,
+    ramCooldown: 0,
+    hitFlash: 0,
+    hitMarkerTimer: 0,
+    hitMarkerHeavy: false,
+    damageMarks: [],
+    colorSeed: Math.floor(rng.next() * 1000),
+    sailFill: 0.45,
     heel: 0,
-    bob: 0,
-    sailFill: 0.4,
-    hull: BASE_SHIP.hull,
-    maxHull: BASE_SHIP.hull,
-    score: 0,
-    level: 1,
-    tier: 0,
-    radius: BASE_SHIP.radius,
-    gunsPerSide: BASE_SHIP.gunsPerSide,
+    bobPhase: rng.range(0, Math.PI * 2),
+    inCurrent: false,
+    isBounty: false,
+    invuln: isEventGalleon ? 0.8 : 1.1,
     alive: true,
     sinking: 0,
-    portReload: 0.4,
-    starReload: 0.4,
-    torpedoReload: 1.2,
-    upgrades: emptyUpgrades(),
-    kills: 0,
-    lootCollected: 0,
-    spawnTime: time,
-    invuln: 2.2,
-    colorIndex,
+    lastHitBy: null,
+    upgrades: { reload: 0, hull: 0, speed: 0, torpedo: 0, cannon: 0, ability: 0 },
+    aiTimer: rng.range(0.1, 0.5),
+    aiTargetId: null,
+    aiState: 'loot',
+    aiHoldSide: 'none',
+    aiHoldTime: 0,
+    aiDodgeTimer: 0,
+    aiDodgeDir: 1,
+    fireEmitTimer: 0,
   };
-  // Bots start with a little variety
-  if (isBot && ship.score > 0) applyTierToShip(ship);
-  else applyTierToShip(ship);
-  ship.hull = ship.maxHull;
+  if (isEventGalleon) {
+    ship.upgrades.cannon = 2;
+    ship.upgrades.hull = 2;
+  }
   return ship;
 }
 
-function makeLoot(rng: () => number, islands: Island[]): Loot {
-  const roll = rng();
-  let kind: LootKind = 'barrel';
-  let value = 12;
-  if (roll > 0.82) {
-    kind = 'gold';
-    value = 35;
-  } else if (roll > 0.45) {
-    kind = 'crate';
-    value = 20;
-  }
-  const p = spawnPoint(rng, islands, 50);
+function rollLootKind(rng: Rng): LootKind {
+  const r = rng.next();
+  if (r < 0.54) return 'gold';
+  if (r < 0.74) return 'repair';
+  if (r < 0.88) return 'powder';
+  return 'torpedo';
+}
+
+function lootValueForKind(kind: LootKind, rng: Rng): number {
+  if (kind === 'gold') return Math.round(rng.range(20, 38));
+  if (kind === 'repair') return 10;
+  if (kind === 'powder') return 14;
+  return 12; // torpedo crate
+}
+
+function makeLoot(id: number, x: number, y: number, rng: Rng, forcedKind?: LootKind, forcedVal?: number): LootItem {
+  const kind = forcedKind ?? rollLootKind(rng);
   return {
-    id: id(),
+    id,
+    x,
+    y,
     kind,
-    x: p.x,
-    y: p.y,
-    value,
-    bob: rng() * Math.PI * 2,
+    value: forcedVal ?? lootValueForKind(kind, rng),
+    bob: rng.range(0, Math.PI * 2),
     alive: true,
   };
 }
 
-function pushParticle(
+export function createWorld(playerName: string, seed = Date.now() & 0xfffffff): WorldState {
+  const rng = new Rng(seed);
+  let nextId = 1;
+
+  // Islands (keep clear of player spawn at 0,0, place one scenic island nearby!)
+  const islands: Island[] = [];
+  islands.push(makeIsland(nextId++, 280, -210, 74, rng));
+  for (let i = 1; i < ISLAND_COUNT; i++) {
+    const spot = findSafeSpot(islands, rng, 195);
+    if (Math.hypot(spot.x, spot.y) < 235) continue;
+    islands.push(makeIsland(nextId++, spot.x, spot.y, rng.range(54, 118), rng));
+  }
+
+  // Riptide currents weaving across the sea
+  const currents = generateCurrents(rng, islands);
+
+  // Player starts at origin facing slightly NE toward starter loot & riptide current
+  const player = makeShip(nextId++, sanitizeNickname(playerName), false, 0, 0, rng);
+  player.angle = -0.22;
+  const ships: ShipState[] = [player];
+
+  // Bots — place 2 lively early bots near spawn so action starts within 3 seconds!
+  for (let i = 0; i < BOT_COUNT; i++) {
+    const pers = i === 0 ? 'raider' : i === 1 ? 'skirmisher' : PERSONALITIES[i % PERSONALITIES.length]!;
+    const spot =
+      i < 2
+        ? findSafeSpot(islands, rng, 70, { min: 320, max: 460 })
+        : findSafeSpot(islands, rng, 95);
+    const bot = makeShip(nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers);
+    // Give half the room varied starting progress so the chart already feels alive!
+    if (i >= 2 && i < 6) {
+      bot.score = Math.round(rng.range(70, 210));
+      bot.level = 1 + Math.floor(bot.score / LEVEL_STEP);
+      if (bot.score >= 110) bot.path = chooseBotPath(bot, rng);
+      applyTierToShip(bot);
+    }
+    ships.push(bot);
+  }
+
+  // Starter loot ahead of spawn + world loot
+  const loot: LootItem[] = [];
+  const starterCoords: Array<[number, number, LootKind]> = [
+    [135, -30, 'gold'],
+    [195, 40, 'gold'],
+    [105, 115, 'powder'],
+    [-115, 95, 'repair'],
+    [255, 85, 'torpedo'],
+  ];
+  for (const [lx, ly, kind] of starterCoords) {
+    loot.push(makeLoot(nextId++, lx, ly, rng, kind));
+  }
+  for (let i = loot.length; i < LOOT_TARGET; i++) {
+    const spot = findSafeSpot(islands, rng, 55);
+    loot.push(makeLoot(nextId++, spot.x, spot.y, rng));
+  }
+
+  return {
+    tick: 0,
+    time: 0,
+    seed,
+    worldSize: WORLD_SIZE,
+    nextId,
+    playerId: player.id,
+    bountyShipId: null,
+    ships,
+    cannonballs: [],
+    torpedoes: [],
+    loot,
+    islands,
+    currents,
+    smokeClouds: [],
+    wind: {
+      angle: -0.45,
+      targetAngle: -0.45,
+      strength: 1,
+      shiftTimer: 26,
+    },
+    activeEvent: null,
+    nextEventTimer: 36, // First map event early so matches feel dynamic!
+    particles: [],
+    sinkFeed: [],
+    callouts: [],
+    events: [],
+    pendingUpgradeFor: null,
+    pendingUpgrades: [],
+    pendingPathChoiceFor: null,
+    gameOver: false,
+    stats: {
+      timeAlive: 0,
+      shipsSunk: 0,
+      bestStreak: 0,
+      lootCollected: 0,
+      score: 0,
+      highestTier: 0,
+      path: 'none',
+    },
+  };
+}
+
+export function chooseUpgrade(world: WorldState, kind: UpgradeKind): void {
+  const player = world.ships.find((s) => s.id === world.playerId);
+  if (!player || world.pendingUpgradeFor !== player.id) return;
+  player.upgrades[kind] = (player.upgrades[kind] ?? 0) + 1;
+  applyTierToShip(player);
+  if (kind === 'hull') {
+    player.hull = Math.min(player.maxHull, player.hull + 45);
+  } else if (kind === 'torpedo') {
+    player.torpedoCharges = Math.min(player.torpedoMaxCharges, player.torpedoCharges + 1);
+  }
+  world.pendingUpgradeFor = null;
+  world.pendingUpgrades = [];
+  world.events.push({ type: 'upgrade', x: player.x, y: player.y, shipId: player.id });
+}
+
+export function choosePath(world: WorldState, path: Exclude<ShipPath, 'none'>): void {
+  const player = world.ships.find((s) => s.id === world.playerId);
+  if (!player || world.pendingPathChoiceFor !== player.id) return;
+  player.path = path;
+  applyTierToShip(player);
+  player.hull = Math.min(player.maxHull, player.hull + 35);
+  player.torpedoCharges = player.torpedoMaxCharges;
+  player.abilityCooldown = 0;
+  world.pendingPathChoiceFor = null;
+  world.stats.path = path;
+  world.events.push({ type: 'upgrade', x: player.x, y: player.y, shipId: player.id });
+  pushCallout(world, shipClassTitle(player.tier, path).toUpperCase(), `${path.toUpperCase()} LINE CHARTERED`, 'mustard', 2.8);
+}
+
+function pushCallout(
   world: WorldState,
-  kind: Particle['kind'],
+  title: string,
+  subtitle: string | undefined,
+  accent: 'mustard' | 'rust' | 'teal',
+  duration = 2.6,
+): void {
+  world.callouts.push({
+    id: world.nextId++,
+    title,
+    subtitle,
+    accent,
+    timeLeft: duration,
+    maxTime: duration,
+  });
+  if (world.callouts.length > 3) world.callouts.shift();
+}
+
+function addSinkFeed(world: WorldState, text: string, isBounty: boolean, isPlayer: boolean): void {
+  world.sinkFeed.unshift({
+    id: world.nextId++,
+    text,
+    isBounty,
+    isPlayer,
+    time: world.time,
+  });
+  if (world.sinkFeed.length > 4) world.sinkFeed.pop();
+}
+
+function spawnParticle(
+  world: WorldState,
+  kind: WorldState['particles'][number]['kind'],
   x: number,
   y: number,
   vx: number,
   vy: number,
-  life: number,
   size: number,
+  life: number,
   angle = 0,
+  color?: string,
 ): void {
-  if (world.particles.length > 420) {
-    // recycle oldest
-    const p = world.particles.shift();
-    if (p) {
-      p.id = id();
-      p.kind = kind;
-      p.x = x;
-      p.y = y;
-      p.vx = vx;
-      p.vy = vy;
-      p.life = life;
-      p.maxLife = life;
-      p.size = size;
-      p.angle = angle;
-      world.particles.push(p);
-      return;
-    }
-  }
-  world.particles.push({
-    id: id(),
-    kind,
-    x,
-    y,
-    vx,
-    vy,
-    life,
-    maxLife: life,
-    size,
-    angle,
-  });
+  if (world.particles.length > 360) world.particles.shift();
+  world.particles.push({ x, y, vx, vy, size, life, maxLife: life, kind, angle, color });
 }
 
-function lineHitsIsland(ax: number, ay: number, bx: number, by: number, islands: Island[]): boolean {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const len = Math.hypot(dx, dy) || 1;
-  const steps = Math.ceil(len / 28);
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const x = ax + dx * t;
-    const y = ay + dy * t;
-    for (const isl of islands) {
-      if ((x - isl.x) ** 2 + (y - isl.y) ** 2 < (isl.radius + 4) ** 2) return true;
-    }
-  }
-  return false;
-}
-
-function resolveIslandCollision(ship: ShipState, islands: Island[]): void {
-  for (const isl of islands) {
-    const { dx, dy, d } = wrapDist(isl.x, isl.y, ship.x, ship.y, WORLD_SIZE);
-    const min = isl.radius + ship.radius * 0.85;
-    if (d < min && d > 0.001) {
-      const nx = dx / d;
-      const ny = dy / d;
-      const push = min - d;
-      ship.x += nx * push;
-      ship.y += ny * push;
-      const vn = ship.vx * nx + ship.vy * ny;
-      if (vn < 0) {
-        ship.vx -= nx * vn * 1.35;
-        ship.vy -= ny * vn * 1.35;
-      }
-      ship.vx *= 0.85;
-      ship.vy *= 0.85;
-    }
-  }
-}
-
-function fireBroadside(world: WorldState, ship: ShipState, side: 'port' | 'starboard'): void {
-  const sign = side === 'port' ? -1 : 1;
-  const reload = cannonReloadFor(ship);
+function fireBroadside(
+  world: WorldState,
+  ship: ShipState,
+  side: 'port' | 'starboard',
+  charge: number,
+  rng: Rng,
+): void {
+  const stats = computeStats(ship);
   if (side === 'port') {
     if (ship.portReload > 0) return;
-    ship.portReload = reload;
+    ship.portReload = stats.cannonReload;
   } else {
     if (ship.starReload > 0) return;
-    ship.starReload = reload;
+    ship.starReload = stats.cannonReload;
   }
 
-  const muzzleAngle = ship.angle + sign * (Math.PI / 2);
-  const guns = ship.gunsPerSide;
-  for (let i = 0; i < guns; i++) {
-    const along = (i - (guns - 1) / 2) * (ship.radius * 0.55);
-    const ox = Math.cos(ship.angle) * along + Math.cos(muzzleAngle) * (ship.radius * 0.7);
-    const oy = Math.sin(ship.angle) * along + Math.sin(muzzleAngle) * (ship.radius * 0.7);
-    const spread = (i - (guns - 1) / 2) * 0.04;
-    const a = muzzleAngle + spread;
-    const spd = BASE_SHIP.cannonSpeed * (0.92 + Math.random() * 0.12);
+  const c = clamp(charge, 0, 1);
+  const sideAngle = ship.angle + (side === 'port' ? -Math.PI / 2 : Math.PI / 2);
+  const count = stats.cannonCount;
+  const powderMult = ship.powderTimer > 0 ? 1.3 : 1;
+  const isChain = ship.chainShotReady;
+  if (isChain) {
+    ship.chainShotReady = false;
+    ship.abilityActiveTimer = 0;
+  }
+
+  // Charging tightens spread, increases speed/range, and adds damage punch!
+  const spread = (0.28 - c * 0.16) * (isChain ? 0.85 : 1);
+  const speed = stats.cannonSpeed * (1 + c * 0.34);
+  const range = stats.cannonRange * (1 + c * 0.38);
+  const dmg = stats.cannonDamage * (1 + c * 0.28) * powderMult * (isChain ? 1.15 : 1);
+
+  for (let i = 0; i < count; i++) {
+    const frac = count === 1 ? 0 : i / (count - 1) - 0.5;
+    const along = frac * ship.radius * 1.15;
+    const ox = ship.x + Math.cos(ship.angle) * along + Math.cos(sideAngle) * (ship.radius * 0.65);
+    const oy = ship.y + Math.sin(ship.angle) * along + Math.sin(sideAngle) * (ship.radius * 0.65);
+    const ang = sideAngle + frac * spread + rng.range(-0.04, 0.04) * (1 - c * 0.6);
+    const life = range / speed;
     world.cannonballs.push({
-      id: id(),
+      id: world.nextId++,
       ownerId: ship.id,
-      x: ship.x + ox,
-      y: ship.y + oy,
-      vx: Math.cos(a) * spd + ship.vx * 0.25,
-      vy: Math.sin(a) * spd + ship.vy * 0.25,
-      z: 10,
-      vz: 55 + Math.random() * 25,
-      life: BASE_SHIP.cannonRange / BASE_SHIP.cannonSpeed + 0.15,
-      damage: cannonDamageFor(ship),
-      alive: true,
+      x: ox,
+      y: oy,
+      vx: Math.cos(ang) * speed + ship.vx * 0.22,
+      vy: Math.sin(ang) * speed + ship.vy * 0.22,
+      z: 6,
+      vz: 48 + c * 14,
+      damage: dmg,
+      life,
+      maxLife: life,
+      chainShot: isChain,
+      charged: c >= 0.5,
     });
-    pushParticle(
-      world,
-      'muzzle',
-      ship.x + ox,
-      ship.y + oy,
-      Math.cos(a) * 40,
-      Math.sin(a) * 40,
-      0.18,
-      10,
-      a,
-    );
-    pushParticle(
+    spawnParticle(world, 'muzzle', ox, oy, Math.cos(ang) * 40, Math.sin(ang) * 40, 8 + c * 4, 0.22, ang);
+    spawnParticle(
       world,
       'smoke',
-      ship.x + ox,
-      ship.y + oy,
-      Math.cos(a) * 20 + (Math.random() - 0.5) * 15,
-      Math.sin(a) * 20 + (Math.random() - 0.5) * 15,
-      0.7,
-      14,
+      ox + Math.cos(ang) * 4,
+      oy + Math.sin(ang) * 4,
+      Math.cos(ang) * 28 + rng.range(-10, 10),
+      Math.sin(ang) * 28 + rng.range(-10, 10),
+      11 + c * 5,
+      0.85,
+      rng.range(0, Math.PI * 2),
     );
   }
+  // Recoil heel
+  ship.heel = clamp(ship.heel + (side === 'port' ? 0.5 : -0.5), -1, 1);
   world.events.push({
     type: 'cannon_fire',
     x: ship.x,
     y: ship.y,
     shipId: ship.id,
     side,
+    heavy: c >= 0.55 || isChain,
   });
 }
 
 function fireTorpedo(world: WorldState, ship: ShipState): void {
-  if (ship.torpedoReload > 0) return;
-  ship.torpedoReload = torpedoReloadFor(ship);
-  const nose = ship.radius * 1.1;
+  if (ship.torpedoCharges <= 0 || ship.torpedoFireCd > 0) return;
+  const stats = computeStats(ship);
+  ship.torpedoCharges -= 1;
+  ship.torpedoFireCd = BASE_SHIP.torpedoFireCd;
+  const powderMult = ship.powderTimer > 0 ? 1.3 : 1;
+  const ox = ship.x + Math.cos(ship.angle) * (ship.radius * 1.18);
+  const oy = ship.y + Math.sin(ship.angle) * (ship.radius * 1.18);
   world.torpedoes.push({
-    id: id(),
+    id: world.nextId++,
     ownerId: ship.id,
-    x: ship.x + Math.cos(ship.angle) * nose,
-    y: ship.y + Math.sin(ship.angle) * nose,
+    x: ox,
+    y: oy,
+    vx: Math.cos(ship.angle) * stats.torpedoSpeed + ship.vx * 0.16,
+    vy: Math.sin(ship.angle) * stats.torpedoSpeed + ship.vy * 0.16,
     angle: ship.angle,
-    speed: BASE_SHIP.torpedoSpeed,
-    life: BASE_SHIP.torpedoRange / BASE_SHIP.torpedoSpeed,
-    damage: torpedoDamageFor(ship),
-    alive: true,
+    damage: stats.torpedoDamage * powderMult,
+    life: BASE_SHIP.torpedoLife,
+    maxLife: BASE_SHIP.torpedoLife,
     wakePhase: 0,
   });
-  world.events.push({ type: 'torpedo_fire', x: ship.x, y: ship.y, shipId: ship.id });
+  spawnParticle(world, 'foam', ox, oy, 0, 0, 11, 0.38, ship.angle);
+  world.events.push({ type: 'torpedo_fire', x: ox, y: oy, shipId: ship.id });
 }
 
-function dropLootFromShip(world: WorldState, ship: ShipState, rng: () => number): void {
-  const count = 3 + Math.floor(ship.tier) + (ship.score > 200 ? 2 : 0);
-  for (let i = 0; i < count; i++) {
-    const a = rng() * Math.PI * 2;
-    const r = rng() * ship.radius * 1.8;
-    const kindRoll = rng();
-    const kind: LootKind = kindRoll > 0.7 ? 'gold' : kindRoll > 0.35 ? 'crate' : 'barrel';
-    const value = kind === 'gold' ? 30 : kind === 'crate' ? 18 : 12;
-    world.loot.push({
-      id: id(),
-      kind,
-      x: ship.x + Math.cos(a) * r,
-      y: ship.y + Math.sin(a) * r,
-      value: value + ship.tier * 4,
-      bob: rng() * 6,
-      alive: true,
+function triggerAbility(world: WorldState, ship: ShipState, rng: Rng): void {
+  if (ship.path === 'none' || ship.abilityCooldown > 0) return;
+  const stats = computeStats(ship);
+  ship.abilityCooldown = stats.abilityCooldown;
+
+  if (ship.path === 'gunner') {
+    ship.chainShotReady = true;
+    ship.abilityActiveTimer = 6.0;
+    // Slight instant reload trim so player can immediately unleash chain shot!
+    ship.portReload = Math.min(ship.portReload, 0.15);
+    ship.starReload = Math.min(ship.starReload, 0.15);
+    spawnParticle(world, 'ring', ship.x, ship.y, 0, 0, ship.radius * 1.1, 0.45, 0);
+  } else if (ship.path === 'runner') {
+    ship.stealthTimer = 3.6;
+    ship.abilityActiveTimer = 3.6;
+    // Speed burst forward
+    ship.vx += Math.cos(ship.angle) * 145;
+    ship.vy += Math.sin(ship.angle) * 145;
+    // Drop a lingering smoke cloud behind the stern
+    const sx = wrapCoord(ship.x - Math.cos(ship.angle) * ship.radius * 0.9, WORLD_SIZE);
+    const sy = wrapCoord(ship.y - Math.sin(ship.angle) * ship.radius * 0.9, WORLD_SIZE);
+    world.smokeClouds.push({
+      id: world.nextId++,
+      ownerId: ship.id,
+      x: sx,
+      y: sy,
+      radius: 118,
+      life: 6.2,
+      maxLife: 6.2,
     });
+    for (let i = 0; i < 10; i++) {
+      const a = rng.range(0, Math.PI * 2);
+      const sp = rng.range(18, 55);
+      spawnParticle(world, 'smoke', sx + Math.cos(a) * 16, sy + Math.sin(a) * 16, Math.cos(a) * sp, Math.sin(a) * sp, rng.range(18, 30), 1.6, a);
+    }
+  } else if (ship.path === 'ironclad') {
+    ship.braceTimer = 3.4;
+    ship.abilityActiveTimer = 3.4;
+    // Ramming surge forward
+    ship.vx += Math.cos(ship.angle) * 110;
+    ship.vy += Math.sin(ship.angle) * 110;
+    spawnParticle(world, 'ring', ship.x, ship.y, 0, 0, ship.radius * 1.2, 0.45, 0);
+  }
+
+  world.events.push({ type: 'ability', x: ship.x, y: ship.y, shipId: ship.id, ability: ship.path });
+}
+
+function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng): void {
+  ship.score += amount;
+  const oldTier = ship.tier;
+  applyTierToShip(ship);
+  if (!ship.isBot) {
+    world.stats.score = Math.max(world.stats.score, ship.score);
+    world.stats.highestTier = Math.max(world.stats.highestTier, ship.tier);
+  }
+
+  // Tier 1 milestone: offer Branching Ship Path!
+  if (ship.tier >= 1 && ship.path === 'none') {
+    if (!ship.isBot) {
+      world.pendingPathChoiceFor = ship.id;
+    } else {
+      ship.path = chooseBotPath(ship, rng);
+      applyTierToShip(ship);
+    }
+  }
+
+  // Regular level-up upgrades between milestones
+  const newLevel = 1 + Math.floor(ship.score / LEVEL_STEP);
+  if (newLevel > ship.level) {
+    ship.level = newLevel;
+    if (!ship.isBot && world.pendingUpgradeFor === null && world.pendingPathChoiceFor === null) {
+      const shuffled = [...ALL_UPGRADES].sort(() => rng.next() - 0.5);
+      world.pendingUpgradeFor = ship.id;
+      world.pendingUpgrades = shuffled.slice(0, 3);
+    } else if (ship.isBot) {
+      const picked: UpgradeKind = rng.pick(ALL_UPGRADES);
+      ship.upgrades[picked] = (ship.upgrades[picked] ?? 0) + 1;
+      applyTierToShip(ship);
+    }
+  } else if (oldTier < ship.tier && !ship.isBot && ship.path !== 'none') {
+    pushCallout(world, shipClassTitle(ship.tier, ship.path).toUpperCase(), 'VESSEL UPGRADED', 'mustard', 2.4);
   }
 }
 
 function damageShip(
   world: WorldState,
-  target: ShipState,
-  amount: number,
-  attackerId: number,
-  hx: number,
-  hy: number,
-  rng: () => number,
+  ship: ShipState,
+  rawDmg: number,
+  attackerId: number | null,
+  hitX: number,
+  hitY: number,
+  rng: Rng,
+  opts: { heavy?: boolean; sternCrit?: boolean; chainShot?: boolean; isRam?: boolean } = {},
 ): void {
-  if (!target.alive || target.invuln > 0 || target.sinking > 0) return;
-  target.hull -= amount;
-  world.events.push({ type: 'hit', x: hx, y: hy, shipId: target.id, value: amount });
-  for (let i = 0; i < 6; i++) {
-    const a = rng() * Math.PI * 2;
-    pushParticle(
-      world,
-      'splinter',
-      hx,
-      hy,
-      Math.cos(a) * rngRange(rng, 40, 120),
-      Math.sin(a) * rngRange(rng, 40, 120),
-      rngRange(rng, 0.35, 0.7),
-      rngRange(rng, 2, 5),
-      a,
-    );
-  }
-  if (target.hull <= 0) {
-    target.hull = 0;
-    target.sinking = 0.001;
-    const attacker = world.ships.find((s) => s.id === attackerId);
-    if (attacker && attacker.alive) {
-      attacker.kills += 1;
-      attacker.score += 40 + target.tier * 25 + Math.floor(target.score * 0.08);
-      maybeLevelUp(world, attacker);
-    }
-    dropLootFromShip(world, target, rng);
-    world.events.push({ type: 'sink', x: target.x, y: target.y, shipId: target.id });
-  }
-}
+  if (!ship.alive || ship.sinking > 0 || ship.invuln > 0) return;
 
-function maybeLevelUp(world: WorldState, ship: ShipState): void {
-  const prevLevel = ship.level;
-  applyTierToShip(ship);
-  if (ship.level > prevLevel) {
-    world.events.push({ type: 'level_up', x: ship.x, y: ship.y, shipId: ship.id, value: ship.level });
-    if (
-      !ship.isBot &&
-      ship.id === world.playerId &&
-      ship.level > 1 &&
-      (ship.level - 1) % UPGRADE_EVERY_LEVELS === 0
-    ) {
-      offerUpgrade(world, ship);
+  const braceMult = ship.braceTimer > 0 ? 0.45 : 1;
+  const dmg = Math.max(2, Math.round(rawDmg * braceMult));
+
+  ship.hull -= dmg;
+  ship.lastHitBy = attackerId;
+  ship.hitFlash = 1;
+  ship.hitMarkerTimer = opts.heavy || opts.sternCrit ? 0.48 : 0.3;
+  ship.hitMarkerHeavy = Boolean(opts.heavy || opts.sternCrit);
+
+  if (opts.chainShot) {
+    ship.slowTimer = Math.max(ship.slowTimer, 4.5);
+  }
+
+  // Record persistent scorch / splinter decal in ship-local coordinates
+  const dx = wrapDelta(hitX - ship.x, WORLD_SIZE);
+  const dy = wrapDelta(hitY - ship.y, WORLD_SIZE);
+  const c = Math.cos(-ship.angle);
+  const s = Math.sin(-ship.angle);
+  const lx = clamp(dx * c - dy * s, -ship.radius * 0.9, ship.radius * 0.9);
+  const ly = clamp(dx * s + dy * c, -ship.radius * 0.42, ship.radius * 0.42);
+  ship.damageMarks.push({
+    lx,
+    ly,
+    rot: rng.range(0, Math.PI * 2),
+    size: (opts.heavy ? 9.5 : 6.2) * rng.range(0.85, 1.2),
+    scorch: Boolean(opts.heavy || rng.next() < 0.55),
+  });
+  if (ship.damageMarks.length > 10) ship.damageMarks.shift();
+
+  // Impact particles
+  const splinters = opts.heavy ? 12 : 6;
+  for (let i = 0; i < splinters; i++) {
+    const a = rng.range(0, Math.PI * 2);
+    const sp = rng.range(55, opts.heavy ? 190 : 125);
+    spawnParticle(world, 'splinter', hitX, hitY, Math.cos(a) * sp, Math.sin(a) * sp, rng.range(5, 10), 0.72, a);
+  }
+  const sparks = opts.heavy ? 7 : 3;
+  for (let i = 0; i < sparks; i++) {
+    const a = rng.range(0, Math.PI * 2);
+    const sp = rng.range(70, 165);
+    spawnParticle(world, 'spark', hitX, hitY, Math.cos(a) * sp, Math.sin(a) * sp, rng.range(4, 7), 0.34, a);
+  }
+  spawnParticle(world, 'smoke', hitX, hitY, rng.range(-18, 18), rng.range(-18, 18), opts.heavy ? 22 : 13, 0.75, 0);
+
+  if (opts.heavy) {
+    // Big torpedo hit splash plume + ink droplets!
+    spawnParticle(world, 'plume', hitX, hitY, 0, -28, 30, 0.72, 0);
+    spawnParticle(world, 'ring', hitX, hitY, 0, 0, 28, 0.6, 0);
+    for (let i = 0; i < 8; i++) {
+      const a = rng.range(0, Math.PI * 2);
+      const sp = rng.range(45, 130);
+      spawnParticle(world, 'droplet', hitX, hitY, Math.cos(a) * sp, Math.sin(a) * sp - 22, rng.range(3, 5.5), 0.55, a);
     }
   }
-}
 
-function offerUpgrade(world: WorldState, ship: ShipState): void {
-  const all: UpgradeKind[] = ['reload', 'hull', 'speed', 'torpedo'];
-  // Pick 3 unique
-  const shuffled = [...all].sort(() => Math.random() - 0.5);
-  world.pendingUpgradeFor = ship.id;
-  world.pendingUpgrades = shuffled.slice(0, 3);
+  let label: string | undefined;
+  if (opts.sternCrit) label = 'STERN CRIT!';
+  else if (opts.isRam) label = 'RAM!';
+  else if (opts.chainShot) label = 'SLOWED!';
+
   world.events.push({
-    type: 'upgrade_offer',
+    type: opts.isRam ? 'ram' : 'hit',
+    x: hitX,
+    y: hitY,
+    shipId: ship.id,
+    attackerId: attackerId ?? undefined,
+    value: dmg,
+    heavy: opts.heavy || opts.sternCrit,
+    label,
+  });
+
+  if (ship.hull <= 0) {
+    sinkShip(world, ship, attackerId, rng);
+  }
+}
+
+function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null, rng: Rng): void {
+  ship.hull = 0;
+  ship.sinking = 0.001;
+  ship.alive = false;
+
+  // Dramatic sinking swirl ring + floating timber debris + bubbles
+  spawnParticle(world, 'swirl', ship.x, ship.y, 0, 0, ship.radius * 1.4, 1.5, 0);
+  for (let i = 0; i < 10; i++) {
+    const a = rng.range(0, Math.PI * 2);
+    const sp = rng.range(18, 68);
+    spawnParticle(world, 'debris', ship.x + Math.cos(a) * 14, ship.y + Math.sin(a) * 14, Math.cos(a) * sp, Math.sin(a) * sp, rng.range(7, 13), 2.2, a);
+    spawnParticle(world, 'bubble', ship.x + rng.range(-18, 18), ship.y + rng.range(-18, 18), rng.range(-12, 12), rng.range(-12, 12), rng.range(3.5, 7), 1.25, 0);
+  }
+
+  // Spill generous share of loot!
+  const isGalleon = Boolean(ship.isEventGalleon);
+  const spillCount = isGalleon ? 12 : Math.min(8, 3 + ship.tier + Math.floor(ship.score / 120));
+  for (let i = 0; i < spillCount; i++) {
+    const a = (i / spillCount) * Math.PI * 2 + rng.range(-0.25, 0.25);
+    const dist = rng.range(24, isGalleon ? 95 : 64);
+    const lx = wrapCoord(ship.x + Math.cos(a) * dist, WORLD_SIZE);
+    const ly = wrapCoord(ship.y + Math.sin(a) * dist, WORLD_SIZE);
+    let kind: LootKind = 'gold';
+    if (i === 0) kind = 'repair';
+    else if (i === 1 && rng.next() < 0.7) kind = rng.next() < 0.55 ? 'powder' : 'torpedo';
+    const val = kind === 'gold' ? (isGalleon ? 45 : Math.max(22, Math.round(ship.score * 0.08 + 18))) : undefined;
+    world.loot.push(makeLoot(world.nextId++, lx, ly, rng, kind, val));
+  }
+
+  // Clear galleon event if it was the treasure galleon
+  if (isGalleon && world.activeEvent?.galleonShipId === ship.id) {
+    world.activeEvent = null;
+    world.nextEventTimer = rng.range(85, 110);
+  }
+
+  const killer = attackerId !== null ? world.ships.find((s) => s.id === attackerId) : undefined;
+  const wasBounty = ship.isBounty;
+  if (killer && killer.id !== ship.id) {
+    killer.kills += 1;
+    // Streak tracking (within 18s window)
+    if (world.time - killer.lastKillTime <= 18) {
+      killer.streak += 1;
+    } else {
+      killer.streak = 1;
+    }
+    killer.lastKillTime = world.time;
+    killer.bestStreak = Math.max(killer.bestStreak, killer.streak);
+
+    const baseReward = isGalleon ? 180 : 55 + ship.tier * 38;
+    const bountyReward = wasBounty ? BOUNTY_BONUS : 0;
+    awardScore(world, killer, baseReward + bountyReward, rng);
+
+    const killerIsPlayer = killer.id === world.playerId;
+    if (killerIsPlayer) {
+      world.stats.shipsSunk += 1;
+      world.stats.bestStreak = Math.max(world.stats.bestStreak, killer.streak);
+      if (wasBounty) {
+        pushCallout(world, 'BOUNTY CLAIMED!', `+${BOUNTY_BONUS} BONUS · ${ship.name}`, 'mustard', 3.0);
+        world.events.push({ type: 'bounty', x: ship.x, y: ship.y, shipId: killer.id });
+      } else if (isGalleon) {
+        pushCallout(world, 'TREASURE GALLEON SUNK!', 'LOOT THE WRECKAGE', 'mustard', 3.2);
+      } else if (killer.streak === 2) {
+        pushCallout(world, 'DOUBLE SINK!', 'TWO VESSELS DOWN', 'rust', 2.4);
+      } else if (killer.streak === 3) {
+        pushCallout(world, 'TRIPLE SINK!', 'SCOURGE OF THE CHART', 'rust', 2.6);
+      } else if (killer.streak >= 4) {
+        pushCallout(world, `${killer.streak}× RAMPAGE!`, 'UNSTOPPABLE CAPTAIN', 'rust', 2.8);
+      }
+    }
+
+    const prefix = wasBounty ? '★ ' : '';
+    addSinkFeed(
+      world,
+      `${prefix}${killer.name} sank ${ship.name}`,
+      wasBounty || isGalleon,
+      killerIsPlayer || ship.id === world.playerId,
+    );
+  } else {
+    addSinkFeed(world, `${ship.name} went beneath`, wasBounty, ship.id === world.playerId);
+  }
+
+  world.events.push({
+    type: 'sink',
     x: ship.x,
     y: ship.y,
     shipId: ship.id,
-    upgrades: world.pendingUpgrades,
+    attackerId: attackerId ?? undefined,
+    heavy: wasBounty || isGalleon,
   });
-}
 
-export function chooseUpgrade(world: WorldState, kind: UpgradeKind): void {
-  if (world.pendingUpgradeFor == null) return;
-  const ship = world.ships.find((s) => s.id === world.pendingUpgradeFor);
-  if (!ship) {
-    world.pendingUpgradeFor = null;
-    world.pendingUpgrades = [];
-    return;
-  }
-  ship.upgrades[kind] += 1;
-  if (kind === 'hull') {
-    applyTierToShip(ship);
-    ship.hull = Math.min(ship.maxHull, ship.hull + 28);
-  } else {
-    applyTierToShip(ship);
-  }
-  world.pendingUpgradeFor = null;
-  world.pendingUpgrades = [];
-}
-
-function integrateShip(ship: ShipState, input: InputState, dt: number): void {
-  if (!ship.alive) return;
-
-  if (ship.sinking > 0) {
-    ship.sinking = Math.min(1, ship.sinking + dt * 0.35);
-    ship.vx *= 0.96;
-    ship.vy *= 0.96;
-    ship.heel = lerp(ship.heel, 0.9, dt * 2);
-    ship.x = wrapWorld(ship.x + ship.vx * dt, WORLD_SIZE);
-    ship.y = wrapWorld(ship.y + ship.vy * dt, WORLD_SIZE);
-    if (ship.sinking >= 1) ship.alive = false;
-    return;
-  }
-
-  if (ship.invuln > 0) ship.invuln -= dt;
-  if (ship.portReload > 0) ship.portReload -= dt;
-  if (ship.starReload > 0) ship.starReload -= dt;
-  if (ship.torpedoReload > 0) ship.torpedoReload -= dt;
-
-  let turnCmd = input.turn;
-  if (input.mouseSteer) {
-    const dx = input.aimX - ship.x;
-    const dy = input.aimY - ship.y;
-    // wrap aim
-    const w = wrapDist(ship.x, ship.y, input.aimX, input.aimY, WORLD_SIZE);
-    const desired = Math.atan2(w.dy, w.dx);
-    turnCmd = clamp(angleDiff(ship.angle, desired) * 1.6, -1, 1);
-    void dx;
-    void dy;
-  }
-
-  const turnSpeed = turnRateFor(ship);
-  const speed = Math.hypot(ship.vx, ship.vy);
-  // Turning radius grows with speed — drifting feel
-  const turnScale = 0.45 + 0.55 * clamp(1 - speed / (maxSpeedFor(ship) + 40), 0, 1) + 0.35;
-  ship.angle = normalizeAngle(ship.angle + turnCmd * turnSpeed * turnScale * dt);
-
-  const thrust = thrustFor(ship) * clamp(input.thrust, -0.35, 1);
-  ship.vx += Math.cos(ship.angle) * thrust * dt;
-  ship.vy += Math.sin(ship.angle) * thrust * dt;
-
-  // Lateral drag for skid
-  const forward = Math.cos(ship.angle) * ship.vx + Math.sin(ship.angle) * ship.vy;
-  let lateralX = ship.vx - Math.cos(ship.angle) * forward;
-  let lateralY = ship.vy - Math.sin(ship.angle) * forward;
-  lateralX *= Math.pow(BASE_SHIP.lateralDrag, dt * 60);
-  lateralY *= Math.pow(BASE_SHIP.lateralDrag, dt * 60);
-  let fx = Math.cos(ship.angle) * forward;
-  let fy = Math.sin(ship.angle) * forward;
-  ship.vx = fx + lateralX;
-  ship.vy = fy + lateralY;
-
-  // Overall drag + clamp
-  const drag = Math.pow(BASE_SHIP.drag, dt * 60);
-  ship.vx *= drag;
-  ship.vy *= drag;
-  const maxSpd = maxSpeedFor(ship);
-  const spd = Math.hypot(ship.vx, ship.vy);
-  if (spd > maxSpd) {
-    ship.vx = (ship.vx / spd) * maxSpd;
-    ship.vy = (ship.vy / spd) * maxSpd;
-  }
-
-  ship.x = wrapWorld(ship.x + ship.vx * dt, WORLD_SIZE);
-  ship.y = wrapWorld(ship.y + ship.vy * dt, WORLD_SIZE);
-
-  // Visual state (also used by renderer; kept in sim for determinism of bob seed)
-  ship.heel = lerp(ship.heel, turnCmd * 0.35 + clamp(spd / maxSpd, 0, 1) * 0.05, dt * 4);
-  ship.bob += dt * (2.2 + spd * 0.01);
-  ship.sailFill = lerp(ship.sailFill, clamp(0.25 + input.thrust * 0.75 + spd / maxSpd * 0.2, 0.15, 1), dt * 3);
-}
-
-function maintainLoot(world: WorldState, rng: () => number): void {
-  let alive = 0;
-  for (const l of world.loot) if (l.alive) alive++;
-  while (alive < LOOT_TARGET) {
-    world.loot.push(makeLoot(rng, world.islands));
-    alive++;
+  if (ship.id === world.playerId) {
+    world.gameOver = true;
   }
 }
 
-function respawnBot(world: WorldState, ship: ShipState, rng: () => number): void {
-  const p = spawnPoint(rng, world.islands, 100);
-  ship.x = p.x;
-  ship.y = p.y;
-  ship.vx = 0;
-  ship.vy = 0;
-  ship.angle = rng() * Math.PI * 2;
-  ship.alive = true;
-  ship.sinking = 0;
-  ship.score = Math.max(0, Math.floor(ship.score * 0.25));
-  ship.upgrades = emptyUpgrades();
-  applyTierToShip(ship);
-  ship.hull = ship.maxHull;
-  ship.invuln = 2.5;
-  ship.portReload = 0.5;
-  ship.starReload = 0.5;
-  ship.torpedoReload = 1.5;
-  ship.kills = 0;
-  ship.lootCollected = 0;
-  ship.spawnTime = world.time;
+function updateBountyLeader(world: WorldState): void {
+  let leader: ShipState | null = null;
+  for (const s of world.ships) {
+    s.isBounty = false;
+    if (!s.alive || s.sinking > 0 || s.isEventGalleon) continue;
+    if (s.score >= BOUNTY_MIN_SCORE && (!leader || s.score > leader.score)) {
+      leader = s;
+    }
+  }
+  world.bountyShipId = leader ? leader.id : null;
+  if (leader) leader.isBounty = true;
 }
 
-export function createWorld(playerName: string, seed = Date.now()): WorldState {
-  nextId = 1;
-  resetAiMemory();
-  const rng = createRng(seed);
-  const islands = makeIslands(rng);
-  const usedNames = new Set<string>();
-  const personalities: BotPersonality[] = ['trader', 'hunter', 'scavenger'];
-  const ships: ShipState[] = [];
+function stepMapEvents(world: WorldState, rng: Rng): void {
+  if (world.activeEvent) {
+    const ev = world.activeEvent;
+    ev.timeLeft -= DT;
 
-  const playerPos = spawnPoint(rng, islands, 120);
-  const player = makeShip(
-    sanitizeNickname(playerName),
-    false,
-    null,
-    playerPos.x,
-    playerPos.y,
-    rng() * Math.PI * 2,
-    0,
-    0,
-  );
-  ships.push(player);
-
-  for (let i = 0; i < BOT_COUNT; i++) {
-    const p = spawnPoint(rng, islands, 100);
-    const pers = personalities[i % 3]!;
-    const bot = makeShip(
-      makeBotName(rng, usedNames),
-      true,
-      pers,
-      p.x,
-      p.y,
-      rng() * Math.PI * 2,
-      1 + (i % 6),
-      0,
-    );
-    // Seed bot scores for interest
-    bot.score = rngInt(rng, 0, 180);
-    applyTierToShip(bot);
-    bot.hull = bot.maxHull;
-    ships.push(bot);
-  }
-
-  const loot: Loot[] = [];
-  for (let i = 0; i < LOOT_TARGET; i++) loot.push(makeLoot(rng, islands));
-
-  return {
-    tick: 0,
-    time: 0,
-    seed,
-    ships,
-    cannonballs: [],
-    torpedoes: [],
-    loot,
-    islands,
-    particles: [],
-    events: [],
-    pendingUpgradeFor: null,
-    pendingUpgrades: [],
-    playerId: player.id,
-    gameOver: false,
-    stats: { timeAlive: 0, shipsSunk: 0, lootCollected: 0, score: 0 },
-  };
-}
-
-export function stepSim(
-  world: WorldState,
-  playerInput: InputState,
-  rng: () => number = Math.random,
-): void {
-  world.events.length = 0;
-  world.tick += 1;
-  world.time += DT;
-  const paused = world.pendingUpgradeFor != null && !world.gameOver;
-
-  const inputs = new Map<number, InputState>();
-  for (const ship of world.ships) {
-    if (!ship.alive && ship.isBot) {
-      // Respawn bots after a short delay (sinking finished)
-      if (!ship.alive) {
-        // handled below
+    if (ev.kind === 'galleon' && ev.galleonShipId !== null) {
+      const g = world.ships.find((s) => s.id === ev.galleonShipId);
+      if (g && g.alive) {
+        ev.x = g.x;
+        ev.y = g.y;
+      } else {
+        ev.timeLeft = 0;
       }
-    }
-    if (ship.id === world.playerId) {
-      inputs.set(ship.id, paused ? emptyInput() : playerInput);
-    } else if (ship.isBot && ship.alive && ship.sinking === 0 && !paused) {
-      inputs.set(ship.id, thinkBot(world, ship, rng));
-    } else {
-      inputs.set(ship.id, emptyInput());
-    }
-  }
-
-  // Fire from inputs before integrate (same tick)
-  if (!paused) {
-    for (const ship of world.ships) {
-      if (!ship.alive || ship.sinking > 0 || ship.invuln > 1.5) continue;
-      const input = inputs.get(ship.id) ?? emptyInput();
-      if (input.firePort) fireBroadside(world, ship, 'port');
-      if (input.fireStarboard) fireBroadside(world, ship, 'starboard');
-      if (input.fireTorpedo) fireTorpedo(world, ship);
-    }
-  }
-
-  for (const ship of world.ships) {
-    const input = inputs.get(ship.id) ?? emptyInput();
-    if (!paused || ship.id !== world.playerId) {
-      // When upgrade pending, freeze everyone lightly — still animate bob
-      if (paused) {
-        ship.bob += DT * 1.5;
-        continue;
-      }
-    }
-    integrateShip(ship, input, DT);
-    if (ship.alive && ship.sinking === 0) resolveIslandCollision(ship, world.islands);
-  }
-
-  // Cannonballs
-  for (const ball of world.cannonballs) {
-    if (!ball.alive) continue;
-    const prevX = ball.x;
-    const prevY = ball.y;
-    ball.x += ball.vx * DT;
-    ball.y += ball.vy * DT;
-    ball.vz -= 140 * DT;
-    ball.z += ball.vz * DT;
-    ball.life -= DT;
-    if (lineHitsIsland(prevX, prevY, ball.x, ball.y, world.islands) || ball.z <= 0 || ball.life <= 0) {
-      ball.alive = false;
-      pushParticle(world, 'splash', ball.x, ball.y, 0, 0, 0.45, 16);
-      world.events.push({ type: 'splash', x: ball.x, y: ball.y });
-      continue;
-    }
-    for (const ship of world.ships) {
-      if (!ship.alive || ship.sinking > 0 || ship.id === ball.ownerId) continue;
-      const { d } = wrapDist(ball.x, ball.y, ship.x, ship.y, WORLD_SIZE);
-      if (d < ship.radius * 0.95) {
-        ball.alive = false;
-        damageShip(world, ship, ball.damage, ball.ownerId, ball.x, ball.y, rng);
-        break;
-      }
-    }
-  }
-
-  // Torpedoes
-  for (const tor of world.torpedoes) {
-    if (!tor.alive) continue;
-    const prevX = tor.x;
-    const prevY = tor.y;
-    tor.x += Math.cos(tor.angle) * tor.speed * DT;
-    tor.y += Math.sin(tor.angle) * tor.speed * DT;
-    tor.life -= DT;
-    tor.wakePhase += DT * 10;
-    if (world.tick % 3 === 0) {
-      pushParticle(
-        world,
-        'bubble',
-        tor.x - Math.cos(tor.angle) * 8,
-        tor.y - Math.sin(tor.angle) * 8,
-        (Math.random() - 0.5) * 20,
-        (Math.random() - 0.5) * 20,
-        0.55,
-        3 + Math.random() * 3,
-      );
-    }
-    if (lineHitsIsland(prevX, prevY, tor.x, tor.y, world.islands) || tor.life <= 0) {
-      tor.alive = false;
-      pushParticle(world, 'splash', tor.x, tor.y, 0, 0, 0.6, 22);
-      world.events.push({ type: 'splash', x: tor.x, y: tor.y });
-      continue;
-    }
-    for (const ship of world.ships) {
-      if (!ship.alive || ship.sinking > 0 || ship.id === tor.ownerId) continue;
-      const { d } = wrapDist(tor.x, tor.y, ship.x, ship.y, WORLD_SIZE);
-      if (d < ship.radius * 1.05) {
-        tor.alive = false;
-        damageShip(world, ship, tor.damage, tor.ownerId, tor.x, tor.y, rng);
-        for (let i = 0; i < 8; i++) {
-          pushParticle(
-            world,
-            'splash',
-            tor.x,
-            tor.y,
-            (Math.random() - 0.5) * 80,
-            (Math.random() - 0.5) * 80,
-            0.5,
-            10,
-          );
-        }
-        break;
-      }
-    }
-  }
-
-  // Loot pickup
-  if (!paused) {
-    for (const ship of world.ships) {
-      if (!ship.alive || ship.sinking > 0) continue;
-      for (const loot of world.loot) {
-        if (!loot.alive) continue;
-        const { d } = wrapDist(ship.x, ship.y, loot.x, loot.y, WORLD_SIZE);
-        if (d < ship.radius + 14) {
-          loot.alive = false;
-          ship.score += loot.value;
-          ship.lootCollected += loot.value;
-          world.events.push({ type: 'loot', x: loot.x, y: loot.y, shipId: ship.id, value: loot.value });
-          maybeLevelUp(world, ship);
-        }
-      }
-      // Bob loot
-    }
-    for (const loot of world.loot) {
-      if (loot.alive) loot.bob += DT * 2.5;
-    }
-    maintainLoot(world, rng);
-  }
-
-  // Particles
-  for (const p of world.particles) {
-    p.life -= DT;
-    p.x += p.vx * DT;
-    p.y += p.vy * DT;
-    p.vx *= 0.96;
-    p.vy *= 0.96;
-  }
-  world.particles = world.particles.filter((p) => p.life > 0);
-  world.cannonballs = world.cannonballs.filter((b) => b.alive);
-  world.torpedoes = world.torpedoes.filter((t) => t.alive);
-  world.loot = world.loot.filter((l) => l.alive);
-
-  // Bot respawn
-  for (const ship of world.ships) {
-    if (ship.isBot && !ship.alive) {
-      respawnBot(world, ship, rng);
-    }
-  }
-
-  // Sinking FX
-  for (const ship of world.ships) {
-    if (ship.sinking > 0 && ship.sinking < 1) {
-      if (world.tick % 4 === 0) {
-        pushParticle(
-          world,
-          'bubble',
-          ship.x + (Math.random() - 0.5) * ship.radius,
-          ship.y + (Math.random() - 0.5) * ship.radius,
-          (Math.random() - 0.5) * 20,
-          (Math.random() - 0.5) * 20,
-          0.8,
-          4,
-        );
-        pushParticle(
-          world,
-          'foam',
-          ship.x,
-          ship.y,
-          (Math.random() - 0.5) * 30,
-          (Math.random() - 0.5) * 30,
-          0.5,
-          8,
-        );
-      }
-    }
-  }
-
-  // Player stats / death
-  const player = world.ships.find((s) => s.id === world.playerId);
-  if (player) {
-    if (player.alive && player.sinking === 0) {
-      world.stats.timeAlive = world.time - player.spawnTime;
-      world.stats.shipsSunk = player.kills;
-      world.stats.lootCollected = player.lootCollected;
-      world.stats.score = player.score;
-    }
-    if (!player.alive || player.sinking >= 1) {
-      world.gameOver = true;
-      world.stats.timeAlive = world.time - player.spawnTime;
-      world.stats.shipsSunk = player.kills;
-      world.stats.lootCollected = player.lootCollected;
-      world.stats.score = player.score;
-    }
-  }
-
-  // Soft ship-ship separation
-  if (!paused) {
-    for (let i = 0; i < world.ships.length; i++) {
-      const a = world.ships[i]!;
-      if (!a.alive || a.sinking > 0) continue;
-      for (let j = i + 1; j < world.ships.length; j++) {
-        const b = world.ships[j]!;
-        if (!b.alive || b.sinking > 0) continue;
-        const { dx, dy, d } = wrapDist(a.x, a.y, b.x, b.y, WORLD_SIZE);
-        const min = a.radius + b.radius;
-        if (d > 0 && d < min) {
-          const push = (min - d) * 0.5;
+    } else if (ev.kind === 'whirlpool') {
+      // Pull nearby ships & torpedoes around the swirling vortex!
+      for (const ship of world.ships) {
+        if (!ship.alive || ship.sinking > 0) continue;
+        const dx = wrapDelta(ev.x - ship.x, WORLD_SIZE);
+        const dy = wrapDelta(ev.y - ship.y, WORLD_SIZE);
+        const d = Math.hypot(dx, dy);
+        if (d < ev.radius && d > 8) {
+          const t = 1 - d / ev.radius;
+          const pull = 125 * t * t;
           const nx = dx / d;
           const ny = dy / d;
-          a.x -= nx * push;
-          a.y -= ny * push;
-          b.x += nx * push;
-          b.y += ny * push;
+          // Tangential swirl + inward pull
+          const tx = -ny;
+          const ty = nx;
+          ship.vx += (nx * pull + tx * 115 * t) * DT;
+          ship.vy += (ny * pull + ty * 115 * t) * DT;
+          if (d < 46 && world.tick % 20 === 0) {
+            damageShip(world, ship, 5, null, ship.x, ship.y, rng);
+          }
+        }
+      }
+      if (world.tick % 10 === 0) {
+        const a = rng.range(0, Math.PI * 2);
+        const r = rng.range(35, ev.radius * 0.85);
+        spawnParticle(
+          world,
+          'foam',
+          wrapCoord(ev.x + Math.cos(a) * r, WORLD_SIZE),
+          wrapCoord(ev.y + Math.sin(a) * r, WORLD_SIZE),
+          -Math.sin(a) * 55,
+          Math.cos(a) * 55,
+          9,
+          0.6,
+          a,
+        );
+      }
+    } else if (ev.kind === 'fog') {
+      // Gently drift fog bank with the wind
+      ev.x = wrapCoord(ev.x + Math.cos(world.wind.angle) * 16 * DT, WORLD_SIZE);
+      ev.y = wrapCoord(ev.y + Math.sin(world.wind.angle) * 16 * DT, WORLD_SIZE);
+    }
+
+    if (ev.timeLeft <= 0) {
+      if (ev.kind === 'galleon' && ev.galleonShipId !== null) {
+        const g = world.ships.find((s) => s.id === ev.galleonShipId);
+        if (g && g.alive) {
+          g.alive = false;
+          g.sinking = 1;
+        }
+      }
+      world.activeEvent = null;
+      world.nextEventTimer = rng.range(88, 115);
+    }
+    return;
+  }
+
+  world.nextEventTimer -= DT;
+  if (world.nextEventTimer <= 0) {
+    const kinds: MapEventKind[] = ['galleon', 'whirlpool', 'fog'];
+    const kind = rng.pick(kinds);
+    const player = world.ships.find((s) => s.id === world.playerId);
+    const px = player?.x ?? 0;
+    const py = player?.y ?? 0;
+    const ang = rng.range(0, Math.PI * 2);
+    const dist = rng.range(520, 820);
+    let ex = wrapCoord(px + Math.cos(ang) * dist, WORLD_SIZE);
+    let ey = wrapCoord(py + Math.sin(ang) * dist, WORLD_SIZE);
+    // Keep away from islands
+    for (const isl of world.islands) {
+      const dx = wrapDelta(ex - isl.x, WORLD_SIZE);
+      const dy = wrapDelta(ey - isl.y, WORLD_SIZE);
+      const d = Math.hypot(dx, dy);
+      if (d < isl.radius + 130 && d > 0.1) {
+        ex = wrapCoord(isl.x + (dx / d) * (isl.radius + 145), WORLD_SIZE);
+        ey = wrapCoord(isl.y + (dy / d) * (isl.radius + 145), WORLD_SIZE);
+      }
+    }
+
+    let galleonShipId: number | null = null;
+    let title = '';
+    let subtitle = '';
+    let radius = 240;
+    let duration = 55;
+
+    if (kind === 'galleon') {
+      const g = makeShip(world.nextId++, 'Golden Galleon', true, ex, ey, rng, undefined, true);
+      world.ships.push(g);
+      galleonShipId = g.id;
+      title = 'TREASURE GALLEON SIGHTED';
+      subtitle = 'Sink the gilded hull for a king’s haul';
+      radius = 120;
+      duration = 75;
+    } else if (kind === 'whirlpool') {
+      title = 'MAELSTROM RISING';
+      subtitle = 'Ride the rim for speed — fear the eye';
+      radius = 250;
+      duration = 48;
+    } else {
+      title = 'SEA FOG BANK';
+      subtitle = 'Visibility cut — prime waters for ambush';
+      radius = 300;
+      duration = 52;
+    }
+
+    world.activeEvent = {
+      id: world.nextId++,
+      kind,
+      x: ex,
+      y: ey,
+      radius,
+      timeLeft: duration,
+      maxTime: duration,
+      galleonShipId,
+      title,
+      subtitle,
+    };
+    pushCallout(world, title, subtitle, kind === 'galleon' ? 'mustard' : kind === 'whirlpool' ? 'rust' : 'teal', 3.8);
+    world.events.push({ type: 'event_start', x: ex, y: ey, label: title });
+  }
+}
+
+export function stepSim(world: WorldState, playerInput: InputState): void {
+  const rng = new Rng(world.seed ^ (world.tick * 2654435761));
+  world.tick++;
+  world.time += DT;
+  world.events = [];
+
+  // Wind gently shifts over time
+  stepWind(world.wind, DT, rng);
+
+  // Decay banners & sink feed
+  for (const c of world.callouts) c.timeLeft -= DT;
+  world.callouts = world.callouts.filter((c) => c.timeLeft > 0);
+  world.sinkFeed = world.sinkFeed.filter((e) => world.time - e.time < 6.5);
+
+  // Decay smoke clouds
+  for (const sc of world.smokeClouds) {
+    sc.life -= DT;
+    sc.x = wrapCoord(sc.x + Math.cos(world.wind.angle) * 14 * DT, WORLD_SIZE);
+    sc.y = wrapCoord(sc.y + Math.sin(world.wind.angle) * 14 * DT, WORLD_SIZE);
+  }
+  world.smokeClouds = world.smokeClouds.filter((sc) => sc.life > 0);
+
+  // Active map events
+  stepMapEvents(world, rng);
+
+  // Step ships
+  for (const ship of world.ships) {
+    if (ship.sinking > 0) {
+      ship.sinking = Math.min(1, ship.sinking + DT * 0.68);
+      ship.vx *= 0.94;
+      ship.vy *= 0.94;
+      ship.x = wrapCoord(ship.x + ship.vx * DT, WORLD_SIZE);
+      ship.y = wrapCoord(ship.y + ship.vy * DT, WORLD_SIZE);
+      if (world.tick % 9 === 0 && ship.sinking < 0.85) {
+        spawnParticle(
+          world,
+          'bubble',
+          ship.x + rng.range(-ship.radius * 0.6, ship.radius * 0.6),
+          ship.y + rng.range(-ship.radius * 0.6, ship.radius * 0.6),
+          rng.range(-10, 10),
+          rng.range(-10, 10),
+          rng.range(3, 6.5),
+          0.9,
+          0,
+        );
+      }
+      continue;
+    }
+    if (!ship.alive) continue;
+
+    if (!ship.isBot) {
+      world.stats.timeAlive += DT;
+      world.stats.score = Math.max(world.stats.score, ship.score);
+      world.stats.highestTier = Math.max(world.stats.highestTier, ship.tier);
+      world.stats.path = ship.path;
+    }
+
+    // Timers
+    if (ship.invuln > 0) ship.invuln = Math.max(0, ship.invuln - DT);
+    if (ship.portReload > 0) ship.portReload = Math.max(0, ship.portReload - DT);
+    if (ship.starReload > 0) ship.starReload = Math.max(0, ship.starReload - DT);
+    if (ship.torpedoFireCd > 0) ship.torpedoFireCd = Math.max(0, ship.torpedoFireCd - DT);
+    if (ship.abilityCooldown > 0) ship.abilityCooldown = Math.max(0, ship.abilityCooldown - DT);
+    if (ship.abilityActiveTimer > 0) ship.abilityActiveTimer = Math.max(0, ship.abilityActiveTimer - DT);
+    if (ship.slowTimer > 0) ship.slowTimer = Math.max(0, ship.slowTimer - DT);
+    if (ship.stealthTimer > 0) ship.stealthTimer = Math.max(0, ship.stealthTimer - DT);
+    if (ship.braceTimer > 0) ship.braceTimer = Math.max(0, ship.braceTimer - DT);
+    if (ship.powderTimer > 0) ship.powderTimer = Math.max(0, ship.powderTimer - DT);
+    if (ship.ramCooldown > 0) ship.ramCooldown = Math.max(0, ship.ramCooldown - DT);
+    if (ship.hitFlash > 0) ship.hitFlash = Math.max(0, ship.hitFlash - DT * 5.2);
+    if (ship.hitMarkerTimer > 0) ship.hitMarkerTimer = Math.max(0, ship.hitMarkerTimer - DT);
+
+    if (ship.chainShotReady && ship.abilityActiveTimer <= 0) {
+      ship.chainShotReady = false;
+    }
+
+    const stats = computeStats(ship);
+    // Regenerate torpedo charges one at a time
+    if (ship.torpedoCharges < ship.torpedoMaxCharges) {
+      ship.torpedoRegenTimer += DT;
+      if (ship.torpedoRegenTimer >= stats.torpedoRegen) {
+        ship.torpedoRegenTimer = 0;
+        ship.torpedoCharges += 1;
+      }
+    } else {
+      ship.torpedoRegenTimer = 0;
+    }
+
+    const inp = ship.isBot ? computeBotInput(world, ship, DT, rng) : playerInput;
+
+    // Turning
+    let turnCmd = inp.turn;
+    if (!ship.isBot && inp.mouseSteer) {
+      const targetAng = Math.atan2(inp.aimY - ship.y, inp.aimX - ship.x);
+      turnCmd = clamp(angleDiff(ship.angle, targetAng) * 2.2, -1, 1);
+    }
+
+    const slowMult = ship.slowTimer > 0 ? 0.55 : 1;
+    const smokeBoost = ship.stealthTimer > 0 ? 1.42 : 1;
+    const braceBoost = ship.braceTimer > 0 ? 1.15 : 1;
+    const windMult = windSpeedFactor(ship.angle, world.wind);
+    const speedMult = slowMult * smokeBoost * braceBoost * windMult;
+
+    const targetAngVel = turnCmd * stats.turnRate * (ship.slowTimer > 0 ? 0.72 : 1);
+    ship.angVel += (targetAngVel - ship.angVel) * Math.min(1, DT * 7.5);
+    ship.angle += ship.angVel * DT;
+
+    // Thrust + Riptide Current physics!
+    const thrust = clamp(inp.thrust, -0.35, 1);
+    const ax = Math.cos(ship.angle) * thrust * stats.accel * speedMult;
+    const ay = Math.sin(ship.angle) * thrust * stats.accel * speedMult;
+    ship.vx += ax * DT;
+    ship.vy += ay * DT;
+
+    const cur = sampleCurrent(world.currents, ship.x, ship.y);
+    ship.inCurrent = cur.inCurrent;
+    if (cur.inCurrent) {
+      // Riding with current gives exhilarating speed boost; fighting it pushes back!
+      ship.vx += cur.vx * 1.45 * DT;
+      ship.vy += cur.vy * 1.45 * DT;
+    }
+
+    // Gentle hull-aligned keel damping (reduces sideways slip while keeping momentum)
+    const fwdX = Math.cos(ship.angle);
+    const fwdY = Math.sin(ship.angle);
+    const sideX = -fwdY;
+    const sideY = fwdX;
+    const fwdSpd = ship.vx * fwdX + ship.vy * fwdY;
+    const sideSpd = ship.vx * sideX + ship.vy * sideY;
+    const dampedSide = sideSpd * Math.exp(-3.4 * DT);
+    const dampedFwd = fwdSpd * Math.exp(-BASE_SHIP.drag * DT);
+    ship.vx = fwdX * dampedFwd + sideX * dampedSide;
+    ship.vy = fwdY * dampedFwd + sideY * dampedSide;
+
+    const maxAllowed = stats.maxSpeed * speedMult + (cur.inCurrent ? cur.strength * 0.78 : 0);
+    const spd = Math.hypot(ship.vx, ship.vy);
+    if (spd > maxAllowed) {
+      ship.vx = (ship.vx / spd) * maxAllowed;
+      ship.vy = (ship.vy / spd) * maxAllowed;
+    }
+
+    ship.x = wrapCoord(ship.x + ship.vx * DT, WORLD_SIZE);
+    ship.y = wrapCoord(ship.y + ship.vy * DT, WORLD_SIZE);
+
+    // Visual billow, heel & swell bob
+    const desiredFill = clamp(0.26 + (spd / Math.max(1, stats.maxSpeed)) * 0.74, 0.2, 1);
+    ship.sailFill += (desiredFill - ship.sailFill) * Math.min(1, DT * 5);
+    const targetHeel = clamp(ship.angVel * 0.32, -0.75, 0.75);
+    ship.heel += (targetHeel - ship.heel) * Math.min(1, DT * 5.5);
+
+    // Low-hull fire & trailing smoke!
+    const hpRatio = ship.hull / Math.max(1, ship.maxHull);
+    if (hpRatio < 0.45 && !ship.isEventGalleon) {
+      ship.fireEmitTimer -= DT;
+      if (ship.fireEmitTimer <= 0) {
+        ship.fireEmitTimer = 0.16 + hpRatio * 0.25;
+        const fx = ship.x + rng.range(-ship.radius * 0.35, ship.radius * 0.35);
+        const fy = ship.y + rng.range(-ship.radius * 0.35, ship.radius * 0.35);
+        spawnParticle(world, 'smoke', fx, fy, rng.range(-10, 10), rng.range(-10, 10), rng.range(7, 13), 0.9, 0);
+        spawnParticle(world, 'ember', fx, fy, rng.range(-22, 22), rng.range(-22, 22), rng.range(2.5, 4.5), 0.55, 0);
+      }
+    }
+
+    // Island collisions (slide smoothly along shore)
+    for (const isl of world.islands) {
+      const dx = wrapDelta(ship.x - isl.x, WORLD_SIZE);
+      const dy = wrapDelta(ship.y - isl.y, WORLD_SIZE);
+      const d = Math.hypot(dx, dy);
+      const minD = isl.radius + ship.radius * 0.85;
+      if (d < minD && d > 0.01) {
+        const nx = dx / d;
+        const ny = dy / d;
+        ship.x = wrapCoord(isl.x + nx * minD, WORLD_SIZE);
+        ship.y = wrapCoord(isl.y + ny * minD, WORLD_SIZE);
+        const vn = ship.vx * nx + ship.vy * ny;
+        if (vn < 0) {
+          ship.vx -= nx * vn * 1.18;
+          ship.vy -= ny * vn * 1.18;
+        }
+      }
+    }
+
+    // Ability activation
+    if (inp.useAbility) {
+      triggerAbility(world, ship, rng);
+    }
+
+    // Broadside hold-to-charge & fire (port)
+    if (inp.holdPort && ship.portReload <= 0) {
+      ship.portCharge = Math.min(1, ship.portCharge + DT / CHARGE_TIME);
+    } else if (ship.portCharge > 0) {
+      const ch = ship.portCharge;
+      ship.portCharge = 0;
+      fireBroadside(world, ship, 'port', ch, rng);
+    } else if (inp.firePort) {
+      fireBroadside(world, ship, 'port', 0, rng);
+    }
+
+    // Broadside hold-to-charge & fire (starboard)
+    if (inp.holdStarboard && ship.starReload <= 0) {
+      ship.starCharge = Math.min(1, ship.starCharge + DT / CHARGE_TIME);
+    } else if (ship.starCharge > 0) {
+      const ch = ship.starCharge;
+      ship.starCharge = 0;
+      fireBroadside(world, ship, 'starboard', ch, rng);
+    } else if (inp.fireStarboard) {
+      fireBroadside(world, ship, 'starboard', 0, rng);
+    }
+
+    // Torpedoes
+    if (inp.fireTorpedo) fireTorpedo(world, ship);
+  }
+
+  // Ship-to-ship separation & bow RAMMING!
+  for (let i = 0; i < world.ships.length; i++) {
+    const a = world.ships[i]!;
+    if (!a.alive || a.sinking > 0) continue;
+    for (let j = i + 1; j < world.ships.length; j++) {
+      const b = world.ships[j]!;
+      if (!b.alive || b.sinking > 0) continue;
+      const dx = wrapDelta(b.x - a.x, WORLD_SIZE);
+      const dy = wrapDelta(b.y - a.y, WORLD_SIZE);
+      const d = Math.hypot(dx, dy);
+      const minD = (a.radius + b.radius) * 0.88;
+      if (d < minD && d > 0.01) {
+        const nx = dx / d;
+        const ny = dy / d;
+        const relVx = a.vx - b.vx;
+        const relVy = a.vy - b.vy;
+        const closing = relVx * nx + relVy * ny;
+
+        // Separate hulls
+        const push = (minD - d) * 0.52;
+        a.x = wrapCoord(a.x - nx * push, WORLD_SIZE);
+        a.y = wrapCoord(a.y - ny * push, WORLD_SIZE);
+        b.x = wrapCoord(b.x + nx * push, WORLD_SIZE);
+        b.y = wrapCoord(b.y + ny * push, WORLD_SIZE);
+
+        // Bow Ramming damage check!
+        if (closing > 72) {
+          const hitX = wrapCoord(a.x + nx * a.radius * 0.8, WORLD_SIZE);
+          const hitY = wrapCoord(a.y + ny * a.radius * 0.8, WORLD_SIZE);
+
+          const aBowAlign = Math.cos(a.angle) * nx + Math.sin(a.angle) * ny;
+          const bBowAlign = Math.cos(b.angle) * -nx + Math.sin(b.angle) * -ny;
+
+          if (aBowAlign > 0.52 && a.ramCooldown <= 0) {
+            const stA = computeStats(a);
+            const sizeRatio = clamp(a.radius / Math.max(18, b.radius), 0.6, 1.85);
+            const braceRam = a.braceTimer > 0 ? 1.6 : 1;
+            const dmgToB = closing * 0.16 * sizeRatio * stA.ramDamageMult * braceRam;
+            const selfDmg = closing * 0.065 * (1 / sizeRatio) * stA.ramSelfMult * (a.braceTimer > 0 ? 0.3 : 1);
+            a.ramCooldown = 0.65;
+            damageShip(world, b, dmgToB, a.id, hitX, hitY, rng, { heavy: dmgToB >= 28, isRam: true });
+            if (selfDmg >= 3) damageShip(world, a, selfDmg, b.id, hitX, hitY, rng);
+            // Knockback
+            const kb = 125 * sizeRatio * braceRam;
+            b.vx += nx * kb;
+            b.vy += ny * kb;
+            a.vx -= nx * 55;
+            a.vy -= ny * 55;
+          } else if (bBowAlign > 0.52 && b.ramCooldown <= 0) {
+            const stB = computeStats(b);
+            const sizeRatio = clamp(b.radius / Math.max(18, a.radius), 0.6, 1.85);
+            const braceRam = b.braceTimer > 0 ? 1.6 : 1;
+            const dmgToA = closing * 0.16 * sizeRatio * stB.ramDamageMult * braceRam;
+            const selfDmg = closing * 0.065 * (1 / sizeRatio) * stB.ramSelfMult * (b.braceTimer > 0 ? 0.3 : 1);
+            b.ramCooldown = 0.65;
+            damageShip(world, a, dmgToA, b.id, hitX, hitY, rng, { heavy: dmgToA >= 28, isRam: true });
+            if (selfDmg >= 3) damageShip(world, b, selfDmg, a.id, hitX, hitY, rng);
+            const kb = 125 * sizeRatio * braceRam;
+            a.vx -= nx * kb;
+            a.vy -= ny * kb;
+            b.vx += nx * 55;
+            b.vy += ny * 55;
+          }
         }
       }
     }
   }
 
+  // Step cannonballs
+  for (let i = world.cannonballs.length - 1; i >= 0; i--) {
+    const b = world.cannonballs[i]!;
+    b.x = wrapCoord(b.x + b.vx * DT, WORLD_SIZE);
+    b.y = wrapCoord(b.y + b.vy * DT, WORLD_SIZE);
+    b.vz -= 125 * DT;
+    b.z += b.vz * DT;
+    b.life -= DT;
+
+    let remove = b.life <= 0 || b.z <= 0;
+    if (!remove) {
+      for (const isl of world.islands) {
+        if (Math.hypot(wrapDelta(b.x - isl.x, WORLD_SIZE), wrapDelta(b.y - isl.y, WORLD_SIZE)) < isl.radius * 0.92) {
+          remove = true;
+          spawnParticle(world, 'smoke', b.x, b.y, 0, 0, 10, 0.45, 0);
+          break;
+        }
+      }
+    }
+    if (!remove) {
+      for (const ship of world.ships) {
+        if (ship.id === b.ownerId || !ship.alive || ship.sinking > 0) continue;
+        const d = Math.hypot(wrapDelta(b.x - ship.x, WORLD_SIZE), wrapDelta(b.y - ship.y, WORLD_SIZE));
+        if (d < ship.radius * 0.96) {
+          damageShip(world, ship, b.damage, b.ownerId, b.x, b.y, rng, {
+            heavy: b.charged,
+            chainShot: b.chainShot,
+          });
+          remove = true;
+          break;
+        }
+      }
+    }
+    if (remove) {
+      if (b.life <= 0 || b.z <= 0) {
+        spawnParticle(world, 'splash', b.x, b.y, 0, 0, 11, 0.44, 0);
+        for (let k = 0; k < 3; k++) {
+          const a = rng.range(0, Math.PI * 2);
+          spawnParticle(world, 'droplet', b.x, b.y, Math.cos(a) * 38, Math.sin(a) * 38 - 18, 2.8, 0.36, a);
+        }
+        world.events.push({ type: 'splash', x: b.x, y: b.y });
+      }
+      world.cannonballs.splice(i, 1);
+    }
+  }
+
+  // Step torpedoes (ride riptide currents, blow up on islands, STERN CRIT!)
+  for (let i = world.torpedoes.length - 1; i >= 0; i--) {
+    const t = world.torpedoes[i]!;
+    // Riptide current boosts & gently curves torpedoes!
+    const cur = sampleCurrent(world.currents, t.x, t.y);
+    if (cur.inCurrent) {
+      t.vx += cur.vx * 1.35 * DT;
+      t.vy += cur.vy * 1.35 * DT;
+      t.angle = Math.atan2(t.vy, t.vx);
+    }
+
+    t.x = wrapCoord(t.x + t.vx * DT, WORLD_SIZE);
+    t.y = wrapCoord(t.y + t.vy * DT, WORLD_SIZE);
+    t.life -= DT;
+    t.wakePhase += DT * 16;
+
+    if (world.tick % 2 === 0) {
+      spawnParticle(
+        world,
+        'bubble',
+        t.x - Math.cos(t.angle) * 11,
+        t.y - Math.sin(t.angle) * 11,
+        rng.range(-10, 10),
+        rng.range(-10, 10),
+        rng.range(2.6, 5.2),
+        0.55,
+        0,
+      );
+    }
+
+    let remove = t.life <= 0;
+    if (!remove) {
+      for (const isl of world.islands) {
+        if (Math.hypot(wrapDelta(t.x - isl.x, WORLD_SIZE), wrapDelta(t.y - isl.y, WORLD_SIZE)) < isl.radius * 0.94) {
+          remove = true;
+          spawnParticle(world, 'plume', t.x, t.y, 0, -24, 24, 0.62, 0);
+          spawnParticle(world, 'ring', t.x, t.y, 0, 0, 22, 0.52, 0);
+          world.events.push({ type: 'splash', x: t.x, y: t.y, heavy: true });
+          break;
+        }
+      }
+    }
+    if (!remove) {
+      for (const ship of world.ships) {
+        if (ship.id === t.ownerId || !ship.alive || ship.sinking > 0) continue;
+        const dx = wrapDelta(t.x - ship.x, WORLD_SIZE);
+        const dy = wrapDelta(t.y - ship.y, WORLD_SIZE);
+        if (Math.hypot(dx, dy) < ship.radius * 1.04) {
+          // Check stern hit (rear 95° arc of target ship -> 1.55x STERN CRIT!)
+          const sternDirX = -Math.cos(ship.angle);
+          const sternDirY = -Math.sin(ship.angle);
+          const hitDist = Math.hypot(dx, dy) || 1;
+          const sternDot = (dx / hitDist) * sternDirX + (dy / hitDist) * sternDirY;
+          const isSternCrit = sternDot > 0.45;
+          const finalDmg = isSternCrit ? t.damage * 1.55 : t.damage;
+
+          damageShip(world, ship, finalDmg, t.ownerId, t.x, t.y, rng, {
+            heavy: true,
+            sternCrit: isSternCrit,
+          });
+          if (isSternCrit && t.ownerId === world.playerId) {
+            pushCallout(world, 'STERN TORPEDO CRIT!', `-${Math.round(finalDmg)} HULL`, 'mustard', 1.8);
+          }
+          remove = true;
+          break;
+        }
+      }
+    }
+    if (remove) world.torpedoes.splice(i, 1);
+  }
+
+  // Step loot pickups (4 distinct kinds!)
+  for (const item of world.loot) {
+    if (!item.alive) continue;
+    item.bob += DT * 2.5;
+    for (const ship of world.ships) {
+      if (!ship.alive || ship.sinking > 0 || ship.isEventGalleon) continue;
+      const d = Math.hypot(wrapDelta(item.x - ship.x, WORLD_SIZE), wrapDelta(item.y - ship.y, WORLD_SIZE));
+      if (d < ship.radius + 22) {
+        item.alive = false;
+        ship.lootCollected += item.value;
+        if (!ship.isBot) world.stats.lootCollected += 1;
+
+        let popLabel = `+${item.value}`;
+        if (item.kind === 'gold') {
+          awardScore(world, ship, item.value, rng);
+          popLabel = `+${item.value} GOLD`;
+        } else if (item.kind === 'repair') {
+          const heal = Math.round(ship.maxHull * 0.34);
+          ship.hull = Math.min(ship.maxHull, ship.hull + heal);
+          awardScore(world, ship, item.value, rng);
+          popLabel = `+${heal} HULL`;
+        } else if (item.kind === 'powder') {
+          ship.powderTimer = Math.max(ship.powderTimer, 10.5);
+          awardScore(world, ship, item.value, rng);
+          popLabel = 'POWDER +30%';
+        } else if (item.kind === 'torpedo') {
+          ship.torpedoCharges = Math.min(ship.torpedoMaxCharges, ship.torpedoCharges + 2);
+          awardScore(world, ship, item.value, rng);
+          popLabel = '+2 TORPEDOES';
+        }
+
+        spawnParticle(world, 'ring', item.x, item.y, 0, 0, 18, 0.42, 0);
+        for (let k = 0; k < 5; k++) {
+          const a = (k / 5) * Math.PI * 2 + rng.range(-0.2, 0.2);
+          spawnParticle(world, 'spark', item.x, item.y, Math.cos(a) * 58, Math.sin(a) * 58, 4.5, 0.35, a);
+        }
+        world.events.push({
+          type: 'loot',
+          x: item.x,
+          y: item.y,
+          shipId: ship.id,
+          value: item.value,
+          label: popLabel,
+        });
+        break;
+      }
+    }
+  }
+
+  // Replenish world loot
+  const aliveLoot = world.loot.filter((l) => l.alive);
+  while (aliveLoot.length < LOOT_TARGET) {
+    const spot = findSafeSpot(world.islands, rng, 55);
+    const l = makeLoot(world.nextId++, spot.x, spot.y, rng);
+    aliveLoot.push(l);
+  }
+  world.loot = aliveLoot;
+
+  // Respawn dead bots
+  for (let i = world.ships.length - 1; i >= 0; i--) {
+    const s = world.ships[i]!;
+    if (s.isBot && !s.alive && s.sinking >= 1) {
+      world.ships.splice(i, 1);
+    }
+  }
+  const activeNormalBots = world.ships.filter((s) => s.isBot && !s.isEventGalleon).length;
+  for (let i = activeNormalBots; i < BOT_COUNT; i++) {
+    const spot = findSafeSpot(world.islands, rng, 95);
+    const pers = PERSONALITIES[Math.floor(rng.next() * PERSONALITIES.length)]!;
+    world.ships.push(makeShip(world.nextId++, makeBotName(rng), true, spot.x, spot.y, rng, pers));
+  }
+
+  // Update #1 Bounty leader
+  updateBountyLeader(world);
+
+  // Step particles (smoke & embers drift with the wind!)
+  const windDriftX = Math.cos(world.wind.angle) * 34;
+  const windDriftY = Math.sin(world.wind.angle) * 34;
+  for (let i = world.particles.length - 1; i >= 0; i--) {
+    const p = world.particles[i]!;
+    if (p.kind === 'smoke' || p.kind === 'ember') {
+      p.vx += (windDriftX - p.vx) * DT * 1.4;
+      p.vy += (windDriftY - p.vy) * DT * 1.4;
+    } else if (p.kind === 'droplet') {
+      p.vy += 95 * DT;
+    }
+    p.x = wrapCoord(p.x + p.vx * DT, WORLD_SIZE);
+    p.y = wrapCoord(p.y + p.vy * DT, WORLD_SIZE);
+    p.vx *= 0.96;
+    p.vy *= 0.96;
+    p.life -= DT;
+    if (p.life <= 0) world.particles.splice(i, 1);
+  }
 }

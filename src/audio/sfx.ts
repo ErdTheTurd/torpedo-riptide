@@ -38,15 +38,19 @@ export class Sfx {
   handleEvents(events: SimEvent[]): void {
     if (!this.unlocked || this.muted) return;
     for (const e of events) {
-      if (e.type === 'cannon_fire') this.boom(0.7);
+      if (e.type === 'cannon_fire') this.boom(e.heavy ? 0.95 : 0.7);
       else if (e.type === 'torpedo_fire') this.whoosh();
       else if (e.type === 'splash') this.splash();
-      else if (e.type === 'hit') this.crack();
+      else if (e.type === 'hit') this.crack(e.heavy ? 1.3 : 1);
+      else if (e.type === 'ram') {
+        this.boom(0.85);
+        this.crack(1.4);
+      } else if (e.type === 'ability') this.abilityCue();
+      else if (e.type === 'event_start' || e.type === 'bounty') this.horn();
       else if (e.type === 'sink') {
         this.boom(1);
         this.creak();
-      }
-      else if (e.type === 'loot') this.pickup();
+      } else if (e.type === 'loot') this.pickup();
     }
   }
 
@@ -103,9 +107,18 @@ export class Sfx {
     this.tone(420, 0.1, 'triangle', 0.06, 120);
   }
 
-  crack(): void {
-    this.noise(0.08, 0.18);
-    this.tone(220, 0.08, 'square', 0.08, 80);
+  crack(scale = 1): void {
+    this.noise(0.08 * scale, Math.min(0.28, 0.18 * scale));
+    this.tone(220, 0.09 * scale, 'square', 0.08 * scale, 75);
+  }
+
+  abilityCue(): void {
+    this.tone(320, 0.18, 'triangle', 0.12, 540);
+  }
+
+  horn(): void {
+    this.tone(165, 0.45, 'sawtooth', 0.09, 158);
+    this.tone(247, 0.45, 'triangle', 0.08, 240);
   }
 
   whoosh(): void {
