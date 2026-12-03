@@ -262,11 +262,7 @@ async function main() {
     console.log('rates', rates);
 
     // --- Host handoff: close host tab ---
-    const oldHostSid = await hostClient.page.evaluate(() => {
-      // mark leave-on-hide then close
-      window.__TR_LEAVE_ON_HIDE__ = true;
-      return window.__TR.online();
-    });
+    const oldHostSid = await hostClient.page.evaluate(() => window.__TR.online());
     await hostClient.context.close();
 
     const survivors = [a, b, c].filter((cl) => cl !== hostClient);

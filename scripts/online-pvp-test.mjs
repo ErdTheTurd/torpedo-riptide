@@ -109,18 +109,21 @@ async function main() {
     await b.page.waitForFunction(() => window.__TR.online()?.phase === 'playing', null, { timeout: 12000 });
 
     report.room = await a.page.evaluate(() => window.__TR.online()?.room);
+    const humansSeenAt = Date.now();
+    await a.page
+      .waitForFunction(() => window.__TR.world()?.ships.filter((s) => !s.isBot && s.alive).length >= 2, null, { timeout: 8000 })
+      .catch(() => {});
+    report.humansSyncMs = Date.now() - humansSeenAt;
 
     // Spawn distance between humans
     report.spawnDist = await a.page.evaluate(() => {
       const w = window.__TR.world();
+      const wd = (d) => ((((d + 1700) % 3400) + 3400) % 3400) - 1700;
       const humans = w.ships.filter((s) => !s.isBot && s.alive);
       if (humans.length < 2) return { ok: false, count: humans.length };
       const a = humans[0];
       const b = humans[1];
-      const dx = a.x - b.x;
-      const dy = a.y - b.y;
-      // wrap-ish approx for test world
-      const dist = Math.hypot(dx, dy);
+      const dist = Math.hypot(wd(a.x - b.x), wd(a.y - b.y));
       return {
         ok: dist < 450,
         dist: Math.round(dist),
@@ -130,22 +133,33 @@ async function main() {
     });
     if (!report.spawnDist.ok) report.issues.push(`spawn too far: ${report.spawnDist.dist}`);
 
+    for (const page of [a.page, b.page]) {
+      await page
+        .waitForFunction(() => {
+          const w = window.__TR.world();
+          const me = w?.ships.find((s) => s.id === w.playerId);
+          return !!me && w.ships.some((s) => !s.isBot && s.id !== w.playerId && s.alive);
+        }, null, { timeout: 8000 })
+        .catch(() => {});
+    }
     // Ensure both see each other (force near if needed for combat, but record natural visibility first)
     const visibility = await Promise.all([
       a.page.evaluate(() => {
         const w = window.__TR.world();
+        const wd = (d) => ((((d + 1700) % 3400) + 3400) % 3400) - 1700;
         const me = w.ships.find((s) => s.id === w.playerId);
         const other = w.ships.find((s) => !s.isBot && s.id !== w.playerId && s.alive);
         if (!me || !other) return { ok: false };
-        const dist = Math.hypot(me.x - other.x, me.y - other.y);
+        const dist = Math.hypot(wd(me.x - other.x), wd(me.y - other.y));
         return { ok: dist < 900, dist: Math.round(dist), other: other.name, otherId: other.id };
       }),
       b.page.evaluate(() => {
         const w = window.__TR.world();
+        const wd = (d) => ((((d + 1700) % 3400) + 3400) % 3400) - 1700;
         const me = w.ships.find((s) => s.id === w.playerId);
         const other = w.ships.find((s) => !s.isBot && s.id !== w.playerId && s.alive);
         if (!me || !other) return { ok: false };
-        const dist = Math.hypot(me.x - other.x, me.y - other.y);
+        const dist = Math.hypot(wd(me.x - other.x), wd(me.y - other.y));
         return { ok: dist < 900, dist: Math.round(dist), other: other.name, otherId: other.id };
       }),
     ]);
@@ -161,6 +175,7 @@ async function main() {
 
     const setup = await attacker.page.evaluate(() => {
       const w = window.__TR.world();
+      const wd = (d) => ((((d + 1700) % 3400) + 3400) % 3400) - 1700;
       const me = w.ships.find((s) => s.id === w.playerId);
       const foe = w.ships.find((s) => !s.isBot && s.id !== w.playerId && s.alive);
       if (!me || !foe) return { ok: false };
@@ -195,6 +210,7 @@ async function main() {
     for (let i = 0; i < 35; i++) {
       await attacker.page.evaluate(() => {
         const w = window.__TR.world();
+        const wd = (d) => ((((d + 1700) % 3400) + 3400) % 3400) - 1700;
         const me = w.ships.find((s) => s.id === w.playerId);
         if (me) {
           me.portReload = 0;
@@ -212,6 +228,7 @@ async function main() {
       await attacker.page.evaluate(() => window.__TR.inject({ firePort: false, fireTorpedo: false }));
       const snap = await attacker.page.evaluate((fid) => {
         const w = window.__TR.world();
+        const wd = (d) => ((((d + 1700) % 3400) + 3400) % 3400) - 1700;
         const me = w.ships.find((s) => s.id === w.playerId);
         const foe = w.ships.find((s) => s.id === fid);
         return {
@@ -234,6 +251,7 @@ async function main() {
     await sleep(350);
     const defView = await defender.page.evaluate(() => {
       const w = window.__TR.world();
+      const wd = (d) => ((((d + 1700) % 3400) + 3400) % 3400) - 1700;
       const me = w.ships.find((s) => s.id === w.playerId);
       return me ? { alive: me.alive, hull: me.hull, sinking: me.sinking } : null;
     });
