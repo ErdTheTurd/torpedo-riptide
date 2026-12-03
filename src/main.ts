@@ -12,6 +12,7 @@ import type { InputState, ShipPath, WorldState } from './game/types';
 import { emptyInput } from './game/types';
 import { Sfx } from './audio/sfx';
 import { InputManager } from './input/inputManager';
+import { NET } from './net/config';
 import { OnlineGame } from './net/onlineGame';
 import type { QualitySetting } from './render/quality';
 import { Renderer } from './render/renderer';
@@ -190,6 +191,11 @@ async function beginOnline(name: string): Promise<void> {
       setTouchVisible(showTouch);
       last = performance.now();
     },
+    onLost: () => {
+      if (online !== game) return;
+      hud.showToast('Lost the online room. Back to the title screen.');
+      void cancelOnlineToTitle();
+    },
     onToast: (msg) => hud.showToast(msg),
   });
   online = game;
@@ -337,13 +343,64 @@ window.addEventListener('beforeunload', () => {
   if (playing && world && !runCashedOut) bankRunCoins();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && online) {
-    // Leave cleanly when the tab hides so presence drops for host handoff tests.
-    if ((globalThis as { __TR_LEAVE_ON_HIDE__?: boolean }).__TR_LEAVE_ON_HIDE__) {
-      void online.stop();
-    }
-  }
+  online?.setHidden(document.visibilityState === 'hidden');
 });
+
+/** Hidden tabs stop getting rAF. Online play keeps stepping on this timer instead (clamped to ~1 Hz by browsers). */
+let onlinePumpAt = 0;
+function onlineDt(now: number): number {
+  const dt = onlinePumpAt ? Math.min(NET.maxCatchUpSec, (now - onlinePumpAt) / 1000) : 0;
+  onlinePumpAt = now;
+  return dt;
+}
+
+function onlineFrame(now: number, render: boolean): void {
+  const game = online;
+  if (!game) return;
+  const dt = onlineDt(now);
+  const sample = () => {
+    latestInput = input.sample();
+    return latestInput;
+  };
+  // Online world keeps ticking while Pause overlay is open.
+  const next = game.tick(dt, sample, false);
+  if (next) {
+    world = next;
+    if (game.phase === 'playing' || game.phase === 'dead') {
+      if (render) {
+        renderer.ingestStepEvents(world);
+        sfx.handleEvents(world.events);
+        renderer.render(world, dt, true);
+        hud.render(world, renderer.fps, dt, renderer.quality.effective);
+        hud.setOnlineTag(game.playerCount);
+      }
+    } else if (render) {
+      accum += dt;
+      if (accum > DT * 2) {
+        stepSim(ambience, emptyInput());
+        accum = 0;
+      }
+      renderer.render(ambience, dt, false);
+    }
+    if (game.phase === 'dead' || (world.gameOver && game.phase === 'playing')) {
+      deathDelay += dt;
+      if (deathDelay > 1.65) void endRun();
+    }
+  } else if (render && (game.phase === 'lobby' || game.phase === 'finding')) {
+    accum += dt;
+    if (accum > DT * 2) {
+      stepSim(ambience, emptyInput());
+      accum = 0;
+    }
+    renderer.render(ambience, dt, false);
+  }
+}
+
+window.setInterval(() => {
+  if (document.hidden && online && (onlineActive || online.phase === 'lobby' || online.phase === 'finding')) {
+    onlineFrame(performance.now(), false);
+  }
+}, 200);
 
 function firstGesture(): void {
   void sfx.unlock();
@@ -364,41 +421,7 @@ function frame(now: number): void {
   last = now;
 
   if (online && (onlineActive || online.phase === 'lobby' || online.phase === 'finding')) {
-    const sample = () => {
-      latestInput = input.sample();
-      return latestInput;
-    };
-    // Online world keeps ticking while Pause overlay is open.
-    const next = online.tick(rawDt, sample, false);
-    if (next) {
-      world = next;
-      if (online.phase === 'playing' || online.phase === 'dead') {
-        renderer.ingestStepEvents(world);
-        sfx.handleEvents(world.events);
-        renderer.render(world, rawDt, true);
-        hud.render(world, renderer.fps, rawDt, renderer.quality.effective);
-        hud.setOnlineTag(online.playerCount);
-      } else {
-        // Lobby: ambient backdrop
-        accum += rawDt;
-        if (accum > DT * 2) {
-          stepSim(ambience, emptyInput());
-          accum = 0;
-        }
-        renderer.render(ambience, rawDt, false);
-      }
-      if (online.phase === 'dead' || (world.gameOver && online.phase === 'playing')) {
-        deathDelay += rawDt;
-        if (deathDelay > 1.65) void endRun();
-      }
-    } else if (online.phase === 'lobby' || online.phase === 'finding') {
-      accum += rawDt;
-      if (accum > DT * 2) {
-        stepSim(ambience, emptyInput());
-        accum = 0;
-      }
-      renderer.render(ambience, rawDt, false);
-    }
+    onlineFrame(now, true);
   } else if (playing && world) {
     if (!paused) {
       accum += rawDt;
@@ -468,7 +491,6 @@ declare global {
       version: string;
     };
     __TR_ROOM_START__?: number;
-    __TR_LEAVE_ON_HIDE__?: boolean;
     __TR_FORCE_JOIN_FAIL__?: boolean;
   }
 }

@@ -37,8 +37,14 @@ export const NET = {
   /** Input resend while steering/firing changes; heartbeat while idle. */
   inputMinIntervalMs: 66,
   inputHeartbeatMs: 250,
-  /** Host drops a remote input that has not been refreshed for this long. */
-  inputStaleMs: 1500,
+  /** A remote input older than this is treated as idle, not as a departure. */
+  inputStaleMs: 5000,
+  /** Hidden tab: after this long, the peer advertises hidden so a visible peer can take host. */
+  hiddenHandoffMs: 5000,
+  /** Hidden tab: after this long, leave the room and rejoin the same room when visible. */
+  hiddenGraceMs: 30_000,
+  /** Largest simulation catch-up per pump call (background timers run at ~1 Hz). */
+  maxCatchUpSec: 1.5,
   /** Far-ship arrow beacons on every Nth snapshot. */
   beaconEvery: 4,
   /** Interest radius around each human for projectiles and loot. */

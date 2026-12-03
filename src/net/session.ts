@@ -48,7 +48,14 @@ export interface SessionCallbacks {
   onPresence(update: PresenceUpdate): void;
   onLobby(msg: LobbyMsg): void;
   onStartRequest(fromSid: string): void;
+  /** Re-tracked after the channel came back; the caller resends its loadout and asks for a full sync. */
+  onRejoined?(): void;
+  /** Could not get back into the room after repeated attempts. */
+  onRoomLost?(): void;
 }
+
+const REJOIN_MAX_ATTEMPTS = 8;
+const REJOIN_MAX_DELAY_MS = 8000;
 
 const ACTION_QUEUE_CAP = 12;
 const EVENT_QUEUE_CAP = 96;
@@ -67,12 +74,45 @@ function clamp1(v: number): number {
   return Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
 }
 
+/** Visible peers win host election over tabs that have been hidden past the handoff delay. */
 function electHost(present: ReadonlyMap<string, PresenceMeta>): string {
   let best: PresenceMeta | null = null;
   for (const m of present.values()) {
-    if (!best || m.joinedAt < best.joinedAt || (m.joinedAt === best.joinedAt && m.sid < best.sid)) best = m;
+    if (!best || hostRankLess(hostRank(m), hostRank(best))) best = m;
   }
   return best?.sid ?? '';
+}
+
+function hostRank(m: PresenceMeta): [number, number, string] {
+  return [m.hid ? 1 : 0, m.joinedAt, m.sid];
+}
+
+function hostRankLess(a: [number, number, string], b: [number, number, string]): boolean {
+  if (a[0] !== b[0]) return a[0] < b[0];
+  if (a[1] !== b[1]) return a[1] < b[1];
+  return a[2] < b[2];
+}
+
+/** Preferred room first (same room after a rejoin), then the normal scan order. */
+function roomOrder(start: number, prefer: number): number[] {
+  const order: number[] = [];
+  if (prefer >= 1 && prefer <= ROOM_POOL_SIZE) order.push(prefer);
+  for (let i = start; i <= ROOM_POOL_SIZE; i++) if (!order.includes(i)) order.push(i);
+  return order;
+}
+
+/** Shape-check a snapshot before any mirror state changes. */
+function snapshotIsValid(msg: SnapshotMsg): boolean {
+  if (!msg || typeof msg.t !== 'number' || typeof msg.h !== 'string') return false;
+  if (!Array.isArray(msg.sh) || !Array.isArray(msg.r)) return false;
+  if (!msg.sh.every((s) => Array.isArray(s) && s.length >= 16 && typeof s[0] === 'number')) return false;
+  if (!msg.r.every((r) => Array.isArray(r) && typeof r[0] === 'number')) return false;
+  if (!Array.isArray(msg.wind) || msg.wind.length < 2) return false;
+  for (const key of ['cb', 'tp', 'lo', 'sm', 'ev'] as const) {
+    if (msg[key] !== undefined && !Array.isArray(msg[key])) return false;
+  }
+  if (msg.full && (!Array.isArray(msg.full.islands) || !Array.isArray(msg.full.currents) || !Array.isArray(msg.full.loot))) return false;
+  return true;
 }
 
 let client: SupabaseClient | null = null;
@@ -136,6 +176,16 @@ export class OnlineSession {
   private hostSidValue = '';
   private readonly callbacks: SessionCallbacks;
   private name = '';
+  /** Intends to be in a room: set after a successful join, cleared by leave(). */
+  private wantRoom = false;
+  /** Bumped by leave() so an in-flight join cancels instead of attaching a dead channel. */
+  private generation = 0;
+  /** Left the room on purpose during a long background stay; resume() brings it back. */
+  private suspended = false;
+  private advertisedHidden = false;
+  private rejoinTimer = 0;
+  private rejoinAttempts = 0;
+  private joining = false;
 
   private remoteInput = new Map<string, RemoteInput>();
   private actionQueue = new Map<string, ActionKind[]>();
@@ -185,46 +235,98 @@ export class OnlineSession {
     return Math.max(0, this.startsAt - now);
   }
 
-  /** Probes rooms in order and joins the first one with space. */
-  async join(name: string): Promise<void> {
+  /** Probes rooms in order and joins the first one with space. `prefer` is tried first on a rejoin. */
+  async join(name: string, prefer = 0): Promise<void> {
     if ((globalThis as { __TR_FORCE_JOIN_FAIL__?: boolean }).__TR_FORCE_JOIN_FAIL__) {
       throw new Error('Forced join failure');
     }
     this.name = name;
+    const generation = this.generation;
     const deadline = Date.now() + JOIN_TIMEOUT_MS;
     const startRaw = (globalThis as { __TR_ROOM_START__?: number }).__TR_ROOM_START__;
     const start = Math.max(1, Math.min(ROOM_POOL_SIZE, Number(startRaw) || 1));
-    for (let index = start; index <= ROOM_POOL_SIZE; index++) {
+    for (const index of roomOrder(start, prefer)) {
       if (Date.now() > deadline) break;
       const ch = supabase().channel(`${ROOM_CHANNEL_PREFIX}${index}`, {
         config: { broadcast: { self: false, ack: false }, presence: { key: this.sid } },
       });
       const firstSync = this.wire(ch);
-      const subscribed = await subscribeWithin(ch, Math.max(500, deadline - Date.now()));
+      const subscribed = await this.subscribeChannel(ch, Math.max(500, deadline - Date.now()));
       if (!subscribed) {
         await supabase().removeChannel(ch);
         throw new Error('Realtime subscribe failed');
       }
       await Promise.race([firstSync, delay(700)]);
+      if (generation !== this.generation) {
+        await supabase().removeChannel(ch);
+        throw new Error('Online join cancelled');
+      }
       if (Object.keys(ch.presenceState()).length >= ROOM_CAPACITY) {
         await supabase().removeChannel(ch);
         continue;
       }
-      const status = await ch.track({ sid: this.sid, name, joinedAt: this.joinedAt } satisfies PresenceMeta);
-      if (status !== 'ok') {
+      const status = await ch.track(this.selfMeta());
+      if (status !== 'ok' || generation !== this.generation) {
         await supabase().removeChannel(ch);
         throw new Error(`Presence track failed: ${status}`);
       }
       this.channel = ch;
       this.roomIndex = index;
       this.tracked = true;
+      this.wantRoom = true;
+      this.suspended = false;
+      this.rejoinAttempts = 0;
       this.refreshPresence();
       return;
     }
     throw new Error('No room with space');
   }
 
+  /** Background tab past the grace period: give up the seat but keep the room index for resume(). */
+  async suspend(): Promise<void> {
+    if (!this.wantRoom || this.suspended) return;
+    this.suspended = true;
+    window.clearTimeout(this.rejoinTimer);
+    await this.dropChannel();
+  }
+
+  /** Visible again after suspend(), or after a lost channel: back into the same room. */
+  async resume(): Promise<void> {
+    if (!this.wantRoom || this.channel) return;
+    window.clearTimeout(this.rejoinTimer);
+    this.suspended = false;
+    await this.rejoin();
+  }
+
+  /** Advertised after the handoff delay so visible peers can take host while this tab is hidden. */
+  advertiseHidden(hidden: boolean): void {
+    if (this.advertisedHidden === hidden) return;
+    this.advertisedHidden = hidden;
+    if (this.channel && this.tracked) void this.channel.track(this.selfMeta());
+  }
+
+  get isSuspended(): boolean {
+    return this.suspended;
+  }
+
+  get isConnected(): boolean {
+    return !!this.channel && this.tracked;
+  }
+
   async leave(): Promise<void> {
+    this.generation += 1;
+    this.wantRoom = false;
+    this.suspended = false;
+    window.clearTimeout(this.rejoinTimer);
+    this.rejoinAttempts = 0;
+    await this.dropChannel();
+  }
+
+  private selfMeta(): PresenceMeta {
+    return { sid: this.sid, name: this.name, joinedAt: this.joinedAt, hid: this.advertisedHidden };
+  }
+
+  private async dropChannel(): Promise<void> {
     const ch = this.channel;
     this.channel = null;
     this.tracked = false;
@@ -240,6 +342,87 @@ export class OnlineSession {
       }
       await supabase().removeChannel(ch);
     }
+  }
+
+  private async rejoin(): Promise<void> {
+    if (!this.wantRoom || this.channel || this.joining) return;
+    this.joining = true;
+    const generation = this.generation;
+    try {
+      await this.join(this.name, this.roomIndex);
+      if (generation === this.generation) this.callbacks.onRejoined?.();
+    } catch {
+      if (generation !== this.generation || !this.wantRoom) return;
+      this.rejoinAttempts += 1;
+      if (this.rejoinAttempts >= REJOIN_MAX_ATTEMPTS) {
+        this.wantRoom = false;
+        this.callbacks.onRoomLost?.();
+        return;
+      }
+      const delayMs = Math.min(REJOIN_MAX_DELAY_MS, 500 * 2 ** this.rejoinAttempts);
+      window.clearTimeout(this.rejoinTimer);
+      this.rejoinTimer = window.setTimeout(() => void this.rejoin(), delayMs);
+    } finally {
+      this.joining = false;
+    }
+  }
+
+  private subscribeChannel(ch: RealtimeChannel, ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(false);
+        }
+      }, ms);
+      ch.subscribe((status) => {
+        if (!settled) {
+          if (status === 'SUBSCRIBED') {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(true);
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(false);
+          }
+          return;
+        }
+        this.onChannelStatus(ch, status);
+      });
+    });
+  }
+
+  /** Realtime re-subscribes the same channel after a socket reconnect; presence must be re-tracked. */
+  private onChannelStatus(ch: RealtimeChannel, status: string): void {
+    if (this.channel !== ch || !this.wantRoom || this.suspended) return;
+    if (status === 'SUBSCRIBED') {
+      void this.retrack(ch);
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+      this.tracked = false;
+      void this.recoverChannel(ch);
+    }
+  }
+
+  private async retrack(ch: RealtimeChannel): Promise<void> {
+    const status = await ch.track(this.selfMeta());
+    if (this.channel !== ch) return;
+    if (status !== 'ok') {
+      void this.recoverChannel(ch);
+      return;
+    }
+    this.tracked = true;
+    this.refreshPresence();
+    this.callbacks.onRejoined?.();
+  }
+
+  private async recoverChannel(ch: RealtimeChannel): Promise<void> {
+    if (this.channel !== ch) return;
+    this.channel = null;
+    this.tracked = false;
+    await supabase().removeChannel(ch);
+    if (this.wantRoom && !this.suspended) void this.rejoin();
   }
 
   private wire(ch: RealtimeChannel): Promise<void> {
@@ -272,9 +455,9 @@ export class OnlineSession {
     const next = new Map<string, PresenceMeta>();
     for (const metas of Object.values(ch.presenceState<PresenceMeta>())) {
       const m = metas[0];
-      if (m?.sid) next.set(m.sid, { sid: m.sid, name: m.name, joinedAt: m.joinedAt });
+      if (m?.sid) next.set(m.sid, { sid: m.sid, name: m.name, joinedAt: m.joinedAt, hid: !!m.hid });
     }
-    if (this.tracked) next.set(this.sid, { sid: this.sid, name: this.name, joinedAt: this.joinedAt });
+    if (this.tracked) next.set(this.sid, this.selfMeta());
     const joined = [...next.keys()].filter((k) => k !== this.sid && !this.present.has(k));
     const left = [...this.present.keys()].filter((k) => !next.has(k));
     const prevHost = this.hostSidValue;
@@ -361,7 +544,7 @@ export class OnlineSession {
   }
 
   private onSnapshot(msg: SnapshotMsg): void {
-    if (!msg || this.isHost || !Array.isArray(msg.sh) || !Array.isArray(msg.r)) return;
+    if (this.isHost || !snapshotIsValid(msg)) return;
     if (this.hostSidValue && msg.h !== this.hostSidValue) return;
     this.stats.snapsRecv += 1;
     if (this.matchPhase !== 'playing') {
@@ -641,21 +824,6 @@ function takeAction(queue: ActionKind[] | undefined, kind: ActionKind): boolean 
   if (i < 0) return false;
   queue.splice(i, 1);
   return true;
-}
-
-function subscribeWithin(ch: RealtimeChannel, ms: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => resolve(false), ms);
-    ch.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        window.clearTimeout(timer);
-        resolve(true);
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-        window.clearTimeout(timer);
-        resolve(false);
-      }
-    });
-  });
 }
 
 function delay(ms: number): Promise<void> {

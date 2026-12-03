@@ -36,6 +36,7 @@ export interface LobbyView {
 }
 
 export interface OnlineHooks {
+  onLost(): void;
   onLobby(view: LobbyView | null): void;
   onPlaying(): void;
   onToast(msg: string): void;
@@ -53,6 +54,7 @@ export class OnlineGame {
   private hooks: OnlineHooks;
   private accum = 0;
   private hostTicks = 0;
+  private hiddenTimers: number[] = [];
   private lastLobbyBroadcastAt = 0;
   private claimApplied = new Set<string>();
   private roomDiff: DifficultyId = 'normal';
@@ -111,6 +113,8 @@ export class OnlineGame {
       onPresence: () => this.handlePresence(),
       onLobby: (msg) => this.handleLobbyMsg(msg),
       onStartRequest: () => this.tryStartMatch(),
+      onRejoined: () => this.handleRejoined(),
+      onRoomLost: () => this.hooks.onLost(),
     });
     this.session = session;
     const claim = this.buildClaim();
@@ -137,6 +141,7 @@ export class OnlineGame {
   }
 
   async stop(): Promise<void> {
+    this.clearHiddenTimers();
     const s = this.session;
     this.session = null;
     this.hosting = false;
@@ -150,7 +155,7 @@ export class OnlineGame {
   /** Sampled each frame while online. Pause must not freeze the online world. */
   tick(dt: number, sampleInput: () => InputState, paused: boolean): WorldState | null {
     const s = this.session;
-    if (!s) return null;
+    if (!s || s.isSuspended) return null;
     if (s.matchPhase === 'lobby') {
       this.tickLobby(s, dt);
       return this.world;
@@ -160,6 +165,32 @@ export class OnlineGame {
       return this.world;
     }
     return this.tickClient(s, dt, sampleInput, paused);
+  }
+
+  /** Tab visibility changed. Hidden: keep the room, hand host to a visible peer after a delay, leave after the grace. */
+  setHidden(hidden: boolean): void {
+    this.clearHiddenTimers();
+    const s = this.session;
+    if (!s) return;
+    if (!hidden) {
+      s.advertiseHidden(false);
+      if (!s.isConnected) void s.resume();
+      return;
+    }
+    this.hiddenTimers.push(window.setTimeout(() => this.session?.advertiseHidden(true), NET.hiddenHandoffMs));
+    this.hiddenTimers.push(window.setTimeout(() => void this.session?.suspend(), NET.hiddenGraceMs));
+  }
+
+  private clearHiddenTimers(): void {
+    for (const t of this.hiddenTimers) window.clearTimeout(t);
+    this.hiddenTimers = [];
+  }
+
+  private handleRejoined(): void {
+    const s = this.session;
+    if (!s) return;
+    s.sendLoadout(this.buildClaim());
+    if (s.isHost && this.world) s.requestFullSync();
   }
 
   /** Bank coins once for death or quit. Uses death stats when sunk, else live world stats. */
@@ -423,18 +454,18 @@ export class OnlineGame {
       const meta = s.presence().get(sid);
       if (meta) this.spawnHuman(world, sid, meta.name);
     }
-    this.accum += dt;
-    let steps = 0;
-    while (this.accum >= DT && steps < 5) {
+    this.accum += Math.min(dt, NET.maxCatchUpSec);
+    let snapshotDue = false;
+    while (this.accum >= DT) {
       const intents = this.hostIntents(s, world, sampleInput, paused);
       stepSim(world, intents);
       this.hostTicks++;
       s.recordEvents(world.events);
-      if (this.hostTicks % NET.ticksPerSnapshot === 0) s.broadcastSnapshot(world, performance.now());
+      if (this.hostTicks % NET.ticksPerSnapshot === 0) snapshotDue = true;
       this.accum -= DT;
-      steps++;
       this.trackLocalDeath(world);
     }
+    if (snapshotDue) s.broadcastSnapshot(world, performance.now());
   }
 
   private hostIntents(

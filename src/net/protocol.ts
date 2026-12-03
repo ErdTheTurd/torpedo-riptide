@@ -148,6 +148,8 @@ export interface PresenceMeta {
   sid: string;
   name: string;
   joinedAt: number;
+  /** Tab has been in the background past the handoff delay; visible peers win host election. */
+  hid?: boolean;
 }
 
 /** First claim per sid wins for the room (kept on every peer for host migration). */
