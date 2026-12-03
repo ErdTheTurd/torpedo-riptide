@@ -1,5 +1,7 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
+import { WORLD_SIZE } from '../game/constants';
 import type { DifficultyId } from '../game/difficulty';
+import { wrapDelta } from '../game/math';
 import type { InputState, WorldState } from '../game/types';
 import { emptyInput } from '../game/types';
 import {
@@ -241,10 +243,18 @@ export class OnlineSession {
   }
 
   private wire(ch: RealtimeChannel): Promise<void> {
-    ch.on('broadcast', { event: 'snap' }, ({ payload }) => this.onSnapshot(payload as SnapshotMsg));
-    ch.on('broadcast', { event: 'in' }, ({ payload }) => this.onInput(payload as InputMsg));
-    ch.on('broadcast', { event: 'act' }, ({ payload }) => this.onAction(payload as ActionMsg));
-    ch.on('broadcast', { event: 'lobby' }, ({ payload }) => this.onLobby(payload as LobbyMsg));
+    ch.on('broadcast', { event: 'snap' }, ({ payload }) => {
+      if (this.channel === ch) this.onSnapshot(payload as SnapshotMsg);
+    });
+    ch.on('broadcast', { event: 'in' }, ({ payload }) => {
+      if (this.channel === ch) this.onInput(payload as InputMsg);
+    });
+    ch.on('broadcast', { event: 'act' }, ({ payload }) => {
+      if (this.channel === ch) this.onAction(payload as ActionMsg);
+    });
+    ch.on('broadcast', { event: 'lobby' }, ({ payload }) => {
+      if (this.channel === ch) this.onLobby(payload as LobbyMsg);
+    });
     let resolveSync: () => void = () => {};
     const firstSync = new Promise<void>((res) => {
       resolveSync = res;
@@ -351,7 +361,7 @@ export class OnlineSession {
   }
 
   private onSnapshot(msg: SnapshotMsg): void {
-    if (!msg || this.isHost) return;
+    if (!msg || this.isHost || !Array.isArray(msg.sh) || !Array.isArray(msg.r)) return;
     if (this.hostSidValue && msg.h !== this.hostSidValue) return;
     this.stats.snapsRecv += 1;
     if (this.matchPhase !== 'playing') {
@@ -562,6 +572,17 @@ export class OnlineSession {
     const nearbyCannons = world.cannonballs.filter((c) => inAnyAoi(c.x, c.y, hubs));
     const nearbyTorps = world.torpedoes.filter((t) => inAnyAoi(t.x, t.y, hubs));
 
+    const liveLootIds = new Set(world.loot.filter((l) => l.alive).map((l) => l.id));
+    const lr: number[] = [];
+    if (!full) {
+      for (const id of [...this.knownLoot]) {
+        if (!liveLootIds.has(id)) {
+          lr.push(id);
+          this.knownLoot.delete(id);
+        }
+      }
+    }
+
     this.snapCount += 1;
     const msg: SnapshotMsg = {
       t: world.tick,
@@ -571,6 +592,7 @@ export class OnlineSession {
       cb: nearbyCannons.map(cannonTuple),
       tp: nearbyTorps.map(torpedoTuple),
       lo: full ? [] : nearbyLoot.filter((l) => !this.knownLoot.has(l.id)).map(lootTuple),
+      lr: lr.length ? lr : undefined,
       sm: world.smokeClouds.map(smokeTuple),
       ev: this.pendingEvents,
       wind: [round2(world.wind.angle), round2(world.wind.strength)],
@@ -587,12 +609,9 @@ export class OnlineSession {
       };
       this.lastFullAt = now;
       this.forceFull = false;
-      this.knownLoot = new Set(world.loot.filter((l) => l.alive).map((l) => l.id));
+      this.knownLoot = liveLootIds;
     } else {
       for (const l of nearbyLoot) this.knownLoot.add(l.id);
-      for (const id of [...this.knownLoot]) {
-        if (!world.loot.some((l) => l.id === id && l.alive)) this.knownLoot.delete(id);
-      }
     }
     this.pendingEvents = [];
     this.stats.snapsSent += 1;
@@ -609,9 +628,8 @@ function humanHubs(world: WorldState): Array<{ x: number; y: number }> {
 function inAnyAoi(x: number, y: number, hubs: Array<{ x: number; y: number }>): boolean {
   const r2 = NET.aoiRadius * NET.aoiRadius;
   for (const h of hubs) {
-    const dx = x - h.x;
-    const dy = y - h.y;
-    // wrap-aware distance is ideal; AOI is large enough that Euclidean is fine for culls
+    const dx = wrapDelta(x - h.x, WORLD_SIZE);
+    const dy = wrapDelta(y - h.y, WORLD_SIZE);
     if (dx * dx + dy * dy <= r2) return true;
   }
   return false;

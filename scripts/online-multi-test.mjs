@@ -270,14 +270,16 @@ async function main() {
     await hostClient.context.close();
 
     const survivors = [a, b, c].filter((cl) => cl !== hostClient);
-    await sleep(2000);
     let newHost = null;
-    for (const cl of survivors) {
-      try {
-        const info = await cl.page.evaluate(() => window.__TR.online());
-        if (info?.host) newHost = { name: cl.name, ...info };
-      } catch {
-        /* closed */
+    for (let attempt = 0; attempt < 20 && !newHost; attempt++) {
+      await sleep(300);
+      for (const cl of survivors) {
+        try {
+          const info = await cl.page.evaluate(() => window.__TR.online());
+          if (info?.host) newHost = { name: cl.name, ...info };
+        } catch {
+          /* closed */
+        }
       }
     }
     report.handoff = { oldHost: oldHostSid, newHost };

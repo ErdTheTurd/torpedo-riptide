@@ -1,4 +1,5 @@
 import { WORLD_SIZE } from '../game/constants';
+import { getDifficulty, type DifficultyId } from '../game/difficulty';
 import { wrapCoord, wrapDelta } from '../game/math';
 import type {
   Cannonball,
@@ -17,6 +18,7 @@ import {
   cosmeticsFromCodes,
   lootKindFromCode,
   pathFromCode,
+  simEventsFromTuples,
   type BeaconTuple,
   type CannonTuple,
   type CurrentTuple,
@@ -141,6 +143,9 @@ export class RemoteMirror {
       for (const l of msg.full.loot) this.loot.set(l[0], toLoot(l));
     }
     for (const l of msg.lo) this.loot.set(l[0], toLoot(l));
+    if (msg.lr) {
+      for (const id of msg.lr) this.loot.delete(id);
+    }
 
     this.roster = new Map();
     for (const r of msg.r) this.roster.set(r[0], toRoster(r));
@@ -279,7 +284,7 @@ export class RemoteMirror {
       shiftTimer: 99,
     };
     world.particles = [];
-    world.events = [];
+    world.events = simEventsFromTuples(this.drainEvents());
     world.gameOver = false;
     const me = ships.find((s) => s.id === mine);
     if (me) {
@@ -295,14 +300,24 @@ export class RemoteMirror {
   }
 
   /** Rebuild a host world from the last snapshot when this client inherits host. */
-  buildHostWorld(seed: number, difficultyLabel: string, difficultyId: string, coinMult: number): WorldState {
+  buildHostWorld(seed: number, difficultyLabel: string, difficultyId: DifficultyId, coinMult: number): WorldState {
     const display = this.buildDisplay(performance.now(), 0, emptyInput());
     const world = display ?? this.ensureBase();
+    const diff = getDifficulty(difficultyId);
     world.seed = seed;
     world.nextId = Math.max(1, ...world.ships.map((s) => s.id), ...world.loot.map((l) => l.id)) + 100;
-    world.runMods.difficultyId = difficultyId;
-    world.runMods.difficultyLabel = difficultyLabel;
+    world.runMods.difficultyId = diff.id;
+    world.runMods.difficultyLabel = difficultyLabel || diff.label;
     world.runMods.coinMult = coinMult;
+    world.runMods.botHullMult = diff.hullMult;
+    world.runMods.botDamageMult = diff.damageMult;
+    world.runMods.botAimMult = diff.aimMult;
+    world.runMods.botReactionMult = diff.reactionMult;
+    world.runMods.botFireChargeMult = diff.fireChargeMult;
+    world.runMods.botAggroMult = diff.aggroMult;
+    world.runMods.botHuntPlayerBias = diff.huntPlayerBias;
+    world.runMods.botPreyGraceMult = diff.preyGraceMult;
+    world.runMods.botCount = diff.botCount;
     world.gameOver = false;
     // Clear ephemeral projectiles; host will re-sim cleanly from ship poses.
     world.cannonballs = [];

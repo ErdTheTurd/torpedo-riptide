@@ -120,6 +120,7 @@ export class OnlineGame {
       session.sendLoadout(claim);
       await this.waitForRoom(session);
     } catch (err) {
+      await session.leave().catch(() => {});
       await this.stop();
       throw err;
     }
@@ -150,7 +151,7 @@ export class OnlineGame {
   tick(dt: number, sampleInput: () => InputState, paused: boolean): WorldState | null {
     const s = this.session;
     if (!s) return null;
-    if (s.matchPhase === 'lobby' || this.phase === 'lobby') {
+    if (s.matchPhase === 'lobby') {
       this.tickLobby(s, dt);
       return this.world;
     }
@@ -229,14 +230,12 @@ export class OnlineGame {
 
   private handleLobbyMsg(msg: LobbyMsg): void {
     if (msg.phase === 'playing') {
-      if (this.phase === 'lobby' || this.phase === 'finding') {
-        this.phase = 'playing';
-        if (!this.hosting) {
-          this.world = null;
-          this.accum = 0;
+      if ((this.phase === 'lobby' || this.phase === 'finding') && !this.hosting) {
+        this.world = null;
+        this.accum = 0;
+        if (this.session?.mirror.localShipId() !== undefined) {
+          this.enterPlaying();
         }
-        this.hooks.onLobby(null);
-        this.enterPlaying();
       }
       return;
     }
@@ -266,6 +265,7 @@ export class OnlineGame {
       if (!this.hosting) this.becomeHost();
       else if (s.matchPhase === 'playing') {
         this.reconcileHumans();
+        s.broadcastLobby();
         if (this.world) {
           s.requestFullSync();
           s.broadcastSnapshot(this.world, performance.now());
@@ -352,7 +352,7 @@ export class OnlineGame {
     unpacked.name = name;
     unpacked.sid = sid;
     addHumanShip(world, unpacked);
-    this.claimApplied.add(sid);
+    if (claim) this.claimApplied.add(sid);
   }
 
   private tryStartMatch(): void {
@@ -472,6 +472,14 @@ export class OnlineGame {
     display.runMods.difficultyId = s.difficultyId;
     display.runMods.difficultyLabel = getDifficulty(s.difficultyId).label;
     display.runMods.coinMult = s.coinMult;
+    const me = display.ships.find((sh) => sh.id === display.playerId);
+    if (me && this.phase !== 'playing' && this.phase !== 'dead' && s.matchPhase === 'playing') {
+      this.enterPlaying();
+    }
+    if (me && (me.alive || me.sinking < 1)) {
+      this.timeAliveAcc += dt;
+    }
+    display.stats.timeAlive = this.timeAliveAcc;
     this.world = display;
     this.trackLocalDeath(display);
     return display;

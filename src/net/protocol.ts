@@ -86,6 +86,8 @@ export interface SnapshotMsg {
   cb: CannonTuple[];
   tp: TorpedoTuple[];
   lo: LootTuple[];
+  /** Loot ids picked up since the previous snapshot. */
+  lr?: number[];
   sm: SmokeTuple[];
   ev: EventTuple[];
   wind: [angle: number, strength: number];
@@ -298,6 +300,37 @@ export function eventTuples(events: SimEvent[]): EventTuple[] {
     } else {
       out.push([kind, q1(e.x), q1(e.y), shipId, attacker]);
     }
+  }
+  return out;
+}
+
+const EVENT_TYPES: SimEvent['type'][] = [
+  'cannon_fire',
+  'torpedo_fire',
+  'hit',
+  'splash',
+  'loot',
+  'sink',
+  'upgrade',
+  'ability',
+  'ram',
+  'event_start',
+  'bounty',
+];
+
+export function simEventsFromTuples(tuples: EventTuple[]): SimEvent[] {
+  const out: SimEvent[] = [];
+  for (const t of tuples) {
+    const type = EVENT_TYPES[t[0] | 0];
+    if (!type) continue;
+    out.push({
+      type,
+      x: t[1],
+      y: t[2],
+      shipId: t[3] || undefined,
+      attackerId: t[4] || undefined,
+      value: t[5],
+    });
   }
   return out;
 }

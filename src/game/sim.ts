@@ -953,10 +953,11 @@ function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null,
     heavy: wasBounty || isGalleon,
   });
 
-  const livesLeft = ship.id === world.playerId ? world.runMods.extraLives : (ship.extraLives ?? 0);
+  const useShipLives = !!world.online || ship.id !== world.playerId;
+  const livesLeft = useShipLives ? (ship.extraLives ?? 0) : world.runMods.extraLives;
   if (!ship.isBot && livesLeft > 0) {
-    if (ship.id === world.playerId) world.runMods.extraLives -= 1;
-    else ship.extraLives = Math.max(0, (ship.extraLives ?? 0) - 1);
+    if (useShipLives) ship.extraLives = Math.max(0, (ship.extraLives ?? 0) - 1);
+    else world.runMods.extraLives -= 1;
     ship.alive = true;
     ship.sinking = 0;
     ship.hull = Math.max(40, Math.round(ship.maxHull * 0.5));

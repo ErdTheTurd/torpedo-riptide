@@ -197,6 +197,7 @@ async function beginOnline(name: string): Promise<void> {
   try {
     await game.start(name);
   } catch {
+    if (online !== game) return;
     online = null;
     onlineActive = false;
     hud.showToast('Online play is unavailable. Playing offline.');
