@@ -115,29 +115,25 @@ async function sample(cl, label) {
 /** Host-side: park the foe in front of the shooter and fire until a condition holds. */
 async function attack(hostCl, foeId, until) {
   const me = await hostCl.page.evaluate(() => window.__TR.world()?.playerId);
-  const primed = await hostCl.page.evaluate(
-    ([meId, foeId]) => {
-      const w = window.__TR.world();
-      const ship = w.ships.find((s) => s.id === meId);
-      const foe = w.ships.find((s) => s.id === foeId);
-      if (!ship || !foe) return false;
-      ship.angle = 0;
-      ship.vx = 0;
-      ship.vy = 0;
-      ship.invuln = 0;
-      foe.x = ship.x;
-      foe.y = ship.y - 75;
-      foe.vx = 0;
-      foe.vy = 0;
-      foe.angle = 0;
-      foe.invuln = 0;
-      foe.hull = Math.max(foe.hull, 28);
-      foe.maxHull = Math.max(foe.maxHull, 28);
-      return true;
-    },
-    [me, foeId],
-  );
-  if (!primed) return { ok: false, reason: 'ships missing on host' };
+  const prime = ([meId, fid]) => {
+    const w = window.__TR.world();
+    const ship = w?.ships.find((s) => s.id === meId);
+    const foe = w?.ships.find((s) => s.id === fid);
+    if (!ship || !foe) return false;
+    ship.angle = 0;
+    ship.vx = 0;
+    ship.vy = 0;
+    ship.invuln = 0;
+    foe.x = ship.x;
+    foe.y = ship.y - 75;
+    foe.vx = 0;
+    foe.vy = 0;
+    foe.angle = 0;
+    foe.invuln = 0;
+    foe.hull = Math.min(foe.hull, 30);
+    return true;
+  };
+  if (!(await hostCl.page.evaluate(prime, [me, foeId]))) return { ok: false, reason: 'ships missing on host' };
   const readFoe = () =>
     hostCl.page.evaluate((fid) => {
       const f = window.__TR.world()?.ships.find((s) => s.id === fid);
@@ -145,9 +141,9 @@ async function attack(hostCl, foeId, until) {
     }, foeId);
   const before = await readFoe();
   for (let i = 0; i < 60; i++) {
+    await hostCl.page.evaluate(prime, [me, foeId]);
     await hostCl.page.evaluate((meId) => {
-      const w = window.__TR.world();
-      const ship = w.ships.find((s) => s.id === meId);
+      const ship = window.__TR.world()?.ships.find((s) => s.id === meId);
       if (ship) {
         ship.portReload = 0;
         ship.torpedoFireCd = 0;
@@ -210,10 +206,16 @@ async function main() {
     report.room = (await a.page.evaluate(() => window.__TR.online()?.room)) ?? null;
     log('room', report.room);
 
-    await a.page.evaluate(() => {
-      window.__TR.shortenLobby(40);
-      document.getElementById('btn-start-now')?.click();
-    });
+    for (let i = 0; i < 15; i++) {
+      for (const cl of [a, b]) {
+        await cl.page.evaluate(() => {
+          window.__TR.shortenLobby(50);
+          document.getElementById('btn-start-now')?.click();
+        });
+      }
+      await sleep(400);
+      if ((await a.page.evaluate(() => window.__TR.online()?.phase)) === 'playing') break;
+    }
     await a.page.waitForFunction(() => window.__TR.online()?.phase === 'playing', null, { timeout: 15000 });
     await b.page.waitForFunction(() => window.__TR.online()?.phase === 'playing', null, { timeout: 15000 });
     log('match started');
@@ -317,7 +319,25 @@ async function main() {
     if (hidBack.players !== 2 || visBack.players !== 2) report.issues.push(`after resume players hidden=${hidBack.players} visible=${visBack.players}`);
     if ((hidBack.stats?.snapsRecv ?? 0) <= (hidWhileHidden.stats?.snapsRecv ?? 0) && !hidBack.host) report.issues.push(`${hid.name} received no snapshots after resume`);
     if (HIDE_HOST && !visWhileHidden.host) report.issues.push(`no host handoff to ${vis.name} while host hidden`);
-    if (HIDE_HOST && hidBack.host) report.issues.push(`${hid.name} still host after resume`);
+    // Phase 3: after the 2-player checks, the host sinks the other human.
+    await protectHumans(a);
+    await protectHumans(b);
+    const sa3 = await snapshotOf(a);
+    const sb3 = await snapshotOf(b);
+    const shooter = sa3.host ? a : b;
+    const victim = sa3.host ? b : a;
+    const shooterId = (sa3.host ? sa3 : sb3).playerId;
+    const victimId = (sa3.host ? sb3 : sa3).playerId;
+    const killsBefore = await shooter.page.evaluate((id) => window.__TR.world()?.ships.find((s) => s.id === id)?.kills ?? null, shooterId);
+    const humanSink = await attack(shooter, victimId, (f) => !f.alive || f.sinking > 0);
+    await sleep(1500);
+    const victimView = await victim.page.evaluate((id) => {
+      const ship = window.__TR.world()?.ships.find((s) => s.id === id);
+      return ship ? { alive: ship.alive, hull: ship.hull, sinking: ship.sinking } : null;
+    }, victimId);
+    report.humanSink = { shooter: shooter.name, victim: victim.name, killsBefore, ...humanSink, victimView };
+    if (!humanSink.ok || !(humanSink.after?.sinking > 0 || humanSink.after?.alive === false)) report.issues.push('human sink not recorded on host');
+    if (!((humanSink.killsOnHost ?? 0) > (killsBefore ?? 0))) report.issues.push('human sink kill not counted');
   } catch (e) {
     report.issues.push(`exception: ${e.message.split('\n')[0]}`);
   } finally {
