@@ -1,5 +1,5 @@
 import { WORLD_SIZE } from '../game/constants';
-import { wrapCoord } from '../game/math';
+import { wrapCoord, wrapDelta } from '../game/math';
 import type {
   Cannonball,
   InputState,
@@ -56,10 +56,6 @@ export interface RosterEntry {
   name: string;
   isBot: boolean;
   colorSeed: number;
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
 }
 
 function lerpAngle(a: number, b: number, t: number): number {
@@ -237,11 +233,25 @@ export class RemoteMirror {
         vy = p.vy;
         angle = p.angle;
       } else {
-        x = sa ? lerp(sa[1], sb[1], f) : sb[1];
-        y = sa ? lerp(sa[2], sb[2], f) : sb[2];
+        // Wrap-aware lerp between bracket frames, then short velocity coast if we're past b.
+        if (sa) {
+          const dx = wrapDelta(sb[1] - sa[1], WORLD_SIZE);
+          const dy = wrapDelta(sb[2] - sa[2], WORLD_SIZE);
+          x = wrapCoord(sa[1] + dx * f, WORLD_SIZE);
+          y = wrapCoord(sa[2] + dy * f, WORLD_SIZE);
+        } else {
+          x = sb[1];
+          y = sb[2];
+        }
         vx = sb[3];
         vy = sb[4];
         angle = sa ? lerpAngle(sa[5], sb[5], f) : sb[5];
+        // If the render clock is ahead of the newest frame, coast with velocity so remotes don't stutter.
+        const ahead = Math.max(0, (now - NET.interpDelayMs - b.at) / 1000);
+        if (ahead > 0 && ahead < 0.2) {
+          x = wrapCoord(x + vx * ahead, WORLD_SIZE);
+          y = wrapCoord(y + vy * ahead, WORLD_SIZE);
+        }
       }
       ships.push(shipFromTuple(latestShip, roster, x, y, vx, vy, angle));
     }

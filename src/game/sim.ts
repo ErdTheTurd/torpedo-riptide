@@ -1707,12 +1707,60 @@ export function addHumanShip(world: WorldState, opts: HumanSpawnOpts): ShipState
     return existing;
   }
   const rng = new Rng(world.seed ^ (opts.sid.length * 9973) ^ world.tick);
-  const spot = findClearWater(world.islands, world.ships, rng, 95, SPAWN_CLEAR_DIST * 0.7, null);
+  // Cluster humans so friends appear on the same screen (with spawn shields).
+  const spot = findHumanClusterSpawn(world, rng);
   const ship = makeShip(world.nextId++, sanitizeNickname(opts.name), false, spot.x, spot.y, rng);
   ship.sid = opts.sid;
   applyHumanLoadout(ship, opts);
+  ship.invuln = Math.max(ship.invuln, SPAWN_INVULN + 1.5);
   world.ships.push(ship);
   return ship;
+}
+
+/** Spawn within ~220–360 of existing humans so the group stays on-screen. */
+function findHumanClusterSpawn(
+  world: WorldState,
+  rng: Rng,
+): { x: number; y: number } {
+  const humans = world.ships.filter((s) => !s.isBot && (s.alive || s.sinking > 0));
+  if (!humans.length) {
+    return findClearWater(world.islands, world.ships, rng, 95, 280, null);
+  }
+  let cx = 0;
+  let cy = 0;
+  for (const h of humans) {
+    cx += wrapDelta(h.x - humans[0]!.x, WORLD_SIZE);
+    cy += wrapDelta(h.y - humans[0]!.y, WORLD_SIZE);
+  }
+  cx = wrapCoord(humans[0]!.x + cx / humans.length, WORLD_SIZE);
+  cy = wrapCoord(humans[0]!.y + cy / humans.length, WORLD_SIZE);
+
+  for (let tries = 0; tries < 40; tries++) {
+    const ang = rng.range(0, Math.PI * 2);
+    const dist = rng.range(200, 340);
+    const x = wrapCoord(cx + Math.cos(ang) * dist, WORLD_SIZE);
+    const y = wrapCoord(cy + Math.sin(ang) * dist, WORLD_SIZE);
+    let ok = true;
+    for (const isl of world.islands) {
+      if (Math.hypot(wrapDelta(x - isl.x, WORLD_SIZE), wrapDelta(y - isl.y, WORLD_SIZE)) < isl.radius + 90) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    for (const s of humans) {
+      if (Math.hypot(wrapDelta(x - s.x, WORLD_SIZE), wrapDelta(y - s.y, WORLD_SIZE)) < 140) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return { x, y };
+  }
+  const ang = rng.range(0, Math.PI * 2);
+  return {
+    x: wrapCoord(cx + Math.cos(ang) * 260, WORLD_SIZE),
+    y: wrapCoord(cy + Math.sin(ang) * 260, WORLD_SIZE),
+  };
 }
 
 export function removeHumanBySid(world: WorldState, sid: string): void {

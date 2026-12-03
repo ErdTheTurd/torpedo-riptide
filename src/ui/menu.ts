@@ -230,33 +230,55 @@ export class Menu {
     document.getElementById('btn-cancel-online')?.addEventListener('click', () => this.onCancelOnline?.());
   }
 
+  /**
+   * Build the lobby once, then patch timer / list / meta in place.
+   * Rebuilding every frame restarted the scrollUnroll fade and ate Start-now clicks.
+   */
   showLobby(view: LobbyView): void {
-    const secs = Math.ceil(view.remainingMs / 1000);
-    const list = view.players
-      .map(
-        (p) =>
-          `<li class="${p.you ? 'you' : ''}">${escapeAttr(p.name)}${p.you ? ' <span class="you-tag">(you)</span>' : ''}</li>`,
-      )
-      .join('');
-    const coinLabel = formatCoinMult(view.coinMult);
     this.panel.classList.remove('hidden');
-    this.panel.innerHTML = `
-      <div class="parchment-scroll compact-scroll">
-        <div class="scroll-rod top" aria-hidden="true"></div>
-        <div class="menu-card chart-panel lobby-card">
-          <div class="chart-ornament" aria-hidden="true"></div>
-          <p class="lobby-kicker">Room ${view.room}</p>
-          <h1 class="menu-title small">Waiting room</h1>
-          <div class="lobby-timer" aria-live="polite">${formatTime(secs)}</div>
-          <p class="lobby-meta">${view.players.length} / 12 · ${escapeAttr(view.difficultyLabel)} · ${coinLabel} coins</p>
-          <ul class="lobby-list">${list}</ul>
-          <button type="button" class="primary-btn" id="btn-start-now">Start now</button>
-          <button type="button" class="ghost-btn" id="btn-cancel-online">Leave</button>
-        </div>
-        <div class="scroll-rod bottom" aria-hidden="true"></div>
-      </div>`;
-    document.getElementById('btn-start-now')?.addEventListener('click', () => this.onStartNow?.());
-    document.getElementById('btn-cancel-online')?.addEventListener('click', () => this.onCancelOnline?.());
+    if (!this.panel.querySelector('.lobby-card #btn-start-now')) {
+      this.panel.innerHTML = `
+        <div class="parchment-scroll compact-scroll lobby-scroll">
+          <div class="scroll-rod top" aria-hidden="true"></div>
+          <div class="menu-card chart-panel lobby-card">
+            <div class="chart-ornament" aria-hidden="true"></div>
+            <p class="lobby-kicker" id="lobby-kicker">Room ${view.room}</p>
+            <h1 class="menu-title small">Waiting room</h1>
+            <div class="lobby-timer" id="lobby-timer" aria-live="polite">0:00</div>
+            <p class="lobby-meta" id="lobby-meta"></p>
+            <ul class="lobby-list" id="lobby-list"></ul>
+            <button type="button" class="primary-btn" id="btn-start-now">Start now</button>
+            <button type="button" class="ghost-btn" id="btn-cancel-online">Leave</button>
+          </div>
+          <div class="scroll-rod bottom" aria-hidden="true"></div>
+        </div>`;
+      document.getElementById('btn-start-now')?.addEventListener('click', () => this.onStartNow?.());
+      document.getElementById('btn-cancel-online')?.addEventListener('click', () => this.onCancelOnline?.());
+    }
+    this.patchLobby(view);
+  }
+
+  private patchLobby(view: LobbyView): void {
+    const secs = Math.max(0, Math.ceil(view.remainingMs / 1000));
+    const coinLabel = formatCoinMult(view.coinMult);
+    const kicker = document.getElementById('lobby-kicker');
+    const timer = document.getElementById('lobby-timer');
+    const meta = document.getElementById('lobby-meta');
+    const list = document.getElementById('lobby-list');
+    if (kicker) kicker.textContent = `Room ${view.room}`;
+    if (timer) timer.textContent = formatTime(secs);
+    if (meta) {
+      meta.textContent = `${view.players.length} / 12 · ${view.difficultyLabel} · ${coinLabel} coins`;
+    }
+    if (list) {
+      const next = view.players
+        .map(
+          (p) =>
+            `<li class="${p.you ? 'you' : ''}">${escapeAttr(p.name)}${p.you ? ' <span class="you-tag">(you)</span>' : ''}</li>`,
+        )
+        .join('');
+      if (list.innerHTML !== next) list.innerHTML = next;
+    }
   }
 
   showPause(

@@ -382,6 +382,8 @@ export class OnlineGame {
     this.enterPlaying();
   }
 
+  private lastLobbyUiAt = 0;
+
   private tickLobby(s: OnlineSession, dt: number): void {
     if (this.hosting && s.isHost && s.matchPhase === 'lobby') {
       const now = Date.now();
@@ -393,13 +395,17 @@ export class OnlineGame {
         this.tryStartMatch();
         return;
       }
-      this.hooks.onLobby(this.lobbyView());
-    } else if (this.phase === 'lobby') {
-      this.hooks.onLobby(this.lobbyView());
+    }
+    // Patch lobby UI at ~4 Hz — never rebuild the DOM every frame.
+    if (this.phase === 'lobby') {
+      const now = performance.now();
+      if (now - this.lastLobbyUiAt >= 250) {
+        this.lastLobbyUiAt = now;
+        this.hooks.onLobby(this.lobbyView());
+      }
     }
     // Decorative ambient field under the lobby card (local only).
     if (!this.world || this.world.online) {
-      // keep null during lobby — main renders ambience
       this.world = null;
     }
     void dt;

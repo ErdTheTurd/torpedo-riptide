@@ -575,6 +575,18 @@ body {
   opacity: 0.9;
 }
 
+/* Lobby must stay fully visible — never leave it stuck mid-fade. */
+.lobby-scroll {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
+.lobby-card {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .lobby-card .lobby-kicker {
   margin: 0 0 4px;
   font-size: 0.85rem;
@@ -920,6 +932,15 @@ body {
 .lb-row.you {
   background: rgba(196, 163, 90, 0.36);
   font-weight: 700;
+}
+
+.lb-row.human .lb-name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.lb-row.bot {
+  opacity: 0.72;
 }
 
 .lb-sep {

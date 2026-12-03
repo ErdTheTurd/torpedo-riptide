@@ -262,10 +262,12 @@ export class Hud {
       this.lastLbRender = now;
       const compact = this.isCompactScreen();
       const collapsed = compact && !this.lbExpanded;
-      const allRanked = leaderboardEntries(world, 20);
-      const shown = allRanked.slice(0, collapsed ? 3 : 8);
+      const allRanked = leaderboardEntries(world, 40);
+      const topN = collapsed ? 3 : 8;
+      const shown = allRanked.slice(0, topN);
       const playerRank = allRanked.findIndex((s) => s.id === world.playerId);
-      const appendSelf = collapsed && playerRank >= 3 ? allRanked[playerRank] : null;
+      const selfInShown = playerRank >= 0 && playerRank < topN;
+      const appendSelf = !selfInShown && playerRank >= 0 ? allRanked[playerRank] : null;
 
       this.lb.classList.toggle('compact', compact);
       this.lb.classList.toggle('expanded', compact && this.lbExpanded);
@@ -466,18 +468,20 @@ export class Hud {
 }
 
 function renderRow(
-  s: { id: number; name: string; score: number; isBounty?: boolean },
+  s: { id: number; name: string; score: number; isBounty?: boolean; isBot?: boolean },
   rank: number,
   playerId: number,
   compact = false,
 ): string {
   const { base, isBot } = botDisplayParts(s.name);
+  const botShip = isBot || !!s.isBot;
   const you = s.id === playerId ? ' you' : '';
+  const human = !botShip ? ' human' : ' bot';
   const crown = s.isBounty ? '<span class="bounty-star">★ </span>' : '';
   const chars = Array.from(base);
   const shown = compact && chars.length > 11 ? `${chars.slice(0, 10).join('')}…` : base;
-  const bot = isBot ? '<span class="bot-tag"> [BOT]</span>' : '';
-  return `<div class="lb-row${you}"><span class="lb-rank">${rank}</span><span class="lb-name">${crown}${escapeHtml(shown)}${bot}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
+  const bot = botShip ? '<span class="bot-tag"> [BOT]</span>' : '';
+  return `<div class="lb-row${you}${human}"><span class="lb-rank">${rank}</span><span class="lb-name">${crown}${escapeHtml(shown)}${bot}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
 }
 
 function setTouchReady(id: string, pct: number, ready: boolean): void {
