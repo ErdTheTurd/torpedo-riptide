@@ -20,6 +20,8 @@ export const P = {
   rockDark: '#475452',
   rust: '#a84b3a',
   rustDark: '#732e22',
+  /** Off-screen human pointers: muted teal, kept clear of gold bounty and event colors. */
+  humanPointer: '#7fb3bf',
   mustard: '#c4a35a',
   mustardLight: '#e3c77e',
   deck: '#c5a170',
