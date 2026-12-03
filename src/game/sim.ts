@@ -22,8 +22,14 @@ import {
 } from './difficulty';
 import { angleDiff, clamp, wrapCoord, wrapDelta } from './math';
 import { makeBotName, sanitizeNickname } from './names';
-import { consumeArmedBoosts, loadCosmetics, randomBotCosmetics } from './cosmetics';
-import { emptyUpgradeLevels, resolveRunMeta } from './metaProgress';
+import { consumeArmedBoosts, loadCosmetics, randomBotCosmetics, type EquippedCosmetics } from './cosmetics';
+import {
+  emptyUpgradeLevels,
+  META_UPGRADES,
+  resolveRunMeta,
+  type BoostId,
+  type MetaUpgradeId,
+} from './metaProgress';
 import { Rng } from './rng';
 import { applyTierToShip, computeStats, shipClassTitle } from './shipStats';
 import type {
@@ -37,6 +43,7 @@ import type {
   UpgradeKind,
   WorldState,
 } from './types';
+import { emptyInput } from './types';
 
 const ALL_UPGRADES: UpgradeKind[] = ['reload', 'hull', 'speed', 'torpedo', 'cannon', 'ability'];
 
@@ -164,6 +171,7 @@ function makeShip(
     id,
     name,
     isBot,
+    sid: null,
     isEventGalleon,
     personality,
     skill: isBot
@@ -730,17 +738,17 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
   const oldTier = ship.tier;
   applyTierToShip(ship);
   retuneBotHull(world, ship);
-  if (!ship.isBot) {
+  if (ship.id === world.playerId) {
     world.stats.score = Math.max(world.stats.score, ship.score);
     world.stats.highestTier = Math.max(world.stats.highestTier, ship.tier);
   }
 
   // Tier 1 milestone: offer Branching Ship Path!
   if (ship.tier >= 1 && ship.path === 'none') {
-    if (!ship.isBot) {
+    if (!ship.isBot && !world.online) {
       world.pendingPathChoiceFor = ship.id;
-    } else {
-      ship.path = chooseBotPath(ship, rng);
+    } else if (ship.isBot || world.online) {
+      ship.path = ship.isBot ? chooseBotPath(ship, rng) : rng.pick(['gunner', 'runner', 'ironclad'] as const);
       applyTierToShip(ship);
       retuneBotHull(world, ship);
     }
@@ -751,7 +759,7 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
   if (newLevel > ship.level) {
     const gained = newLevel - ship.level;
     ship.level = newLevel;
-    if (ship.isBot) {
+    if (ship.isBot || world.online) {
       for (let k = 0; k < gained; k++) {
         const picked: UpgradeKind = rng.pick(ALL_UPGRADES);
         ship.upgrades[picked] = (ship.upgrades[picked] ?? 0) + 1;
@@ -945,19 +953,22 @@ function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null,
     heavy: wasBounty || isGalleon,
   });
 
-  if (ship.id === world.playerId) {
-    if (world.runMods.extraLives > 0) {
-      world.runMods.extraLives -= 1;
-      ship.alive = true;
-      ship.sinking = 0;
-      ship.hull = Math.max(40, Math.round(ship.maxHull * 0.5));
-      ship.invuln = SPAWN_INVULN + 1.2;
-      ship.torpedoCharges = Math.max(ship.torpedoCharges, 1);
+  const useShipLives = !!world.online || ship.id !== world.playerId;
+  const livesLeft = useShipLives ? (ship.extraLives ?? 0) : world.runMods.extraLives;
+  if (!ship.isBot && livesLeft > 0) {
+    if (useShipLives) ship.extraLives = Math.max(0, (ship.extraLives ?? 0) - 1);
+    else world.runMods.extraLives -= 1;
+    ship.alive = true;
+    ship.sinking = 0;
+    ship.hull = Math.max(40, Math.round(ship.maxHull * 0.5));
+    ship.invuln = SPAWN_INVULN + 1.2;
+    ship.torpedoCharges = Math.max(ship.torpedoCharges, 1);
+    if (ship.id === world.playerId) {
       pushCallout(world, 'Extra life', 'Half hull remaining', 'teal', 2.8);
-      world.events.push({ type: 'loot', x: ship.x, y: ship.y, shipId: ship.id, label: 'REVIVED' });
-    } else {
-      world.gameOver = true;
     }
+    world.events.push({ type: 'loot', x: ship.x, y: ship.y, shipId: ship.id, label: 'REVIVED' });
+  } else if (ship.id === world.playerId) {
+    world.gameOver = true;
   }
 }
 
@@ -1112,8 +1123,14 @@ function stepMapEvents(world: WorldState, rng: Rng): void {
   }
 }
 
-export function stepSim(world: WorldState, playerInput: InputState): void {
-  if (world.pendingUpgradeFor !== null || world.pendingPathChoiceFor !== null) {
+export function stepSim(world: WorldState, playerInput: InputState | Map<number, InputState>): void {
+  // Offline solo: freeze while the local picker is open. Online hosts keep simulating
+  // other ships; only the choosing human is held via empty input below.
+  const onlineMulti = playerInput instanceof Map;
+  if (
+    !onlineMulti &&
+    (world.pendingUpgradeFor !== null || world.pendingPathChoiceFor !== null)
+  ) {
     world.events = [];
     return;
   }
@@ -1166,7 +1183,7 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
     }
     if (!ship.alive) continue;
 
-    if (!ship.isBot) {
+    if (ship.id === world.playerId) {
       world.stats.timeAlive += DT;
       world.stats.score = Math.max(world.stats.score, ship.score);
       world.stats.highestTier = Math.max(world.stats.highestTier, ship.tier);
@@ -1204,7 +1221,21 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
       ship.torpedoRegenTimer = 0;
     }
 
-    const inp = ship.isBot ? computeBotInput(world, ship, DT, rng) : playerInput;
+    let inp: InputState;
+    if (ship.isBot) {
+      inp = computeBotInput(world, ship, DT, rng);
+    } else if (playerInput instanceof Map) {
+      if (
+        (world.pendingUpgradeFor === ship.id || world.pendingPathChoiceFor === ship.id) &&
+        ship.id !== world.playerId
+      ) {
+        inp = emptyInput();
+      } else {
+        inp = playerInput.get(ship.id) ?? emptyInput();
+      }
+    } else {
+      inp = ship.id === world.playerId ? playerInput : emptyInput();
+    }
 
     // Turning
     let turnCmd = inp.turn;
@@ -1523,11 +1554,15 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
     for (const ship of world.ships) {
       if (!ship.alive || ship.sinking > 0 || ship.isEventGalleon) continue;
       const d = Math.hypot(wrapDelta(item.x - ship.x, WORLD_SIZE), wrapDelta(item.y - ship.y, WORLD_SIZE));
-      const magnet = !ship.isBot && ship.id === world.playerId ? world.runMods.lootMagnet : 0;
+      const magnet = !ship.isBot
+        ? ship.id === world.playerId
+          ? world.runMods.lootMagnet
+          : (ship.shopLootMagnet ?? 0)
+        : 0;
       if (d < ship.radius + 22 + magnet) {
         item.alive = false;
         ship.lootCollected += item.value;
-        if (!ship.isBot) world.stats.lootCollected += 1;
+        if (ship.id === world.playerId) world.stats.lootCollected += 1;
 
         let popLabel = `+${item.value}`;
         if (item.kind === 'gold') {
@@ -1623,4 +1658,177 @@ export function stepSim(world: WorldState, playerInput: InputState): void {
     p.life -= DT;
     if (p.life <= 0) world.particles.splice(i, 1);
   }
+}
+
+/** Empty online arena: islands/currents/loot ready; humans and bots added by the host. */
+export function createOnlineArena(
+  seed: number,
+  diff: DifficultyDef,
+  botCount: number,
+): WorldState {
+  const world = createWorld('Host', seed, { applyShopMeta: false, difficulty: diff });
+  // Drop the placeholder solo player; host will spawn one human per presence.
+  world.ships = world.ships.filter((s) => s.isBot);
+  world.playerId = -1;
+  world.gameOver = false;
+  world.online = true;
+  world.runMods.botCount = botCount;
+  world.runMods.coinMult = diff.coinMult;
+  world.runMods.lootMagnet = 0;
+  world.runMods.doubleCoins = false;
+  world.runMods.extraLives = 0;
+  // Trim or grow bots to the online target.
+  retargetOnlineBots(world, botCount);
+  return world;
+}
+
+export function retargetOnlineBots(world: WorldState, botCount: number): void {
+  world.runMods.botCount = botCount;
+  const normals = world.ships.filter((s) => s.isBot && !s.isEventGalleon);
+  if (normals.length > botCount) {
+    const drop = new Set(normals.slice(botCount).map((s) => s.id));
+    world.ships = world.ships.filter((s) => !drop.has(s.id));
+  }
+}
+
+export interface HumanSpawnOpts {
+  name: string;
+  sid: string;
+  cosmetics: EquippedCosmetics;
+  upgrades: Partial<Record<MetaUpgradeId, number>>;
+  armed: readonly string[];
+}
+
+/** Host: spawn or refresh a human ship for a present session. */
+export function addHumanShip(world: WorldState, opts: HumanSpawnOpts): ShipState {
+  const existing = world.ships.find((s) => s.sid === opts.sid);
+  if (existing) {
+    existing.name = sanitizeNickname(opts.name);
+    applyHumanLoadout(existing, opts);
+    return existing;
+  }
+  const rng = new Rng(world.seed ^ (opts.sid.length * 9973) ^ world.tick);
+  // Cluster humans so friends appear on the same screen (with spawn shields).
+  const spot = findHumanClusterSpawn(world, rng);
+  const ship = makeShip(world.nextId++, sanitizeNickname(opts.name), false, spot.x, spot.y, rng);
+  ship.sid = opts.sid;
+  applyHumanLoadout(ship, opts);
+  ship.invuln = Math.max(ship.invuln, SPAWN_INVULN + 1.5);
+  world.ships.push(ship);
+  return ship;
+}
+
+/** Spawn within ~220–360 of existing humans so the group stays on-screen. */
+function findHumanClusterSpawn(
+  world: WorldState,
+  rng: Rng,
+): { x: number; y: number } {
+  const humans = world.ships.filter((s) => !s.isBot && (s.alive || s.sinking > 0));
+  if (!humans.length) {
+    return findClearWater(world.islands, world.ships, rng, 95, 280, null);
+  }
+  let cx = 0;
+  let cy = 0;
+  for (const h of humans) {
+    cx += wrapDelta(h.x - humans[0]!.x, WORLD_SIZE);
+    cy += wrapDelta(h.y - humans[0]!.y, WORLD_SIZE);
+  }
+  cx = wrapCoord(humans[0]!.x + cx / humans.length, WORLD_SIZE);
+  cy = wrapCoord(humans[0]!.y + cy / humans.length, WORLD_SIZE);
+
+  for (let tries = 0; tries < 40; tries++) {
+    const ang = rng.range(0, Math.PI * 2);
+    const dist = rng.range(200, 340);
+    const x = wrapCoord(cx + Math.cos(ang) * dist, WORLD_SIZE);
+    const y = wrapCoord(cy + Math.sin(ang) * dist, WORLD_SIZE);
+    let ok = true;
+    for (const isl of world.islands) {
+      if (Math.hypot(wrapDelta(x - isl.x, WORLD_SIZE), wrapDelta(y - isl.y, WORLD_SIZE)) < isl.radius + 90) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    for (const s of humans) {
+      if (Math.hypot(wrapDelta(x - s.x, WORLD_SIZE), wrapDelta(y - s.y, WORLD_SIZE)) < 140) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return { x, y };
+  }
+  const ang = rng.range(0, Math.PI * 2);
+  return {
+    x: wrapCoord(cx + Math.cos(ang) * 260, WORLD_SIZE),
+    y: wrapCoord(cy + Math.sin(ang) * 260, WORLD_SIZE),
+  };
+}
+
+export function removeHumanBySid(world: WorldState, sid: string): void {
+  world.ships = world.ships.filter((s) => s.sid !== sid);
+}
+
+function applyHumanLoadout(ship: ShipState, opts: HumanSpawnOpts): void {
+  const mods = resolveRunMeta(opts.upgrades, opts.armed);
+  ship.cosmetics = { ...opts.cosmetics };
+  ship.shopHullFlat = mods.hullFlat;
+  ship.shopReloadMult = mods.reloadMult;
+  ship.shopSpeedMult = mods.speedMult;
+  ship.shopTorpBonus = mods.startTorps + (mods.spareTorps ? 1 : 0);
+  ship.shopLootMagnet = mods.lootMagnet;
+  ship.extraLives = mods.extraLives;
+  ship.invuln = Math.max(ship.invuln, SPAWN_INVULN + mods.spawnShieldBonus);
+  if (mods.headStartScore > 0 && ship.score < mods.headStartScore) {
+    ship.score = mods.headStartScore;
+    ship.level = 1 + Math.floor(ship.score / LEVEL_STEP);
+  }
+  if (mods.powderStart && ship.powderTimer <= 0) ship.powderTimer = 10.5;
+  applyTierToShip(ship);
+  ship.hull = ship.maxHull;
+  ship.torpedoCharges = ship.torpedoMaxCharges;
+}
+
+/** Build upgrade/boost arrays for the loadout claim wire format. */
+export function packLoadoutClaim(save: {
+  equipped: EquippedCosmetics;
+  upgrades: Record<MetaUpgradeId, number>;
+  armedBoosts: BoostId[];
+}): {
+  cosmetics: EquippedCosmetics;
+  upgrades: number[];
+  boosts: number[];
+} {
+  return {
+    cosmetics: { ...save.equipped },
+    upgrades: META_UPGRADES.map((u) => save.upgrades[u.id] ?? 0),
+    boosts: [
+      save.armedBoosts.includes('double_coins') ? 1 : 0,
+      save.armedBoosts.includes('extra_life') ? 1 : 0,
+      save.armedBoosts.includes('powder_start') ? 1 : 0,
+      save.armedBoosts.includes('spare_torps') ? 1 : 0,
+    ],
+  };
+}
+
+export function unpackLoadoutClaim(claim: {
+  cosmetics: EquippedCosmetics;
+  upgrades: number[];
+  boosts: number[];
+}): HumanSpawnOpts {
+  const upgrades = emptyUpgradeLevels();
+  META_UPGRADES.forEach((u, i) => {
+    upgrades[u.id] = claim.upgrades[i] ?? 0;
+  });
+  const armed: BoostId[] = [];
+  if (claim.boosts[0]) armed.push('double_coins');
+  if (claim.boosts[1]) armed.push('extra_life');
+  if (claim.boosts[2]) armed.push('powder_start');
+  if (claim.boosts[3]) armed.push('spare_torps');
+  return {
+    name: 'Sailor',
+    sid: '',
+    cosmetics: claim.cosmetics,
+    upgrades,
+    armed,
+  };
 }

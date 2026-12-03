@@ -539,6 +539,110 @@ body {
   color: var(--paper);
 }
 
+.mode-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  margin: 4px 0 12px;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.mode-opt {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  padding: 8px 10px;
+  border: 0;
+  border-right: 2px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.mode-opt:last-child {
+  border-right: 0;
+}
+
+.mode-opt.active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.online-hint {
+  margin-top: 4px;
+  opacity: 0.9;
+}
+
+/* Lobby must stay fully visible — never leave it stuck mid-fade. */
+.lobby-scroll {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
+.lobby-card {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.lobby-card .lobby-kicker {
+  margin: 0 0 4px;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  letter-spacing: 0.04em;
+}
+
+.lobby-blurb,
+.lobby-meta {
+  margin: 6px 0 10px;
+  font-size: 0.95rem;
+  color: var(--ink-soft);
+}
+
+.lobby-timer {
+  font-family: var(--font-display);
+  font-size: 2.2rem;
+  line-height: 1;
+  margin: 8px 0 4px;
+  color: var(--rust);
+}
+
+.lobby-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  text-align: left;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.lobby-list li {
+  padding: 5px 8px;
+  border-bottom: 1px dashed rgba(13, 43, 54, 0.22);
+  font-size: 0.98rem;
+}
+
+.lobby-list li.you {
+  background: rgba(196, 163, 90, 0.22);
+}
+
+.you-tag {
+  color: var(--rust);
+  font-size: 0.85rem;
+}
+
+.online-chip {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  padding: 3px 8px;
+  border: 1.5px solid var(--ink);
+  background: rgba(232, 220, 196, 0.88);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
 .menu-toggles {
   display: flex;
   justify-content: center;
@@ -815,6 +919,14 @@ body {
 }
 
 .lb-name {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.lb-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -830,6 +942,19 @@ body {
   font-weight: 700;
 }
 
+.lb-row.human {
+  box-shadow: inset 2px 0 0 rgba(13, 43, 54, 0.55);
+}
+
+.lb-row.human .lb-text {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.lb-row.bot {
+  opacity: 0.72;
+}
+
 .lb-sep {
   border-top: 1px dashed rgba(13, 43, 54, 0.35);
   margin: 3px 0;
@@ -840,9 +965,11 @@ body {
 }
 
 .bot-tag {
+  flex: 0 0 auto;
   font-size: 0.72em;
-  opacity: 0.62;
+  opacity: 0.7;
   font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 /* Hull, Broadside, Torpedo Pips, Ability & Buffs Panel */
@@ -1067,10 +1194,6 @@ body {
     font-size: 0.66rem;
     padding: 5px 6px;
     box-shadow: 2px 3px 0 rgba(13, 43, 54, 0.25);
-  }
-
-  .lb-name .bot-tag {
-    display: none;
   }
 
   .lb-title {

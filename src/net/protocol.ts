@@ -1,0 +1,354 @@
+import { COSMETIC_CATALOG, type EquippedCosmetics } from '../game/cosmetics';
+import type { DifficultyId } from '../game/difficulty';
+import type {
+  Cannonball,
+  Island,
+  LootItem,
+  LootKind,
+  RiptideCurrent,
+  ShipPath,
+  ShipState,
+  SimEvent,
+  SmokeCloud,
+  Torpedo,
+  UpgradeKind,
+} from '../game/types';
+
+/*
+ * Compact wire format. Arrays instead of objects keep snapshots small;
+ * positions are rounded to 0.1 world units and angles to 0.01 rad.
+ */
+
+export type ShipTuple = [
+  id: number,
+  x: number,
+  y: number,
+  vx: number,
+  vy: number,
+  angle: number,
+  hull: number,
+  maxHull: number,
+  score: number,
+  level: number,
+  tier: number,
+  path: number,
+  alive: number,
+  sinkingTenths: number,
+  invulnTenths: number,
+  isBot: number,
+  colorSeed: number,
+  kills: number,
+  streak: number,
+  torps: number,
+  portReloadTenths: number,
+  starReloadTenths: number,
+  abilityCdTenths: number,
+  cosHull: number,
+  cosSails: number,
+  cosFlag: number,
+  cosTrail: number,
+  cosFigure: number,
+  flags: number, // bit0 bounty, bit1 inCurrent, bit2 stealth, bit3 brace, bit4 powder, bit5 eventGalleon
+];
+
+export type RosterTuple = [shipId: number, sid: string, name: string, isBot: number, colorSeed: number];
+export type CannonTuple = [id: number, ownerId: number, x: number, y: number, vx: number, vy: number, z: number, lifeTenths: number, flags: number];
+export type TorpedoTuple = [id: number, ownerId: number, x: number, y: number, vx: number, vy: number, angle: number, lifeTenths: number];
+export type LootTuple = [id: number, x: number, y: number, kind: number, value: number];
+export type SmokeTuple = [id: number, ownerId: number, x: number, y: number, radius: number, lifeTenths: number];
+export type IslandTuple = [id: number, x: number, y: number, radius: number, seed: number];
+export type CurrentTuple = [id: number, width: number, strength: number, phase: number, points: number[]];
+export type BeaconTuple = [shipId: number, x: number, y: number, score: number];
+export type EventTuple =
+  | [kind: number, x: number, y: number, shipId: number]
+  | [kind: number, x: number, y: number, shipId: number, attackerId: number]
+  | [kind: number, x: number, y: number, shipId: number, attackerId: number, value: number];
+
+export const EVENT_KIND = {
+  cannon_fire: 0,
+  torpedo_fire: 1,
+  hit: 2,
+  splash: 3,
+  loot: 4,
+  sink: 5,
+  upgrade: 6,
+  ability: 7,
+  ram: 8,
+  event_start: 9,
+  bounty: 10,
+} as const;
+
+export interface SnapshotMsg {
+  t: number;
+  h: string;
+  sh: ShipTuple[];
+  r: RosterTuple[];
+  cb: CannonTuple[];
+  tp: TorpedoTuple[];
+  lo: LootTuple[];
+  /** Loot ids picked up since the previous snapshot. */
+  lr?: number[];
+  sm: SmokeTuple[];
+  ev: EventTuple[];
+  wind: [angle: number, strength: number];
+  bounty: number;
+  /** Low-rate far-ship centroids for edge arrows. */
+  fb?: BeaconTuple[];
+  full?: {
+    islands: IslandTuple[];
+    currents: CurrentTuple[];
+    loot: LootTuple[];
+  };
+}
+
+export interface InputMsg {
+  s: string;
+  th: number;
+  tu: number;
+  ax: number;
+  ay: number;
+  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar */
+  fl: number;
+}
+
+export type ActionKind =
+  | 'firePort'
+  | 'fireStar'
+  | 'torp'
+  | 'ability'
+  | 'start'
+  | 'loadout'
+  | 'upgrade'
+  | 'path';
+
+export interface ActionMsg {
+  s: string;
+  a: ActionKind;
+  /** loadout: equipped cosmetic ids + upgrade levels + armed boost flags */
+  l?: (string | null)[];
+  u?: number[];
+  b?: number[];
+  /** upgrade/path choice payload */
+  k?: string;
+}
+
+export type MatchPhase = 'lobby' | 'playing';
+
+export interface LobbyMsg {
+  h: string;
+  phase: MatchPhase;
+  startsAt: number;
+  /** Host difficulty id — sets bot difficulty and room coin multiplier. */
+  diff: DifficultyId;
+  coinMult: number;
+  seed?: number;
+}
+
+export interface PresenceMeta {
+  sid: string;
+  name: string;
+  joinedAt: number;
+  /** Tab has been in the background past the handoff delay; visible peers win host election. */
+  hid?: boolean;
+}
+
+/** First claim per sid wins for the room (kept on every peer for host migration). */
+export interface LoadoutClaim {
+  cosmetics: EquippedCosmetics;
+  /** Meta upgrade levels in META_UPGRADES order. */
+  upgrades: number[];
+  /** Armed boost flags: double_coins, extra_life, powder_start, spare_torps. */
+  boosts: number[];
+}
+
+const PATHS: ShipPath[] = ['none', 'gunner', 'runner', 'ironclad'];
+const LOOT_KINDS: LootKind[] = ['gold', 'repair', 'powder', 'torpedo'];
+const UPGRADES: UpgradeKind[] = ['reload', 'hull', 'speed', 'torpedo', 'cannon', 'ability'];
+
+/** Index 0 = unequipped; 1..n follow catalog order so hosts and clients agree. */
+const COSMETIC_IDS: (string | null)[] = [null, ...COSMETIC_CATALOG.map((c) => c.id)];
+
+const cosCode = (id: string | null | undefined): number => {
+  if (!id) return 0;
+  const i = COSMETIC_IDS.indexOf(id);
+  return i < 0 ? 0 : i;
+};
+
+export const cosFromCode = (code: number): string | null => {
+  return COSMETIC_IDS[code | 0] ?? null;
+};
+
+export function pathCode(p: ShipPath): number {
+  const i = PATHS.indexOf(p);
+  return i < 0 ? 0 : i;
+}
+
+export function pathFromCode(code: number): ShipPath {
+  return PATHS[code | 0] ?? 'none';
+}
+
+export function lootKindCode(k: LootKind): number {
+  const i = LOOT_KINDS.indexOf(k);
+  return i < 0 ? 0 : i;
+}
+
+export function lootKindFromCode(code: number): LootKind {
+  return LOOT_KINDS[code | 0] ?? 'gold';
+}
+
+export function upgradeFromCode(code: number): UpgradeKind {
+  return UPGRADES[code | 0] ?? 'hull';
+}
+
+export function upgradeCode(k: UpgradeKind): number {
+  const i = UPGRADES.indexOf(k);
+  return i < 0 ? 0 : i;
+}
+
+const q1 = (v: number): number => Math.round(v * 10) / 10;
+const q2 = (v: number): number => Math.round(v * 100) / 100;
+const q0 = (v: number): number => Math.round(v);
+const tenths = (sec: number): number => Math.max(0, Math.min(255, Math.round(sec * 10)));
+
+export function shipTuple(s: ShipState): ShipTuple {
+  let flags = 0;
+  if (s.isBounty) flags |= 1;
+  if (s.inCurrent) flags |= 2;
+  if (s.stealthTimer > 0) flags |= 4;
+  if (s.braceTimer > 0) flags |= 8;
+  if (s.powderTimer > 0) flags |= 16;
+  if (s.isEventGalleon) flags |= 32;
+  return [
+    s.id,
+    q1(s.x),
+    q1(s.y),
+    q1(s.vx),
+    q1(s.vy),
+    q2(s.angle),
+    Math.round(s.hull),
+    Math.round(s.maxHull),
+    Math.round(s.score),
+    s.level | 0,
+    s.tier | 0,
+    pathCode(s.path),
+    s.alive ? 1 : 0,
+    tenths(s.sinking),
+    tenths(s.invuln),
+    s.isBot ? 1 : 0,
+    s.colorSeed | 0,
+    s.kills | 0,
+    s.streak | 0,
+    s.torpedoCharges | 0,
+    tenths(s.portReload),
+    tenths(s.starReload),
+    tenths(s.abilityCooldown),
+    cosCode(s.cosmetics.hull),
+    cosCode(s.cosmetics.sails),
+    cosCode(s.cosmetics.flag),
+    cosCode(s.cosmetics.trail),
+    cosCode(s.cosmetics.figurehead),
+    flags,
+  ];
+}
+
+export function rosterTuple(s: ShipState): RosterTuple {
+  return [s.id, s.sid ?? '', s.name, s.isBot ? 1 : 0, s.colorSeed | 0];
+}
+
+export function cannonTuple(c: Cannonball): CannonTuple {
+  let flags = 0;
+  if (c.chainShot) flags |= 1;
+  if (c.charged) flags |= 2;
+  return [c.id, c.ownerId, q1(c.x), q1(c.y), q1(c.vx), q1(c.vy), q1(c.z), tenths(c.life), flags];
+}
+
+export function torpedoTuple(t: Torpedo): TorpedoTuple {
+  return [t.id, t.ownerId, q1(t.x), q1(t.y), q1(t.vx), q1(t.vy), q2(t.angle), tenths(t.life)];
+}
+
+export function lootTuple(l: LootItem): LootTuple {
+  return [l.id, q1(l.x), q1(l.y), lootKindCode(l.kind), Math.round(l.value)];
+}
+
+export function smokeTuple(s: SmokeCloud): SmokeTuple {
+  return [s.id, s.ownerId, q1(s.x), q1(s.y), q1(s.radius), tenths(s.life)];
+}
+
+export function islandTuple(i: Island): IslandTuple {
+  return [i.id, q1(i.x), q1(i.y), q1(i.radius), i.seed | 0];
+}
+
+export function currentTuple(c: RiptideCurrent): CurrentTuple {
+  const points: number[] = [];
+  for (const p of c.points) {
+    points.push(q0(p.x), q0(p.y));
+  }
+  return [c.id, q1(c.width), q1(c.strength), q2(c.phase), points];
+}
+
+export function beaconTuple(s: ShipState): BeaconTuple {
+  return [s.id, q0(s.x), q0(s.y), q0(s.score)];
+}
+
+export function eventTuples(events: SimEvent[]): EventTuple[] {
+  const out: EventTuple[] = [];
+  for (const e of events) {
+    const kind = EVENT_KIND[e.type as keyof typeof EVENT_KIND];
+    if (kind == null) continue;
+    const shipId = e.shipId ?? 0;
+    const attacker = e.attackerId ?? 0;
+    if (e.type === 'hit' || e.type === 'sink' || e.type === 'ram') {
+      out.push([kind, q1(e.x), q1(e.y), shipId, attacker, e.value ?? 0]);
+    } else {
+      out.push([kind, q1(e.x), q1(e.y), shipId, attacker]);
+    }
+  }
+  return out;
+}
+
+const EVENT_TYPES: SimEvent['type'][] = [
+  'cannon_fire',
+  'torpedo_fire',
+  'hit',
+  'splash',
+  'loot',
+  'sink',
+  'upgrade',
+  'ability',
+  'ram',
+  'event_start',
+  'bounty',
+];
+
+export function simEventsFromTuples(tuples: EventTuple[]): SimEvent[] {
+  const out: SimEvent[] = [];
+  for (const t of tuples) {
+    const type = EVENT_TYPES[t[0] | 0];
+    if (!type) continue;
+    out.push({
+      type,
+      x: t[1],
+      y: t[2],
+      shipId: t[3] || undefined,
+      attackerId: t[4] || undefined,
+      value: t[5],
+    });
+  }
+  return out;
+}
+
+export function cosmeticsFromCodes(
+  hull: number,
+  sails: number,
+  flag: number,
+  trail: number,
+  figure: number,
+): EquippedCosmetics {
+  return {
+    hull: cosFromCode(hull),
+    sails: cosFromCode(sails),
+    flag: cosFromCode(flag),
+    trail: cosFromCode(trail),
+    figurehead: cosFromCode(figure),
+  };
+}

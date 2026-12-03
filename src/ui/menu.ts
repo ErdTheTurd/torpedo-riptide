@@ -9,9 +9,11 @@ import {
   loadDifficulty,
   saveDifficulty,
 } from '../game/difficulty';
-import { sanitizeNickname } from '../game/names';
+import { randomSailorName, sanitizeNickname } from '../game/names';
 import { shipClassTitle } from '../game/shipStats';
 import type { GameStats } from '../game/types';
+import { MODE_KEY, type PlayMode } from '../net/config';
+import type { LobbyView } from '../net/onlineGame';
 import type { QualitySetting, ResolvedQuality } from '../render/quality';
 import { GAME_TITLE, GAME_TITLE_VERSIONED, VERSION } from '../version';
 
@@ -65,12 +67,40 @@ export class Menu {
   onReturnToHarbor: (() => void) | null = null;
   onOpenShop: (() => void) | null = null;
   onDifficultyChange: ((d: DifficultyDef) => void) | null = null;
+  onStartNow: (() => void) | null = null;
+  onCancelOnline: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
     this.panel = document.createElement('div');
     this.panel.className = 'menu-overlay';
     root.appendChild(this.panel);
+  }
+
+  loadPlayMode(): PlayMode {
+    try {
+      return localStorage.getItem(MODE_KEY) === 'online' ? 'online' : 'offline';
+    } catch {
+      return 'offline';
+    }
+  }
+
+  savePlayMode(mode: PlayMode): void {
+    try {
+      localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private defaultNick(): string {
+    try {
+      const saved = localStorage.getItem(NICK_KEY);
+      if (saved) return sanitizeNickname(saved);
+    } catch {
+      /* ignore */
+    }
+    return randomSailorName();
   }
 
   private renderQualitySwitch(setting: QualitySetting, effective: ResolvedQuality): string {
@@ -140,8 +170,9 @@ export class Menu {
     nickDraft?: string,
     coinsEarnedNote?: number,
   ): void {
-    const nick = nickDraft ?? localStorage.getItem(NICK_KEY) ?? '';
+    const nick = nickDraft ?? this.defaultNick();
     const coins = loadCosmetics().coins;
+    const mode = this.loadPlayMode();
     const earnedNote =
       coinsEarnedNote !== undefined && coinsEarnedNote > 0
         ? `<div class="menu-coins-earned" role="status">Coins earned: +${coinsEarnedNote}</div>`
@@ -156,10 +187,14 @@ export class Menu {
           <h1 class="menu-title" aria-label="${GAME_TITLE_VERSIONED}"><span class="menu-title-lock"><span class="menu-title-name">${GAME_TITLE}</span><span class="menu-title-ver">${VERSION}</span></span></h1>
           <div class="menu-coins" aria-label="Coins"><span class="coin-mark" aria-hidden="true"></span><strong>${coins}</strong> coins</div>
           ${earnedNote}
-          <label class="nick-label">Callsign
-            <input id="nick-input" maxlength="18" autocomplete="off" spellcheck="false" value="${escapeAttr(nick)}" placeholder="Sailor" />
+          <div class="mode-toggle" role="group" aria-label="Play mode">
+            <button type="button" class="mode-opt${mode === 'offline' ? ' active' : ''}" data-mode="offline" id="mode-offline">Offline</button>
+            <button type="button" class="mode-opt${mode === 'online' ? ' active' : ''}" data-mode="online" id="mode-online">Online</button>
+          </div>
+          <label class="nick-label" for="nick-input">Callsign
+            <input id="nick-input" maxlength="14" autocomplete="off" spellcheck="false" value="${escapeAttr(nick)}" placeholder="Sailor 123" />
           </label>
-          <button type="button" class="primary-btn" id="btn-play">Play</button>
+          <button type="button" class="primary-btn" id="btn-play">${mode === 'online' ? 'Play Online' : 'Play'}</button>
           <button type="button" class="ghost-btn" id="btn-shipwright">Shipwright</button>
           ${this.renderDifficultySlider(loadDifficulty())}
           ${this.renderQualitySwitch(quality, effectiveQuality)}
@@ -171,11 +206,79 @@ export class Menu {
             <div>Move: <kbd>WASD</kbd> or arrows. Fire left/right: hold <kbd>Q</kbd> / <kbd>E</kbd> or click.</div>
             <div>Torpedo: <kbd>Space</kbd> or <kbd>F</kbd>. Ability: <kbd>R</kbd> or <kbd>Shift</kbd>. Pause: <kbd>Esc</kbd>.</div>
             <div class="touch-hint">Touch: move stick, hold PORT / STBD, TORP, ABILITY.</div>
+            <div class="online-hint">Online: up to 12 sailors. No chat, no accounts. Coins stay on this device.</div>
           </div>
         </div>
         <div class="scroll-rod bottom" aria-hidden="true"></div>
       </div>`;
     this.bindTitle();
+  }
+
+  showFinding(): void {
+    this.panel.classList.remove('hidden');
+    this.panel.innerHTML = `
+      <div class="parchment-scroll compact-scroll">
+        <div class="scroll-rod top" aria-hidden="true"></div>
+        <div class="menu-card chart-panel lobby-card">
+          <div class="chart-ornament" aria-hidden="true"></div>
+          <h1 class="menu-title small">Finding a room…</h1>
+          <p class="lobby-blurb">Looking for an open sea.</p>
+          <button type="button" class="ghost-btn" id="btn-cancel-online">Cancel</button>
+        </div>
+        <div class="scroll-rod bottom" aria-hidden="true"></div>
+      </div>`;
+    document.getElementById('btn-cancel-online')?.addEventListener('click', () => this.onCancelOnline?.());
+  }
+
+  /**
+   * Build the lobby once, then patch timer / list / meta in place.
+   * Rebuilding every frame restarted the scrollUnroll fade and ate Start-now clicks.
+   */
+  showLobby(view: LobbyView): void {
+    this.panel.classList.remove('hidden');
+    if (!this.panel.querySelector('.lobby-card #btn-start-now')) {
+      this.panel.innerHTML = `
+        <div class="parchment-scroll compact-scroll lobby-scroll">
+          <div class="scroll-rod top" aria-hidden="true"></div>
+          <div class="menu-card chart-panel lobby-card">
+            <div class="chart-ornament" aria-hidden="true"></div>
+            <p class="lobby-kicker" id="lobby-kicker">Room ${view.room}</p>
+            <h1 class="menu-title small">Waiting room</h1>
+            <div class="lobby-timer" id="lobby-timer" aria-live="polite">0:00</div>
+            <p class="lobby-meta" id="lobby-meta"></p>
+            <ul class="lobby-list" id="lobby-list"></ul>
+            <button type="button" class="primary-btn" id="btn-start-now">Start now</button>
+            <button type="button" class="ghost-btn" id="btn-cancel-online">Leave</button>
+          </div>
+          <div class="scroll-rod bottom" aria-hidden="true"></div>
+        </div>`;
+      document.getElementById('btn-start-now')?.addEventListener('click', () => this.onStartNow?.());
+      document.getElementById('btn-cancel-online')?.addEventListener('click', () => this.onCancelOnline?.());
+    }
+    this.patchLobby(view);
+  }
+
+  private patchLobby(view: LobbyView): void {
+    const secs = Math.max(0, Math.ceil(view.remainingMs / 1000));
+    const coinLabel = formatCoinMult(view.coinMult);
+    const kicker = document.getElementById('lobby-kicker');
+    const timer = document.getElementById('lobby-timer');
+    const meta = document.getElementById('lobby-meta');
+    const list = document.getElementById('lobby-list');
+    if (kicker) kicker.textContent = `Room ${view.room}`;
+    if (timer) timer.textContent = formatTime(secs);
+    if (meta) {
+      meta.textContent = `${view.players.length} / 12 · ${view.difficultyLabel} · ${coinLabel} coins`;
+    }
+    if (list) {
+      const next = view.players
+        .map(
+          (p) =>
+            `<li class="${p.you ? 'you' : ''}">${escapeAttr(p.name)}${p.you ? ' <span class="you-tag">(you)</span>' : ''}</li>`,
+        )
+        .join('');
+      if (list.innerHTML !== next) list.innerHTML = next;
+    }
   }
 
   showPause(
@@ -287,7 +390,7 @@ export class Menu {
   private bindTitle(): void {
     const play = () => {
       const raw = (document.getElementById('nick-input') as HTMLInputElement)?.value ?? '';
-      const name = sanitizeNickname(raw);
+      const name = sanitizeNickname(raw || this.defaultNick());
       localStorage.setItem(NICK_KEY, name);
       this.hide();
       this.onPlay?.(name);
@@ -296,6 +399,15 @@ export class Menu {
     document.getElementById('btn-shipwright')?.addEventListener('click', () => this.onOpenShop?.());
     document.getElementById('nick-input')?.addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Enter') play();
+    });
+    this.panel.querySelectorAll('.mode-opt').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn as HTMLElement).dataset.mode as PlayMode;
+        this.savePlayMode(mode);
+        this.panel.querySelectorAll('.mode-opt').forEach((b) => b.classList.toggle('active', b === btn));
+        const playBtn = document.getElementById('btn-play');
+        if (playBtn) playBtn.textContent = mode === 'online' ? 'Play Online' : 'Play';
+      });
     });
     this.bindDifficultySlider();
     this.bindSharedSettings();

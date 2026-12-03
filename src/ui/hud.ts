@@ -8,7 +8,7 @@ import {
   UPGRADE_BLURBS,
   UPGRADE_LABELS,
 } from '../game/shipStats';
-import type { ShipPath, UpgradeKind, WorldState } from '../game/types';
+import type { ShipPath, ShipState, UpgradeKind, WorldState } from '../game/types';
 import type { ResolvedQuality } from '../render/quality';
 import { leaderboardEntries } from '../render/renderer';
 import { GAME_TITLE_VERSIONED } from '../version';
@@ -64,6 +64,7 @@ export class Hud {
   private abilityFill!: HTMLElement;
   private metaEl!: HTMLElement;
   private buffRow!: HTMLElement;
+  private onlineChip: HTMLElement;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -121,7 +122,10 @@ export class Hud {
     this.settingsBtn.addEventListener('click', () => this.onSettingsOpen?.());
     this.fpsText = document.createElement('span');
     this.fpsText.className = 'hud-fps';
-    this.fpsRow.append(this.settingsBtn, this.fpsText);
+    this.onlineChip = document.createElement('div');
+    this.onlineChip.className = 'online-chip chart-panel hidden';
+    this.onlineChip.setAttribute('aria-live', 'polite');
+    this.fpsRow.append(this.settingsBtn, this.onlineChip, this.fpsText);
 
     this.feedEl = document.createElement('div');
     this.feedEl.className = 'sink-feed';
@@ -168,6 +172,16 @@ export class Hud {
     this.toastEl.textContent = msg;
     this.toastEl.classList.remove('hidden');
     this.toastTimer = 4.2;
+  }
+
+  setOnlineTag(players: number | null): void {
+    if (players == null || players <= 0) {
+      this.onlineChip.classList.add('hidden');
+      this.onlineChip.textContent = '';
+      return;
+    }
+    this.onlineChip.classList.remove('hidden');
+    this.onlineChip.textContent = `Online · ${players} player${players === 1 ? '' : 's'}`;
   }
 
   startTutorialIfNeeded(): void {
@@ -248,18 +262,30 @@ export class Hud {
       this.lastLbRender = now;
       const compact = this.isCompactScreen();
       const collapsed = compact && !this.lbExpanded;
-      const allRanked = leaderboardEntries(world, 20);
-      const shown = allRanked.slice(0, collapsed ? 3 : 8);
+      const allRanked = leaderboardEntries(world, 40);
+      const topN = collapsed ? 3 : 8;
+      const shown = allRanked.slice(0, topN);
       const playerRank = allRanked.findIndex((s) => s.id === world.playerId);
-      const appendSelf = collapsed && playerRank >= 3 ? allRanked[playerRank] : null;
+      const selfInShown = playerRank >= 0 && playerRank < topN;
+      const appendSelf = !selfInShown && playerRank >= 0 ? allRanked[playerRank] : null;
 
       this.lb.classList.toggle('compact', compact);
       this.lb.classList.toggle('expanded', compact && this.lbExpanded);
       const toggleHint = compact ? `<span class="lb-toggle">${this.lbExpanded ? '▴' : '▾'}</span>` : '';
 
       let rows = shown.map((s, i) => renderRow(s, i + 1, world.playerId, compact)).join('');
+      const shownIds = new Set(shown.map((s) => s.id));
+      if (appendSelf) shownIds.add(appendSelf.id);
+      const hiddenHumans = humansOutsideBoard(world, shownIds, allRanked);
+      if (appendSelf || hiddenHumans.length) {
+        rows += '<div class="lb-sep"></div>';
+      }
       if (appendSelf) {
-        rows += `<div class="lb-sep"></div>${renderRow(appendSelf, playerRank + 1, world.playerId, compact)}`;
+        rows += renderRow(appendSelf, playerRank + 1, world.playerId, compact);
+      }
+      for (const h of hiddenHumans) {
+        const rank = allRanked.findIndex((s) => s.id === h.id);
+        rows += renderRow(h, rank >= 0 ? rank + 1 : 0, world.playerId, compact);
       }
       this.lb.innerHTML = `<div class="lb-title"><span>Rankings</span>${toggleHint}</div>${rows}`;
     }
@@ -452,18 +478,35 @@ export class Hud {
 }
 
 function renderRow(
-  s: { id: number; name: string; score: number; isBounty?: boolean },
+  s: { id: number; name: string; score: number; isBounty?: boolean; isBot?: boolean },
   rank: number,
   playerId: number,
   compact = false,
 ): string {
   const { base, isBot } = botDisplayParts(s.name);
+  const botShip = isBot || !!s.isBot;
   const you = s.id === playerId ? ' you' : '';
+  const human = !botShip ? ' human' : ' bot';
   const crown = s.isBounty ? '<span class="bounty-star">★ </span>' : '';
   const chars = Array.from(base);
   const shown = compact && chars.length > 11 ? `${chars.slice(0, 10).join('')}…` : base;
-  const bot = isBot ? '<span class="bot-tag"> [BOT]</span>' : '';
-  return `<div class="lb-row${you}"><span class="lb-rank">${rank}</span><span class="lb-name">${crown}${escapeHtml(shown)}${bot}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
+  const bot = botShip ? '<span class="bot-tag">[BOT]</span>' : '';
+  const rankText = rank > 0 ? String(rank) : '–';
+  return `<div class="lb-row${you}${human}"><span class="lb-rank">${rankText}</span><span class="lb-name"><span class="lb-text">${crown}${escapeHtml(shown)}</span>${bot}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
+}
+
+/** Human ships that are not already on the board, so every player always sees every other player. */
+function humansOutsideBoard(world: WorldState, shownIds: Set<number>, ranked: ShipState[]): ShipState[] {
+  return world.ships
+    .filter((s) => !s.isBot && !s.isEventGalleon && !shownIds.has(s.id))
+    .sort((a, b) => {
+      const ra = ranked.findIndex((x) => x.id === a.id);
+      const rb = ranked.findIndex((x) => x.id === b.id);
+      if (ra >= 0 && rb >= 0) return ra - rb;
+      if (ra >= 0) return -1;
+      if (rb >= 0) return 1;
+      return b.score - a.score;
+    });
 }
 
 function setTouchReady(id: string, pct: number, ready: boolean): void {

@@ -91,9 +91,15 @@ export function sanitizeNickname(raw: string): string {
     n = n.replace(/\[BOT\]/gi, '');
   } while (n !== prev);
   n = n.trim();
-  n = n.replace(/\s+/g, ' ').slice(0, 18);
-  if (!n) n = 'Sailor';
+  n = n.replace(/\s+/g, ' ').slice(0, 14);
+  if (!n) n = randomSailorName();
   return n;
+}
+
+/** Default callsign like "Sailor 123". */
+export function randomSailorName(): string {
+  const n = 100 + Math.floor(Math.random() * 900);
+  return `Sailor ${n}`;
 }
 
 export function makeBotName(rng: RngLike, used?: Set<string>): string {
