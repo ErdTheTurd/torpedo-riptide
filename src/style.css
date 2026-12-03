@@ -919,6 +919,14 @@ body {
 }
 
 .lb-name {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.lb-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -934,9 +942,13 @@ body {
   font-weight: 700;
 }
 
-.lb-row.human .lb-name {
+.lb-row.human {
+  box-shadow: inset 2px 0 0 rgba(13, 43, 54, 0.55);
+}
+
+.lb-row.human .lb-text {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .lb-row.bot {
@@ -953,9 +965,11 @@ body {
 }
 
 .bot-tag {
+  flex: 0 0 auto;
   font-size: 0.72em;
-  opacity: 0.62;
+  opacity: 0.7;
   font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 /* Hull, Broadside, Torpedo Pips, Ability & Buffs Panel */
@@ -1180,10 +1194,6 @@ body {
     font-size: 0.66rem;
     padding: 5px 6px;
     box-shadow: 2px 3px 0 rgba(13, 43, 54, 0.25);
-  }
-
-  .lb-name .bot-tag {
-    display: none;
   }
 
   .lb-title {

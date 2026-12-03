@@ -8,7 +8,7 @@ import {
   UPGRADE_BLURBS,
   UPGRADE_LABELS,
 } from '../game/shipStats';
-import type { ShipPath, UpgradeKind, WorldState } from '../game/types';
+import type { ShipPath, ShipState, UpgradeKind, WorldState } from '../game/types';
 import type { ResolvedQuality } from '../render/quality';
 import { leaderboardEntries } from '../render/renderer';
 import { GAME_TITLE_VERSIONED } from '../version';
@@ -274,8 +274,18 @@ export class Hud {
       const toggleHint = compact ? `<span class="lb-toggle">${this.lbExpanded ? '▴' : '▾'}</span>` : '';
 
       let rows = shown.map((s, i) => renderRow(s, i + 1, world.playerId, compact)).join('');
+      const shownIds = new Set(shown.map((s) => s.id));
+      if (appendSelf) shownIds.add(appendSelf.id);
+      const hiddenHumans = humansOutsideBoard(world, shownIds, allRanked);
+      if (appendSelf || hiddenHumans.length) {
+        rows += '<div class="lb-sep"></div>';
+      }
       if (appendSelf) {
-        rows += `<div class="lb-sep"></div>${renderRow(appendSelf, playerRank + 1, world.playerId, compact)}`;
+        rows += renderRow(appendSelf, playerRank + 1, world.playerId, compact);
+      }
+      for (const h of hiddenHumans) {
+        const rank = allRanked.findIndex((s) => s.id === h.id);
+        rows += renderRow(h, rank >= 0 ? rank + 1 : 0, world.playerId, compact);
       }
       this.lb.innerHTML = `<div class="lb-title"><span>Rankings</span>${toggleHint}</div>${rows}`;
     }
@@ -480,8 +490,23 @@ function renderRow(
   const crown = s.isBounty ? '<span class="bounty-star">★ </span>' : '';
   const chars = Array.from(base);
   const shown = compact && chars.length > 11 ? `${chars.slice(0, 10).join('')}…` : base;
-  const bot = botShip ? '<span class="bot-tag"> [BOT]</span>' : '';
-  return `<div class="lb-row${you}${human}"><span class="lb-rank">${rank}</span><span class="lb-name">${crown}${escapeHtml(shown)}${bot}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
+  const bot = botShip ? '<span class="bot-tag">[BOT]</span>' : '';
+  const rankText = rank > 0 ? String(rank) : '–';
+  return `<div class="lb-row${you}${human}"><span class="lb-rank">${rankText}</span><span class="lb-name"><span class="lb-text">${crown}${escapeHtml(shown)}</span>${bot}</span><span class="lb-score">${Math.floor(s.score)}</span></div>`;
+}
+
+/** Human ships that are not already on the board, so every player always sees every other player. */
+function humansOutsideBoard(world: WorldState, shownIds: Set<number>, ranked: ShipState[]): ShipState[] {
+  return world.ships
+    .filter((s) => !s.isBot && !s.isEventGalleon && !shownIds.has(s.id))
+    .sort((a, b) => {
+      const ra = ranked.findIndex((x) => x.id === a.id);
+      const rb = ranked.findIndex((x) => x.id === b.id);
+      if (ra >= 0 && rb >= 0) return ra - rb;
+      if (ra >= 0) return -1;
+      if (rb >= 0) return 1;
+      return b.score - a.score;
+    });
 }
 
 function setTouchReady(id: string, pct: number, ready: boolean): void {
