@@ -64,6 +64,7 @@ export class Hud {
   private abilityFill!: HTMLElement;
   private metaEl!: HTMLElement;
   private buffRow!: HTMLElement;
+  private onlineChip: HTMLElement;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -121,7 +122,10 @@ export class Hud {
     this.settingsBtn.addEventListener('click', () => this.onSettingsOpen?.());
     this.fpsText = document.createElement('span');
     this.fpsText.className = 'hud-fps';
-    this.fpsRow.append(this.settingsBtn, this.fpsText);
+    this.onlineChip = document.createElement('div');
+    this.onlineChip.className = 'online-chip chart-panel hidden';
+    this.onlineChip.setAttribute('aria-live', 'polite');
+    this.fpsRow.append(this.settingsBtn, this.onlineChip, this.fpsText);
 
     this.feedEl = document.createElement('div');
     this.feedEl.className = 'sink-feed';
@@ -168,6 +172,16 @@ export class Hud {
     this.toastEl.textContent = msg;
     this.toastEl.classList.remove('hidden');
     this.toastTimer = 4.2;
+  }
+
+  setOnlineTag(players: number | null): void {
+    if (players == null || players <= 0) {
+      this.onlineChip.classList.add('hidden');
+      this.onlineChip.textContent = '';
+      return;
+    }
+    this.onlineChip.classList.remove('hidden');
+    this.onlineChip.textContent = `Online · ${players} player${players === 1 ? '' : 's'}`;
   }
 
   startTutorialIfNeeded(): void {

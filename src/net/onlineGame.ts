@@ -1,0 +1,492 @@
+import { DT } from '../game/constants';
+import {
+  claimFirstSailBonus,
+  computeCoinReward,
+  consumeArmedBoosts,
+  grantCoins,
+  loadCosmetics,
+  type CoinBreakdown,
+} from '../game/cosmetics';
+import { getDifficulty, loadDifficulty, type DifficultyId } from '../game/difficulty';
+import { META_UPGRADES } from '../game/metaProgress';
+import {
+  addHumanShip,
+  createOnlineArena,
+  packLoadoutClaim,
+  removeHumanBySid,
+  retargetOnlineBots,
+  stepSim,
+  unpackLoadoutClaim,
+} from '../game/sim';
+import type { InputState, WorldState } from '../game/types';
+import { emptyInput } from '../game/types';
+import { botTargetFor, LOBBY_REBROADCAST_MS, NET, ROOM_CAPACITY } from './config';
+import type { LobbyMsg } from './protocol';
+import { OnlineSession } from './session';
+
+export type OnlinePhase = 'finding' | 'lobby' | 'playing' | 'dead';
+
+export interface LobbyView {
+  room: number;
+  players: Array<{ sid: string; name: string; you: boolean }>;
+  remainingMs: number;
+  difficultyLabel: string;
+  coinMult: number;
+  canStart: boolean;
+}
+
+export interface OnlineHooks {
+  onLobby(view: LobbyView | null): void;
+  onPlaying(): void;
+  onToast(msg: string): void;
+}
+
+/**
+ * Host-authoritative online match controller.
+ * Owns the session, lobby clock, and host/client tick paths.
+ */
+export class OnlineGame {
+  session: OnlineSession | null = null;
+  world: WorldState | null = null;
+  phase: OnlinePhase = 'finding';
+  hosting = false;
+  private hooks: OnlineHooks;
+  private accum = 0;
+  private hostTicks = 0;
+  private lastLobbyBroadcastAt = 0;
+  private claimApplied = new Set<string>();
+  private roomDiff: DifficultyId = 'normal';
+  private timeAliveAcc = 0;
+  private cashed = false;
+  private deathStats: WorldState['stats'] | null = null;
+  private localDoubleCoins = false;
+  private boostsConsumed = false;
+
+  constructor(hooks: OnlineHooks) {
+    this.hooks = hooks;
+  }
+
+  get playerCount(): number {
+    return this.session?.playerCount ?? 0;
+  }
+
+  get roomIndex(): number {
+    return this.session?.roomIndex ?? 0;
+  }
+
+  get difficultyLabel(): string {
+    return getDifficulty(this.session?.difficultyId ?? this.roomDiff).label;
+  }
+
+  get coinMult(): number {
+    return this.session?.coinMult ?? getDifficulty(this.roomDiff).coinMult;
+  }
+
+  lobbyView(): LobbyView | null {
+    const s = this.session;
+    if (!s || this.phase !== 'lobby') return null;
+    const diff = getDifficulty(s.difficultyId);
+    return {
+      room: s.roomIndex,
+      players: [...s.presence().values()]
+        .sort((a, b) => a.joinedAt - b.joinedAt || (a.sid < b.sid ? -1 : 1))
+        .map((m) => ({ sid: m.sid, name: m.name, you: m.sid === s.sid })),
+      remainingMs: s.lobbyRemainingMs(),
+      difficultyLabel: diff.label,
+      coinMult: s.coinMult,
+      canStart: true,
+    };
+  }
+
+  async start(name: string): Promise<void> {
+    await this.stop();
+    this.phase = 'finding';
+    this.cashed = false;
+    this.deathStats = null;
+    this.timeAliveAcc = 0;
+    this.boostsConsumed = false;
+    this.localDoubleCoins = false;
+    this.roomDiff = loadDifficulty().id;
+    const session = new OnlineSession({
+      onPresence: () => this.handlePresence(),
+      onLobby: (msg) => this.handleLobbyMsg(msg),
+      onStartRequest: () => this.tryStartMatch(),
+    });
+    this.session = session;
+    const claim = this.buildClaim();
+    session.sendLoadout(claim);
+    try {
+      await session.join(name);
+      session.sendLoadout(claim);
+      await this.waitForRoom(session);
+    } catch (err) {
+      await this.stop();
+      throw err;
+    }
+    if (session.matchPhase === 'playing') {
+      this.enterPlaying();
+    } else {
+      this.phase = 'lobby';
+      this.hooks.onLobby(this.lobbyView());
+    }
+  }
+
+  requestStartNow(): void {
+    this.session?.requestStart();
+  }
+
+  async stop(): Promise<void> {
+    const s = this.session;
+    this.session = null;
+    this.hosting = false;
+    this.world = null;
+    this.phase = 'finding';
+    this.claimApplied.clear();
+    this.hooks.onLobby(null);
+    if (s) await s.leave().catch(() => undefined);
+  }
+
+  /** Sampled each frame while online. Pause must not freeze the online world. */
+  tick(dt: number, sampleInput: () => InputState, paused: boolean): WorldState | null {
+    const s = this.session;
+    if (!s) return null;
+    if (s.matchPhase === 'lobby' || this.phase === 'lobby') {
+      this.tickLobby(s, dt);
+      return this.world;
+    }
+    if (this.hosting && this.world) {
+      this.tickHost(s, this.world, dt, sampleInput, paused);
+      return this.world;
+    }
+    return this.tickClient(s, dt, sampleInput, paused);
+  }
+
+  /** Bank coins once for death or quit. Uses death stats when sunk, else live world stats. */
+  takeDeathPayout(): { stats: WorldState['stats']; earned: CoinBreakdown } | null {
+    if (this.cashed) return null;
+    const stats =
+      this.deathStats ??
+      (this.world
+        ? { ...this.world.stats }
+        : null);
+    if (!stats) return null;
+    this.cashed = true;
+    const save = loadCosmetics();
+    const shopCoin = resolveLocalCoinMult(save);
+    const roomMult = this.coinMult;
+    const firstSail = claimFirstSailBonus();
+    const earned = computeCoinReward(
+      stats,
+      1,
+      stats.heldBounty,
+      firstSail,
+      shopCoin * roomMult,
+      this.localDoubleCoins,
+    );
+    if (earned.total > 0) grantCoins(loadCosmetics(), earned.total);
+    return { stats, earned };
+  }
+
+  private buildClaim() {
+    const save = loadCosmetics();
+    // Announce armed boosts without consuming yet — consume when the match starts.
+    return packLoadoutClaim({
+      equipped: save.equipped,
+      upgrades: save.upgrades,
+      armedBoosts: save.armedBoosts,
+    });
+  }
+
+  private consumeLocalBoostsOnce(): void {
+    if (this.boostsConsumed) return;
+    this.boostsConsumed = true;
+    const consumed = consumeArmedBoosts(loadCosmetics());
+    this.localDoubleCoins = consumed.armed.includes('double_coins');
+    const claim = packLoadoutClaim({
+      equipped: consumed.state.equipped,
+      upgrades: consumed.state.upgrades,
+      armedBoosts: consumed.armed,
+    });
+    this.session?.sendLoadout(claim);
+  }
+
+  private async waitForRoom(session: OnlineSession): Promise<void> {
+    const deadline = performance.now() + 4000;
+    while (this.session === session && !this.roomReady(session)) {
+      if (performance.now() > deadline) throw new Error('Room did not sync');
+      await new Promise((res) => window.setTimeout(res, 50));
+    }
+    if (this.session !== session) throw new Error('Online join cancelled');
+  }
+
+  private roomReady(session: OnlineSession): boolean {
+    if (session.matchPhase === 'lobby') return true;
+    if (session.matchPhase === 'playing') {
+      return session.isHost ? !!this.world : session.mirror.localShipId() !== undefined;
+    }
+    return this.phase === 'lobby' || this.phase === 'playing';
+  }
+
+  private handleLobbyMsg(msg: LobbyMsg): void {
+    if (msg.phase === 'playing') {
+      if (this.phase === 'lobby' || this.phase === 'finding') {
+        this.phase = 'playing';
+        if (!this.hosting) {
+          this.world = null;
+          this.accum = 0;
+        }
+        this.hooks.onLobby(null);
+        this.enterPlaying();
+      }
+      return;
+    }
+    if (this.phase === 'finding' || this.phase === 'lobby') {
+      this.phase = 'lobby';
+      this.hooks.onLobby(this.lobbyView());
+    }
+  }
+
+  private enterPlaying(): void {
+    this.phase = 'playing';
+    this.accum = 0;
+    this.consumeLocalBoostsOnce();
+    this.hooks.onLobby(null);
+    this.hooks.onPlaying();
+    const s = this.session;
+    const claim = s?.loadoutFor(s.sid);
+    if (s && claim && !s.isHost) s.sendLoadout(claim);
+  }
+
+  private handlePresence(): void {
+    const s = this.session;
+    if (!s) return;
+    if (this.phase === 'lobby') this.hooks.onLobby(this.lobbyView());
+
+    if (s.isHost) {
+      if (!this.hosting) this.becomeHost();
+      else if (s.matchPhase === 'playing') {
+        this.reconcileHumans();
+        if (this.world) {
+          s.requestFullSync();
+          s.broadcastSnapshot(this.world, performance.now());
+        }
+      } else if (s.matchPhase === 'lobby') {
+        s.broadcastLobby();
+        this.hooks.onLobby(this.lobbyView());
+        if (s.playerCount >= ROOM_CAPACITY) this.tryStartMatch();
+      }
+    } else if (this.hosting) {
+      this.hosting = false;
+      if (s.matchPhase !== 'playing') this.world = null;
+    }
+  }
+
+  private becomeHost(): void {
+    const s = this.session;
+    if (!s) return;
+    this.hosting = true;
+    this.hostTicks = 0;
+    const mirror = s.mirror;
+
+    if (mirror.hasSnapshot() || s.matchPhase === 'playing') {
+      const diff = getDifficulty(s.difficultyId);
+      const world = mirror.hasSnapshot()
+        ? mirror.buildHostWorld(s.seed, diff.label, diff.id, s.coinMult)
+        : createOnlineArena(s.seed, diff, botTargetFor(s.playerCount, diff.botCount));
+      world.online = true;
+      this.world = world;
+      this.reconcileHumans();
+      s.matchPhase = 'playing';
+      s.requestFullSync();
+      s.markPlaying();
+      if (this.phase !== 'playing' && this.phase !== 'dead') this.enterPlaying();
+      s.broadcastSnapshot(world, performance.now());
+      return;
+    }
+
+    if (s.startsAt) s.adoptLobby(s.startsAt);
+    else {
+      const diff = loadDifficulty();
+      s.beginLobby(Date.now() + 60_000, diff.id, diff.coinMult, s.seed);
+    }
+    this.phase = 'lobby';
+    this.world = null;
+    this.hooks.onLobby(this.lobbyView());
+  }
+
+  private reconcileHumans(): void {
+    const s = this.session;
+    const world = this.world;
+    if (!s || !world) return;
+    const present = s.presence();
+    let changed = false;
+    for (const ship of [...world.ships]) {
+      if (ship.sid && !present.has(ship.sid)) {
+        removeHumanBySid(world, ship.sid);
+        this.claimApplied.delete(ship.sid);
+        changed = true;
+      }
+    }
+    for (const meta of present.values()) {
+      if (world.ships.some((sh) => sh.sid === meta.sid)) continue;
+      this.spawnHuman(world, meta.sid, meta.name);
+      changed = true;
+    }
+    const self = world.ships.find((sh) => sh.sid === s.sid);
+    if (self) world.playerId = self.id;
+    const diff = getDifficulty(s.difficultyId);
+    retargetOnlineBots(world, botTargetFor(present.size, diff.botCount));
+    if (changed) s.requestFullSync();
+  }
+
+  private spawnHuman(world: WorldState, sid: string, name: string): void {
+    const s = this.session;
+    const claim = s?.loadoutFor(sid);
+    const unpacked = claim
+      ? unpackLoadoutClaim(claim)
+      : unpackLoadoutClaim({
+          cosmetics: { hull: null, sails: null, flag: null, trail: null, figurehead: null },
+          upgrades: META_UPGRADES.map(() => 0),
+          boosts: [0, 0, 0, 0],
+        });
+    unpacked.name = name;
+    unpacked.sid = sid;
+    addHumanShip(world, unpacked);
+    this.claimApplied.add(sid);
+  }
+
+  private tryStartMatch(): void {
+    const s = this.session;
+    if (!s?.isHost || s.matchPhase !== 'lobby') return;
+    this.startMatch();
+  }
+
+  private startMatch(): void {
+    const s = this.session;
+    if (!s?.isHost) return;
+    const diff = getDifficulty(s.difficultyId);
+    const world = createOnlineArena(s.seed, diff, botTargetFor(s.playerCount, diff.botCount));
+    this.world = world;
+    this.hosting = true;
+    this.hostTicks = 0;
+    this.accum = 0;
+    this.claimApplied.clear();
+    for (const meta of s.presence().values()) {
+      this.spawnHuman(world, meta.sid, meta.name);
+    }
+    const self = world.ships.find((sh) => sh.sid === s.sid);
+    if (self) world.playerId = self.id;
+    s.markPlaying();
+    s.requestFullSync();
+    s.broadcastSnapshot(world, performance.now());
+    this.enterPlaying();
+  }
+
+  private tickLobby(s: OnlineSession, dt: number): void {
+    if (this.hosting && s.isHost && s.matchPhase === 'lobby') {
+      const now = Date.now();
+      if (now - this.lastLobbyBroadcastAt >= LOBBY_REBROADCAST_MS) {
+        s.broadcastLobby();
+        this.lastLobbyBroadcastAt = now;
+      }
+      if (s.playerCount >= ROOM_CAPACITY || s.lobbyRemainingMs(now) <= 0) {
+        this.tryStartMatch();
+        return;
+      }
+      this.hooks.onLobby(this.lobbyView());
+    } else if (this.phase === 'lobby') {
+      this.hooks.onLobby(this.lobbyView());
+    }
+    // Decorative ambient field under the lobby card (local only).
+    if (!this.world || this.world.online) {
+      // keep null during lobby — main renders ambience
+      this.world = null;
+    }
+    void dt;
+  }
+
+  private tickHost(
+    s: OnlineSession,
+    world: WorldState,
+    dt: number,
+    sampleInput: () => InputState,
+    paused: boolean,
+  ): void {
+    for (const sid of s.drainLoadouts()) {
+      if (this.claimApplied.has(sid)) continue;
+      const meta = s.presence().get(sid);
+      if (meta) this.spawnHuman(world, sid, meta.name);
+    }
+    this.accum += dt;
+    let steps = 0;
+    while (this.accum >= DT && steps < 5) {
+      const intents = this.hostIntents(s, world, sampleInput, paused);
+      stepSim(world, intents);
+      this.hostTicks++;
+      s.recordEvents(world.events);
+      if (this.hostTicks % NET.ticksPerSnapshot === 0) s.broadcastSnapshot(world, performance.now());
+      this.accum -= DT;
+      steps++;
+      this.trackLocalDeath(world);
+    }
+  }
+
+  private hostIntents(
+    s: OnlineSession,
+    world: WorldState,
+    sampleInput: () => InputState,
+    paused: boolean,
+  ): Map<number, InputState> {
+    const bySid = new Map<string, number>();
+    for (const sh of world.ships) {
+      if (sh.sid && sh.sid !== s.sid) bySid.set(sh.sid, sh.id);
+    }
+    const intents = s.hostIntents(bySid, performance.now());
+    const local = world.ships.find((sh) => sh.sid === s.sid);
+    if (local) {
+      intents.set(
+        local.id,
+        this.phase === 'playing' && !paused ? sampleInput() : emptyInput(),
+      );
+    }
+    return intents;
+  }
+
+  private tickClient(
+    s: OnlineSession,
+    dt: number,
+    sampleInput: () => InputState,
+    paused: boolean,
+  ): WorldState | null {
+    const input = this.phase === 'playing' && !paused ? sampleInput() : emptyInput();
+    s.sendIntent(input);
+    const display = s.mirror.buildDisplay(performance.now(), dt, input);
+    if (!display) return null;
+    display.online = true;
+    display.runMods.difficultyId = s.difficultyId;
+    display.runMods.difficultyLabel = getDifficulty(s.difficultyId).label;
+    display.runMods.coinMult = s.coinMult;
+    this.world = display;
+    this.trackLocalDeath(display);
+    return display;
+  }
+
+  private trackLocalDeath(world: WorldState): void {
+    if (this.phase !== 'playing' || this.cashed) return;
+    const me = world.ships.find((s) => s.id === world.playerId);
+    if (!me) return;
+    if (me.alive || me.sinking < 1) {
+      this.timeAliveAcc = world.stats.timeAlive || this.timeAliveAcc;
+      return;
+    }
+    world.stats.timeAlive = Math.max(world.stats.timeAlive, this.timeAliveAcc);
+    this.deathStats = { ...world.stats };
+    this.phase = 'dead';
+    world.gameOver = true;
+  }
+}
+
+function resolveLocalCoinMult(save: ReturnType<typeof loadCosmetics>): number {
+  const lv = save.upgrades.coin_bonus ?? 0;
+  return 1 + lv * 0.06;
+}

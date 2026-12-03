@@ -539,6 +539,98 @@ body {
   color: var(--paper);
 }
 
+.mode-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  margin: 4px 0 12px;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.mode-opt {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  padding: 8px 10px;
+  border: 0;
+  border-right: 2px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.mode-opt:last-child {
+  border-right: 0;
+}
+
+.mode-opt.active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.online-hint {
+  margin-top: 4px;
+  opacity: 0.9;
+}
+
+.lobby-card .lobby-kicker {
+  margin: 0 0 4px;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  letter-spacing: 0.04em;
+}
+
+.lobby-blurb,
+.lobby-meta {
+  margin: 6px 0 10px;
+  font-size: 0.95rem;
+  color: var(--ink-soft);
+}
+
+.lobby-timer {
+  font-family: var(--font-display);
+  font-size: 2.2rem;
+  line-height: 1;
+  margin: 8px 0 4px;
+  color: var(--rust);
+}
+
+.lobby-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  text-align: left;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.lobby-list li {
+  padding: 5px 8px;
+  border-bottom: 1px dashed rgba(13, 43, 54, 0.22);
+  font-size: 0.98rem;
+}
+
+.lobby-list li.you {
+  background: rgba(196, 163, 90, 0.22);
+}
+
+.you-tag {
+  color: var(--rust);
+  font-size: 0.85rem;
+}
+
+.online-chip {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  padding: 3px 8px;
+  border: 1.5px solid var(--ink);
+  background: rgba(232, 220, 196, 0.88);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
 .menu-toggles {
   display: flex;
   justify-content: center;

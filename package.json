@@ -10,7 +10,11 @@
     "preview": "vite preview"
   },
   "devDependencies": {
+    "playwright": "^1.65.2",
     "typescript": "~5.7.2",
     "vite": "^6.0.5"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0"
   }
 }

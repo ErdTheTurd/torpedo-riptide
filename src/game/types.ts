@@ -62,6 +62,8 @@ export interface ShipState {
   id: number;
   name: string;
   isBot: boolean;
+  /** Online human session id; null for bots and offline solo. */
+  sid?: string | null;
   isEventGalleon?: boolean;
   personality?: BotPersonality;
   skill?: number; // 0.35..1.0 bot skill weight
@@ -142,6 +144,10 @@ export interface ShipState {
   shopSpeedMult: number;
   /** Extra torpedo max charges from shop upgrades/boosts. */
   shopTorpBonus: number;
+  /** Per-ship loot magnet radius (online humans). */
+  shopLootMagnet?: number;
+  /** Per-ship extra lives remaining (online humans). */
+  extraLives?: number;
 }
 
 export interface Cannonball {
@@ -337,6 +343,8 @@ export interface WorldState {
   pendingUpgradeOwed: number;
   pendingPathChoiceFor: number | null;
   gameOver: boolean;
+  /** Host-authoritative online match: auto-pick in-run upgrades/paths for all humans. */
+  online?: boolean;
   stats: GameStats;
   /** Per-run shop mods (permanent upgrades + armed boosts) + difficulty. */
   runMods: {

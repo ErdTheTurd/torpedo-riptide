@@ -498,6 +498,25 @@ export class Renderer {
           drawEventEdgeIndicator(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, bShip.x, bShip.y, '★ BOUNTY', P.mustardLight);
         }
       }
+      // Online: point at off-screen humans (beacon cadence is host-side; poses come every snap).
+      if (world.online) {
+        for (const ship of world.ships) {
+          if (ship.isBot || !ship.alive || ship.id === world.playerId) continue;
+          if (this.inView(ship.x, ship.y, ship.radius + 40)) continue;
+          drawEventEdgeIndicator(
+            ctx,
+            this.cam.x,
+            this.cam.y,
+            this.w,
+            this.h,
+            this.cam.zoom,
+            ship.x,
+            ship.y,
+            ship.name.slice(0, 10),
+            P.inkSoft,
+          );
+        }
+      }
     }
 
     // 16. Live Wind Compass Rose (bottom-right on desktop; top-center-left on mobile)

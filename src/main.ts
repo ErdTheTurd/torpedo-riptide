@@ -6,12 +6,13 @@ import {
   loadCosmetics,
   type CoinBreakdown,
 } from './game/cosmetics';
-import { type DifficultyId, loadDifficulty, saveDifficulty } from './game/difficulty';
+import { loadDifficulty, saveDifficulty, type DifficultyId } from './game/difficulty';
 import { choosePath, chooseUpgrade, createWorld, stepSim } from './game/sim';
 import type { InputState, ShipPath, WorldState } from './game/types';
 import { emptyInput } from './game/types';
 import { Sfx } from './audio/sfx';
 import { InputManager } from './input/inputManager';
+import { OnlineGame } from './net/onlineGame';
 import type { QualitySetting } from './render/quality';
 import { Renderer } from './render/renderer';
 import { Hud } from './ui/hud';
@@ -39,6 +40,8 @@ let latestInput: InputState = emptyInput();
 let ambience: WorldState = createWorld('Harbor', 42, { applyShopMeta: false });
 /** Prevents double-paying coins if death, quit, and pagehide all fire. */
 let runCashedOut = false;
+let online: OnlineGame | null = null;
+let onlineActive = false;
 
 function resize(): void {
   renderer.resize();
@@ -59,26 +62,20 @@ menu.onQualityChange = (q: QualitySetting) => {
 };
 menu.onResume = () => togglePause(false);
 menu.onReturnToHarbor = () => {
-  const payout = bankRunCoins();
-  paused = false;
-  playing = false;
-  world = null;
-  document.body.classList.remove('in-game');
-  setTouchVisible(false);
-  hud.hide();
-  menu.showTitle(
-    input.mouseSteer,
-    sfx.muted,
-    renderer.quality.setting,
-    renderer.quality.effective,
-    undefined,
-    payout && payout.total > 0 ? payout.total : undefined,
-  );
+  void returnToHarbor();
+};
+menu.onStartNow = () => online?.requestStartNow();
+menu.onCancelOnline = () => {
+  void cancelOnlineToTitle();
 };
 
 menu.onPlay = (name) => {
   void sfx.unlock();
-  startRun(name);
+  if (menu.loadPlayMode() === 'online') {
+    void beginOnline(name);
+  } else {
+    startRun(name);
+  }
 };
 
 let callsignDraft: string | null = null;
@@ -126,7 +123,7 @@ function setTouchVisible(show: boolean): void {
 
 /** A level-up or path picker is on screen; Pause must not stack on top of it. */
 function pickerBlocksPause(): boolean {
-  if (!world || world.gameOver) return false;
+  if (!world || world.gameOver || world.online) return false;
   return (
     world.pendingPathChoiceFor === world.playerId ||
     (world.pendingUpgradeFor === world.playerId && world.pendingUpgrades.length > 0)
@@ -144,7 +141,7 @@ function togglePause(nextPaused: boolean): void {
       sfx.muted,
       renderer.quality.setting,
       renderer.quality.effective,
-      world?.runMods.difficultyLabel,
+      onlineActive ? online?.difficultyLabel : world?.runMods.difficultyLabel,
     );
   } else {
     menu.hide();
@@ -156,6 +153,8 @@ function togglePause(nextPaused: boolean): void {
 
 function startRun(name: string): void {
   localStorage.setItem(NICK_KEY, name);
+  onlineActive = false;
+  hud.setOnlineTag(null);
   world = createWorld(name);
   playing = true;
   paused = false;
@@ -170,9 +169,97 @@ function startRun(name: string): void {
   setTouchVisible(showTouch);
 }
 
+async function beginOnline(name: string): Promise<void> {
+  localStorage.setItem(NICK_KEY, name);
+  menu.showFinding();
+  const game = new OnlineGame({
+    onLobby: (view) => {
+      if (view) menu.showLobby(view);
+    },
+    onPlaying: () => {
+      playing = true;
+      paused = false;
+      deathDelay = 0;
+      runCashedOut = false;
+      onlineActive = true;
+      document.body.classList.add('in-game');
+      menu.hide();
+      hud.show();
+      hud.startTutorialIfNeeded();
+      const showTouch = input.usingTouch || window.matchMedia('(pointer: coarse)').matches;
+      setTouchVisible(showTouch);
+      last = performance.now();
+    },
+    onToast: (msg) => hud.showToast(msg),
+  });
+  online = game;
+  // Tests can force a high room index so parallel clients share a quiet pool slot.
+  try {
+    await game.start(name);
+  } catch {
+    online = null;
+    onlineActive = false;
+    hud.showToast('Online play is unavailable. Playing offline.');
+    startRun(name);
+  }
+}
+
+async function cancelOnlineToTitle(): Promise<void> {
+  if (online) {
+    await online.stop();
+    online = null;
+  }
+  onlineActive = false;
+  playing = false;
+  paused = false;
+  world = null;
+  hud.setOnlineTag(null);
+  hud.hide();
+  document.body.classList.remove('in-game');
+  setTouchVisible(false);
+  menu.showTitle(
+    input.mouseSteer,
+    sfx.muted,
+    renderer.quality.setting,
+    renderer.quality.effective,
+  );
+}
+
+async function returnToHarbor(): Promise<void> {
+  const payout = bankRunCoins();
+  if (online) {
+    await online.stop();
+    online = null;
+  }
+  onlineActive = false;
+  hud.setOnlineTag(null);
+  paused = false;
+  playing = false;
+  world = null;
+  document.body.classList.remove('in-game');
+  setTouchVisible(false);
+  hud.hide();
+  menu.showTitle(
+    input.mouseSteer,
+    sfx.muted,
+    renderer.quality.setting,
+    renderer.quality.effective,
+    undefined,
+    payout && payout.total > 0 ? payout.total : undefined,
+  );
+}
+
 /** Bank coins for the current run once. Returns the payout, or null if already cashed / no world. */
 function bankRunCoins(): CoinBreakdown | null {
-  if (runCashedOut || !world) return null;
+  if (runCashedOut) return null;
+  if (onlineActive && online) {
+    const payout = online.takeDeathPayout();
+    if (payout) {
+      runCashedOut = true;
+      return payout.earned;
+    }
+  }
+  if (!world) return null;
   runCashedOut = true;
   const ranked = [...world.ships]
     .filter((s) => !s.isEventGalleon)
@@ -191,14 +278,18 @@ function bankRunCoins(): CoinBreakdown | null {
   return earned;
 }
 
-function endRun(): void {
+async function endRun(): Promise<void> {
   playing = false;
   paused = false;
   document.body.classList.remove('in-game');
   setTouchVisible(false);
   hud.hide();
-  if (world) {
-    const earned = bankRunCoins() ?? {
+  hud.setOnlineTag(null);
+  const difficultyLabel = onlineActive
+    ? online?.difficultyLabel
+    : world?.runMods.difficultyLabel;
+  const earned =
+    bankRunCoins() ?? {
       sinks: 0,
       loot: 0,
       placement: 0,
@@ -208,25 +299,49 @@ function endRun(): void {
       firstSail: 0,
       total: 0,
     };
-    const purse = loadCosmetics();
-    menu.showDeath(
-      world.stats,
-      input.mouseSteer,
-      sfx.muted,
-      renderer.quality.setting,
-      renderer.quality.effective,
-      earned,
-      purse.coins,
-      world.runMods.difficultyLabel,
-    );
+  const stats = world?.stats ?? {
+    timeAlive: 0,
+    shipsSunk: 0,
+    bestStreak: 0,
+    lootCollected: 0,
+    score: 0,
+    highestTier: 0,
+    path: 'none' as const,
+    heldBounty: false,
+  };
+  if (online) {
+    await online.stop();
+    online = null;
   }
+  onlineActive = false;
+  world = null;
+  const purse = loadCosmetics();
+  menu.showDeath(
+    stats,
+    input.mouseSteer,
+    sfx.muted,
+    renderer.quality.setting,
+    renderer.quality.effective,
+    earned,
+    purse.coins,
+    difficultyLabel,
+  );
 }
 
 window.addEventListener('pagehide', () => {
   if (playing && world && !runCashedOut) bankRunCoins();
+  if (online) void online.stop();
 });
 window.addEventListener('beforeunload', () => {
   if (playing && world && !runCashedOut) bankRunCoins();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && online) {
+    // Leave cleanly when the tab hides so presence drops for host handoff tests.
+    if ((globalThis as { __TR_LEAVE_ON_HIDE__?: boolean }).__TR_LEAVE_ON_HIDE__) {
+      void online.stop();
+    }
+  }
 });
 
 function firstGesture(): void {
@@ -247,7 +362,43 @@ function frame(now: number): void {
   const rawDt = Math.min(0.05, (now - last) / 1000);
   last = now;
 
-  if (playing && world) {
+  if (online && (onlineActive || online.phase === 'lobby' || online.phase === 'finding')) {
+    const sample = () => {
+      latestInput = input.sample();
+      return latestInput;
+    };
+    // Online world keeps ticking while Pause overlay is open.
+    const next = online.tick(rawDt, sample, false);
+    if (next) {
+      world = next;
+      if (online.phase === 'playing' || online.phase === 'dead') {
+        renderer.ingestStepEvents(world);
+        sfx.handleEvents(world.events);
+        renderer.render(world, rawDt, true);
+        hud.render(world, renderer.fps, rawDt, renderer.quality.effective);
+        hud.setOnlineTag(online.playerCount);
+      } else {
+        // Lobby: ambient backdrop
+        accum += rawDt;
+        if (accum > DT * 2) {
+          stepSim(ambience, emptyInput());
+          accum = 0;
+        }
+        renderer.render(ambience, rawDt, false);
+      }
+      if (online.phase === 'dead' || (world.gameOver && online.phase === 'playing')) {
+        deathDelay += rawDt;
+        if (deathDelay > 1.65) void endRun();
+      }
+    } else if (online.phase === 'lobby' || online.phase === 'finding') {
+      accum += rawDt;
+      if (accum > DT * 2) {
+        stepSim(ambience, emptyInput());
+        accum = 0;
+      }
+      renderer.render(ambience, rawDt, false);
+    }
+  } else if (playing && world) {
     if (!paused) {
       accum += rawDt;
       let steps = 0;
@@ -264,7 +415,7 @@ function frame(now: number): void {
 
       if (world.gameOver) {
         deathDelay += rawDt;
-        if (deathDelay > 1.65) endRun();
+        if (deathDelay > 1.65) void endRun();
       }
     } else {
       renderer.render(world, 0, false);
@@ -286,11 +437,12 @@ requestAnimationFrame(frame);
 
 console.info(GAME_TITLE_VERSIONED);
 
-/** Playtest / debug harness (no network). */
+/** Playtest / debug harness. */
 declare global {
   interface Window {
     __TR?: {
       start: (name?: string) => void;
+      startOnline: (name?: string) => Promise<void>;
       world: () => WorldState | null;
       fps: () => number;
       inject: (partial: Partial<InputState>) => void;
@@ -302,13 +454,30 @@ declare global {
       dismissTutorial: () => void;
       setDifficulty: (id: DifficultyId) => void;
       difficulty: () => { id: string; label: string };
+      online: () => {
+        active: boolean;
+        host: boolean;
+        room: number;
+        players: number;
+        phase: string;
+        stats: { snapsSent: number; snapsRecv: number; inputsSent: number; inputsRecv: number } | null;
+      } | null;
+      leaveOnline: () => Promise<void>;
+      shortenLobby: (ms?: number) => void;
       version: string;
     };
+    __TR_ROOM_START__?: number;
+    __TR_LEAVE_ON_HIDE__?: boolean;
+    __TR_FORCE_JOIN_FAIL__?: boolean;
   }
 }
 
 window.__TR = {
   start: (name = 'Tester') => startRun(name),
+  startOnline: async (name = 'Tester') => {
+    menu.savePlayMode('online');
+    await beginOnline(name);
+  },
   world: () => world,
   fps: () => renderer.fps,
   inject: (partial) => {
@@ -338,6 +507,31 @@ window.__TR = {
   difficulty: () => {
     const d = loadDifficulty();
     return { id: d.id, label: d.label };
+  },
+  online: () => {
+    if (!online) return null;
+    const s = online.session;
+    return {
+      active: onlineActive,
+      host: !!s?.isHost,
+      room: online.roomIndex,
+      players: online.playerCount,
+      phase: online.phase,
+      stats: s
+        ? {
+            snapsSent: s.stats.snapsSent,
+            snapsRecv: s.stats.snapsRecv,
+            inputsSent: s.stats.inputsSent,
+            inputsRecv: s.stats.inputsRecv,
+          }
+        : null,
+    };
+  },
+  leaveOnline: async () => {
+    await returnToHarbor();
+  },
+  shortenLobby: (ms = 100) => {
+    online?.session?.shortenLobby(ms);
   },
   version: GAME_TITLE_VERSIONED,
 };
