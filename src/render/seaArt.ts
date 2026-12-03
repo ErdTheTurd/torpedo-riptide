@@ -807,6 +807,103 @@ export function drawWindCompassRose(
   ctx.restore();
 }
 
+/**
+ * Pushes an edge anchor out of the HUD panels that sit over the canvas edges
+ * (leaderboard, status chips, hull bar, prompt bar, wind compass). Boxes are the desktop layout.
+ */
+function clearOfHud(px: number, py: number, w: number, h: number): [number, number] {
+  let x = px;
+  let y = py;
+  if (x > w - 250 && y < 290) y = 290;
+  if (x < 390 && y < 64) y = 64;
+  if (x < 320 && y > h - 110) x = 320;
+  if (x > w / 2 - 240 && x < w / 2 + 240 && y > h - 96) y = h - 96;
+  if (x > w - 96 && y > h - 120) y = h - 120;
+  return [x, y];
+}
+
+/** Screen pixels over which a human pointer fades out as its ship reaches the view. */
+const HUMAN_POINTER_FADE_PX = 90;
+
+/**
+ * Edge pointer toward an off-screen human ship: hand-drawn teal arrow with name and distance.
+ * Fades out as the ship crosses into view and vanishes once it is fully on screen.
+ */
+export function drawHumanEdgeArrow(
+  ctx: CanvasRenderingContext2D,
+  camX: number,
+  camY: number,
+  w: number,
+  h: number,
+  zoom: number,
+  targetX: number,
+  targetY: number,
+  label: string,
+  seed: number,
+): void {
+  const dx = wrapDelta(targetX - camX, WORLD_SIZE);
+  const dy = wrapDelta(targetY - camY, WORLD_SIZE);
+  const sx = w / 2 + dx * zoom;
+  const sy = h / 2 + dy * zoom;
+  const outside = Math.hypot(Math.max(0, -sx, sx - w), Math.max(0, -sy, sy - h));
+  const alpha = Math.min(1, outside / HUMAN_POINTER_FADE_PX);
+  if (alpha <= 0.02) return;
+
+  const ang = Math.atan2(dy, dx);
+  const padX = Math.max(40, w / 2 - 64);
+  const padY = Math.max(40, h / 2 - 68);
+  const cos = Math.cos(ang);
+  const sin = Math.sin(ang);
+  const scale = Math.min(
+    Math.abs(cos) > 0.001 ? padX / Math.abs(cos) : 9999,
+    Math.abs(sin) > 0.001 ? padY / Math.abs(sin) : 9999,
+  );
+  const [px, py] = clearOfHud(w / 2 + cos * scale, h / 2 + sin * scale, w, h);
+  const distM = Math.round(Math.hypot(dx, dy) / 10);
+  const j = (k: number) => (hash2(seed, k, 7) - 0.5) * 1.6;
+
+  ctx.save();
+  ctx.translate(px, py);
+
+  ctx.save();
+  ctx.rotate(ang);
+  ctx.scale(1.45, 1.45);
+  const shaft = new Path2D();
+  shaft.moveTo(-12 + j(1), 0.6 + j(2) * 0.4);
+  shaft.quadraticCurveTo(-3 + j(3), -1.6 + j(4) * 0.5, 7 + j(5), 0.2 + j(6) * 0.4);
+  inkStroke(ctx, P.ink, 3.4, alpha * 0.9);
+  ctx.stroke(shaft);
+  inkStroke(ctx, P.humanPointer, 1.6, alpha);
+  ctx.stroke(shaft);
+  const head = new Path2D();
+  head.moveTo(13 + j(7), 0.3 + j(8) * 0.4);
+  head.lineTo(3.2 + j(9), -7.4 + j(10));
+  head.lineTo(5.6 + j(11), 0.4);
+  head.lineTo(3.0 + j(12), 7.2 + j(13));
+  head.closePath();
+  ctx.fillStyle = P.humanPointer;
+  ctx.globalAlpha = alpha;
+  ctx.fill(head);
+  inkStroke(ctx, P.ink, 1.0, alpha);
+  ctx.stroke(head);
+  ctx.restore();
+
+  ctx.font = '700 10.5px Fondamento, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const text = `${label} · ${distM}m`;
+  const lx = -cos * 30;
+  const ly = -sin * 18;
+  ctx.lineWidth = 3.2;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = P.ink;
+  ctx.globalAlpha = alpha;
+  ctx.strokeText(text, lx, ly);
+  ctx.fillStyle = P.paperWarm;
+  ctx.fillText(text, lx, ly);
+  ctx.restore();
+}
+
 /** Off-screen edge-of-screen inked pointer toward active Map Event or Bounty leader. */
 export function drawEventEdgeIndicator(
   ctx: CanvasRenderingContext2D,

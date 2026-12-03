@@ -9,6 +9,7 @@ import { QualityController } from './quality';
 import {
   drawCloudShadows,
   drawEventEdgeIndicator,
+  drawHumanEdgeArrow,
   drawGulls,
   drawMapEventUnder,
   drawInkSmokePuff,
@@ -498,12 +499,11 @@ export class Renderer {
           drawEventEdgeIndicator(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, bShip.x, bShip.y, '★ BOUNTY', P.mustardLight);
         }
       }
-      // Online: point at off-screen humans (beacon cadence is host-side; poses come every snap).
+      // Online: teal pointers to off-screen humans only (never bots); they fade as the ship enters view.
       if (world.online) {
         for (const ship of world.ships) {
           if (ship.isBot || !ship.alive || ship.id === world.playerId) continue;
-          if (this.inView(ship.x, ship.y, ship.radius + 40)) continue;
-          drawEventEdgeIndicator(
+          drawHumanEdgeArrow(
             ctx,
             this.cam.x,
             this.cam.y,
@@ -512,8 +512,8 @@ export class Renderer {
             this.cam.zoom,
             ship.x,
             ship.y,
-            ship.name.slice(0, 10),
-            P.inkSoft,
+            ship.name.slice(0, 14),
+            ship.id,
           );
         }
       }
