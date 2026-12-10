@@ -20,7 +20,7 @@ import {
   loadDifficulty,
   pickPersonality,
 } from './difficulty';
-import { angleDiff, clamp, wrapCoord, wrapDelta } from './math';
+import { angleDiff, clamp, moveTowardAngle, wrapCoord, wrapDelta } from './math';
 import { makeBotName, sanitizeNickname } from './names';
 import { consumeArmedBoosts, loadCosmetics, randomBotCosmetics, type EquippedCosmetics } from './cosmetics';
 import {
@@ -40,6 +40,7 @@ import type {
   MapEventKind,
   ShipPath,
   ShipState,
+  Torpedo,
   UpgradeKind,
   WorldState,
 } from './types';
@@ -674,9 +675,10 @@ function fireTorpedo(world: WorldState, ship: ShipState): void {
       stats.torpedoDamage *
       powderMult *
       (ship.isBot && !ship.isEventGalleon ? world.runMods.botDamageMult : 1),
-    life: BASE_SHIP.torpedoLife,
-    maxLife: BASE_SHIP.torpedoLife,
+    life: ship.godMode ? GOD.homingLife : BASE_SHIP.torpedoLife,
+    maxLife: ship.godMode ? GOD.homingLife : BASE_SHIP.torpedoLife,
     wakePhase: 0,
+    ...(ship.godMode ? { homing: true, targetId: null } : {}),
   });
   spawnParticle(world, 'foam', ox, oy, 0, 0, 11, 0.38, ship.angle);
   world.events.push({ type: 'torpedo_fire', x: ox, y: oy, shipId: ship.id });
@@ -773,6 +775,46 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
   } else if (oldTier < ship.tier && !ship.isBot && ship.path !== 'none') {
     pushCallout(world, shipClassTitle(ship.tier, ship.path).toUpperCase(), 'Ship upgraded', 'mustard', 2.4);
   }
+}
+
+/** Nearest living enemy within homing range (wrap-aware), or null. */
+function acquireHomingTarget(world: WorldState, t: Torpedo): ShipState | null {
+  let best: ShipState | null = null;
+  let bestD: number = GOD.homingRange;
+  for (const s of world.ships) {
+    if (s.id === t.ownerId || !s.alive || s.sinking > 0 || s.invuln > 0) continue;
+    const d = Math.hypot(wrapDelta(s.x - t.x, WORLD_SIZE), wrapDelta(s.y - t.y, WORLD_SIZE));
+    if (d < bestD) {
+      bestD = d;
+      best = s;
+    }
+  }
+  return best;
+}
+
+/** God-mode heat seeker: lock the nearest enemy, lead its motion, and turn hard toward it at constant speed. */
+function steerHomingTorpedo(world: WorldState, t: Torpedo): void {
+  let target: ShipState | null = null;
+  if (t.targetId != null) {
+    const cur = world.ships.find((s) => s.id === t.targetId);
+    if (cur && cur.alive && cur.sinking <= 0) target = cur;
+  }
+  if (!target) target = acquireHomingTarget(world, t);
+  t.targetId = target ? target.id : null;
+  if (!target) return;
+
+  const speed = Math.max(60, Math.hypot(t.vx, t.vy));
+  const dx = wrapDelta(target.x - t.x, WORLD_SIZE);
+  const dy = wrapDelta(target.y - t.y, WORLD_SIZE);
+  const lead = Math.min(1.1, Math.hypot(dx, dy) / speed);
+  const aimX = dx + target.vx * lead;
+  const aimY = dy + target.vy * lead;
+  const want = Math.atan2(aimY, aimX);
+  const heading = Math.atan2(t.vy, t.vx);
+  const next = moveTowardAngle(heading, want, GOD.homingTurn * DT);
+  t.vx = Math.cos(next) * speed;
+  t.vy = Math.sin(next) * speed;
+  t.angle = next;
 }
 
 function damageShip(
@@ -1489,7 +1531,9 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     const t = world.torpedoes[i]!;
     // Riptide current boosts & gently curves torpedoes!
     const cur = sampleCurrent(world.currents, t.x, t.y);
-    if (cur.inCurrent) {
+    if (t.homing) {
+      steerHomingTorpedo(world, t);
+    } else if (cur.inCurrent) {
       t.vx += cur.vx * 1.35 * DT;
       t.vy += cur.vy * 1.35 * DT;
       t.angle = Math.atan2(t.vy, t.vx);

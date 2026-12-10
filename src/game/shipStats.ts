@@ -58,6 +58,10 @@ export const GOD = {
   torpedoDamage: 6,
   torpedoRegen: 0.4,
   torpedoFireCd: 0.14,
+  /** Heat-seeker tuning for god-mode torpedoes. */
+  homingRange: 1500,
+  homingTurn: 6.5,
+  homingLife: 4.2,
 } as const;
 
 export function computeStats(ship: ShipState): DerivedShipStats {
