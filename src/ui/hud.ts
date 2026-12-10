@@ -3,12 +3,10 @@ import { botDisplayParts } from '../game/names';
 import {
   ABILITY_NAMES,
   computeStats,
-  PATH_INFOS,
   shipClassTitle,
-  UPGRADE_BLURBS,
-  UPGRADE_LABELS,
 } from '../game/shipStats';
-import type { ShipPath, ShipState, UpgradeKind, WorldState } from '../game/types';
+import { upgradeNoticeText } from '../game/sim';
+import type { ShipState, WorldState } from '../game/types';
 import type { ResolvedQuality } from '../render/quality';
 import { leaderboardEntries } from '../render/renderer';
 import { GAME_TITLE_VERSIONED } from '../version';
@@ -25,14 +23,13 @@ const TUTORIAL_STEPS = [
   'Riptide currents speed you up. The compass shows wind direction.',
   'Hold Q or E (or PORT / STBD) to charge a broadside.',
   'Space or F fires a torpedo. Hits from behind do more damage.',
-  'At Tier 2 you pick a ship line and unlock the R / Shift ability.',
+  'At Tier 2 you get a random ship line and unlock the R / Shift ability.',
 ];
 
 export class Hud {
   root: HTMLElement;
   private lb: HTMLElement;
   private bars: HTMLElement;
-  private upgrade: HTMLElement;
   private fpsRow: HTMLElement;
   private fpsText: HTMLElement;
   private settingsBtn: HTMLButtonElement;
@@ -41,16 +38,14 @@ export class Hud {
   private toastEl: HTMLElement;
   private tutEl: HTMLElement;
 
-  private onUpgrade: ((k: UpgradeKind) => void) | null = null;
-  private onPathChoose: ((p: Exclude<ShipPath, 'none'>) => void) | null = null;
   private onSettingsOpen: (() => void) | null = null;
 
   private lbExpanded = false;
   private lastLbRender = 0;
   private lastFeedKey = '';
   private lastBannerId = -1;
-  private lastModalKey = '';
   private toastTimer = 0;
+  private upgradeToastQueue: string[] = [];
   private tutElapsed = 0;
   private tutActive = false;
 
@@ -122,9 +117,6 @@ export class Hud {
     this.metaEl = this.bars.querySelector('.hud-meta') as HTMLElement;
     this.buffRow = this.bars.querySelector('.buff-row') as HTMLElement;
 
-    this.upgrade = document.createElement('div');
-    this.upgrade.className = 'upgrade-overlay hidden';
-
     this.fpsRow = document.createElement('div');
     this.fpsRow.className = 'hud-top-left';
     this.settingsBtn = document.createElement('button');
@@ -174,7 +166,6 @@ export class Hud {
       this.bannerEl,
       this.toastEl,
       this.tutEl,
-      this.upgrade,
     );
     this.hide();
   }
@@ -218,13 +209,7 @@ export class Hud {
     this.godChip.classList.toggle('hidden', !on);
   }
 
-  setUpgradeHandler(fn: (k: UpgradeKind) => void): void {
-    this.onUpgrade = fn;
-  }
 
-  setPathHandler(fn: (p: Exclude<ShipPath, 'none'>) => void): void {
-    this.onPathChoose = fn;
-  }
 
   setSettingsHandler(fn: () => void): void {
     this.onSettingsOpen = fn;
@@ -284,18 +269,16 @@ export class Hud {
     this.fpsRow.classList.remove('hidden');
     this.feedEl.classList.remove('hidden');
     this.lastLbRender = 0;
-    this.lastModalKey = '';
+    this.upgradeToastQueue.length = 0;
   }
 
   hide(): void {
     this.lb.classList.add('hidden');
     this.bars.classList.add('hidden');
-    this.upgrade.classList.add('hidden');
     this.fpsRow.classList.add('hidden');
     this.feedEl.classList.add('hidden');
     this.bannerEl.classList.add('hidden');
     this.tutEl.classList.add('hidden');
-    this.lastModalKey = '';
     this.lastBannerId = -1;
   }
 
@@ -483,67 +466,16 @@ export class Hud {
       this.bannerEl.classList.add('hidden');
     }
 
-    // Branching Ship Path Modal (priority over normal level upgrade)
-    if (world.pendingPathChoiceFor === world.playerId) {
-      const key = `path:${world.playerId}`;
-      if (key !== this.lastModalKey) {
-        this.lastModalKey = key;
-        this.upgrade.classList.remove('hidden');
-        this.upgrade.innerHTML = `
-          <div class="upgrade-card chart-panel path-card">
-            <h2>Choose Your Ship</h2>
-            <p class="upgrade-sub">Pick a line and its ability</p>
-            <div class="upgrade-choices path-choices">
-              ${PATH_INFOS.map(
-                (p) => `
-                  <button type="button" class="upgrade-btn path-btn" data-path="${p.id}">
-                    <strong>${p.name}</strong>
-                    <span class="path-line">${p.tagline}</span>
-                    <span class="path-traits">${p.traits}</span>
-                    <span class="path-abil"><em>Ability [R]: ${p.abilityName}</em> — ${p.abilityBlurb}</span>
-                  </button>`,
-              ).join('')}
-            </div>
-          </div>`;
-        this.upgrade.querySelectorAll('.path-btn').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const p = (btn as HTMLElement).dataset.path as Exclude<ShipPath, 'none'>;
-            this.onPathChoose?.(p);
-            this.upgrade.classList.add('hidden');
-            this.lastModalKey = '';
-          });
-        });
+    // Auto-granted upgrades / ship lines: brief toast, never a picker.
+    if (world.upgradeNotices.length) {
+      for (const n of world.upgradeNotices) {
+        if (n.shipId === world.playerId) this.upgradeToastQueue.push(upgradeNoticeText(n.code));
       }
-    } else if (world.pendingUpgradeFor === world.playerId && world.pendingUpgrades.length) {
-      const key = `up:${player?.level ?? 0}:${world.pendingUpgrades.join(',')}`;
-      if (key !== this.lastModalKey) {
-        this.lastModalKey = key;
-        this.upgrade.classList.remove('hidden');
-        this.upgrade.innerHTML = `
-          <div class="upgrade-card chart-panel">
-            <h2>Pick an Upgrade</h2>
-            <p class="upgrade-sub">Choose one</p>
-            <div class="upgrade-choices">
-              ${world.pendingUpgrades
-                .map(
-                  (k) =>
-                    `<button type="button" class="upgrade-btn" data-up="${k}"><strong>${UPGRADE_LABELS[k]}</strong><span>${UPGRADE_BLURBS[k]}</span></button>`,
-                )
-                .join('')}
-            </div>
-          </div>`;
-        this.upgrade.querySelectorAll('.upgrade-btn').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const k = (btn as HTMLElement).dataset.up as UpgradeKind;
-            this.onUpgrade?.(k);
-            this.upgrade.classList.add('hidden');
-            this.lastModalKey = '';
-          });
-        });
-      }
-    } else if (this.lastModalKey) {
-      this.upgrade.classList.add('hidden');
-      this.lastModalKey = '';
+      world.upgradeNotices.length = 0;
+    }
+    if (this.upgradeToastQueue.length && this.toastTimer <= 0) {
+      this.showToast(this.upgradeToastQueue.shift()!);
+      this.toastTimer = 2.6;
     }
 
     // The fps readout only needs a couple of updates a second.

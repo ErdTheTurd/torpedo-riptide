@@ -8,6 +8,13 @@ export type BotPersonality =
 
 export type ShipPath = 'none' | 'gunner' | 'runner' | 'ironclad';
 
+/** A random in-run upgrade or ship line granted automatically to a human ship. */
+export interface UpgradeNotice {
+  shipId: number;
+  /** 1..6 = in-run upgrade (ALL order), 11..13 = ship path (gunner, runner, ironclad). */
+  code: number;
+}
+
 export type UpgradeKind =
   | 'reload'
   | 'hull'
@@ -348,6 +355,8 @@ export interface WorldState {
   pendingUpgrades: UpgradeKind[];
   pendingUpgradeOwed: number;
   pendingPathChoiceFor: number | null;
+  /** Auto-granted in-run upgrades/paths for humans, shown as a brief toast by the HUD. */
+  upgradeNotices: UpgradeNotice[];
   gameOver: boolean;
   /** Host-authoritative online match: auto-pick in-run upgrades/paths for all humans. */
   online?: boolean;

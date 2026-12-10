@@ -312,6 +312,13 @@ export class RemoteMirror {
     };
     world.particles = [];
     world.events = simEventsFromTuples(this.drainEvents());
+    for (const e of world.events) {
+      // Host auto-grants in-run upgrades/paths; the value carries which one, for the local toast.
+      if (e.type === 'upgrade' && e.shipId != null && e.value) {
+        world.upgradeNotices.push({ shipId: e.shipId, code: e.value });
+        if (world.upgradeNotices.length > 12) world.upgradeNotices.shift();
+      }
+    }
     world.gameOver = false;
     const me = ships.find((s) => s.id === mine);
     if (me) {
@@ -384,6 +391,7 @@ export class RemoteMirror {
       pendingUpgrades: [],
       pendingUpgradeOwed: 0,
       pendingPathChoiceFor: null,
+      upgradeNotices: [],
       gameOver: false,
       stats: {
         timeAlive: 0,

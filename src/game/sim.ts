@@ -31,7 +31,7 @@ import {
   type MetaUpgradeId,
 } from './metaProgress';
 import { Rng } from './rng';
-import { applyTierToShip, computeStats, GOD, shipClassTitle } from './shipStats';
+import { applyTierToShip, computeStats, GOD, PATH_INFOS, shipClassTitle, UPGRADE_LABELS } from './shipStats';
 import type {
   InputState,
   Island,
@@ -451,6 +451,7 @@ export function createWorld(
     pendingUpgrades: [],
     pendingUpgradeOwed: 0,
     pendingPathChoiceFor: null,
+    upgradeNotices: [],
     gameOver: false,
     stats: {
       timeAlive: 0,
@@ -484,45 +485,60 @@ export function createWorld(
   };
 }
 
-export function chooseUpgrade(world: WorldState, kind: UpgradeKind): void {
-  const player = world.ships.find((s) => s.id === world.playerId);
-  if (!player || world.pendingUpgradeFor !== player.id) return;
-  player.upgrades[kind] = (player.upgrades[kind] ?? 0) + 1;
-  applyTierToShip(player);
-  if (kind === 'hull') {
-    player.hull = Math.min(player.maxHull, player.hull + 45);
-  } else if (kind === 'torpedo') {
-    player.torpedoCharges = Math.min(player.torpedoMaxCharges, player.torpedoCharges + 1);
+export const UPGRADE_NOTICE_CODES: Record<UpgradeKind, number> = {
+  reload: 1,
+  hull: 2,
+  speed: 3,
+  torpedo: 4,
+  cannon: 5,
+  ability: 6,
+};
+
+const PATH_NOTICE_CODES: Record<Exclude<ShipPath, 'none'>, number> = {
+  gunner: 11,
+  runner: 12,
+  ironclad: 13,
+};
+
+/** Legacy picker hooks (debug harness). In-run upgrades are now auto-granted, so these do nothing. */
+export function chooseUpgrade(_world: WorldState, _kind: UpgradeKind): void {}
+export function choosePath(_world: WorldState, _path: Exclude<ShipPath, 'none'>): void {}
+
+function noticeText(code: number): string {
+  if (code >= 11) {
+    const id = (['gunner', 'runner', 'ironclad'] as const)[code - 11];
+    const info = PATH_INFOS.find((p) => p.id === id);
+    return info ? `Ship: ${info.name}` : 'Ship upgraded';
   }
-  world.pendingUpgradeFor = null;
-  world.pendingUpgrades = [];
-  world.events.push({ type: 'upgrade', x: player.x, y: player.y, shipId: player.id });
-  openNextUpgradeOffer(world, new Rng(world.seed ^ (world.tick * 2246822519)));
+  const kind = ALL_UPGRADES[code - 1];
+  return kind ? `Upgrade: ${UPGRADE_LABELS[kind]}` : 'Upgrade';
 }
 
-function openNextUpgradeOffer(world: WorldState, rng: Rng): void {
-  if (world.pendingUpgradeOwed <= 0 || world.pendingUpgradeFor !== null || world.pendingPathChoiceFor !== null) return;
-  const player = world.ships.find((s) => s.id === world.playerId);
-  if (!player) return;
-  world.pendingUpgradeOwed--;
-  const shuffled = [...ALL_UPGRADES].sort(() => rng.next() - 0.5);
-  world.pendingUpgradeFor = player.id;
-  world.pendingUpgrades = shuffled.slice(0, 3);
+/** Record an auto-grant for a human ship: toast queue locally + event so online clients learn about it. */
+function noteAutoGrant(world: WorldState, ship: ShipState, code: number): void {
+  if (ship.isBot || ship.isEventGalleon) return;
+  world.upgradeNotices.push({ shipId: ship.id, code });
+  if (world.upgradeNotices.length > 12) world.upgradeNotices.shift();
+  world.events.push({ type: 'upgrade', x: ship.x, y: ship.y, shipId: ship.id, value: code });
 }
 
-export function choosePath(world: WorldState, path: Exclude<ShipPath, 'none'>): void {
-  const player = world.ships.find((s) => s.id === world.playerId);
-  if (!player || world.pendingPathChoiceFor !== player.id) return;
-  player.path = path;
-  applyTierToShip(player);
-  player.hull = Math.min(player.maxHull, player.hull + 35);
-  player.torpedoCharges = player.torpedoMaxCharges;
-  player.abilityCooldown = 0;
-  world.pendingPathChoiceFor = null;
-  world.stats.path = path;
-  world.events.push({ type: 'upgrade', x: player.x, y: player.y, shipId: player.id });
-  pushCallout(world, shipClassTitle(player.tier, path).toUpperCase(), 'Path selected', 'mustard', 2.0);
-  openNextUpgradeOffer(world, new Rng(world.seed ^ (world.tick * 2246822519)));
+/** Plain toast text for a notice code. */
+export function upgradeNoticeText(code: number): string {
+  return noticeText(code);
+}
+
+/** Roll one random in-run upgrade and apply it right away (same effect as the old picker). */
+function grantRandomUpgrade(world: WorldState, ship: ShipState, rng: Rng): void {
+  const kind: UpgradeKind = rng.pick(ALL_UPGRADES);
+  ship.upgrades[kind] = (ship.upgrades[kind] ?? 0) + 1;
+  applyTierToShip(ship);
+  retuneBotHull(world, ship);
+  if (kind === 'hull') {
+    ship.hull = Math.min(ship.maxHull, ship.hull + 45);
+  } else if (kind === 'torpedo') {
+    ship.torpedoCharges = Math.min(ship.torpedoMaxCharges, ship.torpedoCharges + 1);
+  }
+  noteAutoGrant(world, ship, UPGRADE_NOTICE_CODES[kind]);
 }
 
 function pushCallout(
@@ -745,14 +761,18 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
     world.stats.highestTier = Math.max(world.stats.highestTier, ship.tier);
   }
 
-  // Tier 1 milestone: offer Branching Ship Path!
+  // Tier 1 milestone: ship line is rolled at random (no picker, no pause).
   if (ship.tier >= 1 && ship.path === 'none') {
-    if (!ship.isBot && !world.online) {
-      world.pendingPathChoiceFor = ship.id;
-    } else if (ship.isBot || world.online) {
-      ship.path = ship.isBot ? chooseBotPath(ship, rng) : rng.pick(['gunner', 'runner', 'ironclad'] as const);
-      applyTierToShip(ship);
-      retuneBotHull(world, ship);
+    const path = ship.isBot ? chooseBotPath(ship, rng) : rng.pick(['gunner', 'runner', 'ironclad'] as const);
+    ship.path = path;
+    applyTierToShip(ship);
+    retuneBotHull(world, ship);
+    if (!ship.isBot) {
+      ship.hull = Math.min(ship.maxHull, ship.hull + 35);
+      ship.torpedoCharges = ship.torpedoMaxCharges;
+      ship.abilityCooldown = 0;
+      if (ship.id === world.playerId) world.stats.path = path;
+      noteAutoGrant(world, ship, PATH_NOTICE_CODES[path]);
     }
   }
 
@@ -761,16 +781,15 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
   if (newLevel > ship.level) {
     const gained = newLevel - ship.level;
     ship.level = newLevel;
-    if (ship.isBot || world.online) {
-      for (let k = 0; k < gained; k++) {
+    for (let k = 0; k < gained; k++) {
+      if (ship.isBot) {
         const picked: UpgradeKind = rng.pick(ALL_UPGRADES);
         ship.upgrades[picked] = (ship.upgrades[picked] ?? 0) + 1;
+        applyTierToShip(ship);
+        retuneBotHull(world, ship);
+      } else {
+        grantRandomUpgrade(world, ship, rng);
       }
-      applyTierToShip(ship);
-      retuneBotHull(world, ship);
-    } else {
-      world.pendingUpgradeOwed += gained;
-      openNextUpgradeOffer(world, rng);
     }
   } else if (oldTier < ship.tier && !ship.isBot && ship.path !== 'none') {
     pushCallout(world, shipClassTitle(ship.tier, ship.path).toUpperCase(), 'Ship upgraded', 'mustard', 2.4);
@@ -1169,16 +1188,6 @@ function stepMapEvents(world: WorldState, rng: Rng): void {
 }
 
 export function stepSim(world: WorldState, playerInput: InputState | Map<number, InputState>): void {
-  // Offline solo: freeze while the local picker is open. Online hosts keep simulating
-  // other ships; only the choosing human is held via empty input below.
-  const onlineMulti = playerInput instanceof Map;
-  if (
-    !onlineMulti &&
-    (world.pendingUpgradeFor !== null || world.pendingPathChoiceFor !== null)
-  ) {
-    world.events = [];
-    return;
-  }
   const rng = new Rng(world.seed ^ (world.tick * 2654435761));
   world.tick++;
   world.time += DT;
@@ -1275,14 +1284,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     if (ship.isBot) {
       inp = computeBotInput(world, ship, DT, rng);
     } else if (playerInput instanceof Map) {
-      if (
-        (world.pendingUpgradeFor === ship.id || world.pendingPathChoiceFor === ship.id) &&
-        ship.id !== world.playerId
-      ) {
-        inp = emptyInput();
-      } else {
-        inp = playerInput.get(ship.id) ?? emptyInput();
-      }
+      inp = playerInput.get(ship.id) ?? emptyInput();
     } else {
       inp = ship.id === world.playerId ? playerInput : emptyInput();
     }
