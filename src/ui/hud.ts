@@ -62,7 +62,9 @@ export class Hud {
   private onlineChip: HTMLElement;
   private godChip: HTMLElement;
   private cmdBtn: HTMLButtonElement;
+  private icbmBtn: HTMLButtonElement;
   private onCommandOpen: (() => void) | null = null;
+  private onIcbmOpen: (() => void) | null = null;
 
   /** Last values written to the DOM, so unchanged frames cost no style/layout work. */
   private domCache = new WeakMap<Element, Map<string, string>>();
@@ -137,10 +139,17 @@ export class Hud {
     this.cmdBtn.title = 'Commands (/)';
     this.cmdBtn.setAttribute('aria-label', 'Open command bar');
     this.cmdBtn.addEventListener('click', () => this.onCommandOpen?.());
+    this.icbmBtn = document.createElement('button');
+    this.icbmBtn.type = 'button';
+    this.icbmBtn.className = 'hud-icbm-btn hidden';
+    this.icbmBtn.textContent = 'ICBM';
+    this.icbmBtn.title = 'Fire an ICBM at any ship';
+    this.icbmBtn.setAttribute('aria-label', 'Open ICBM target chart');
+    this.icbmBtn.addEventListener('click', () => this.onIcbmOpen?.());
     this.godChip = document.createElement('div');
     this.godChip.className = 'god-chip hidden';
     this.godChip.textContent = 'God mode';
-    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.godChip, this.onlineChip, this.fpsText);
+    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.godChip, this.onlineChip, this.fpsText);
 
     this.feedEl = document.createElement('div');
     this.feedEl.className = 'sink-feed';
@@ -207,6 +216,12 @@ export class Hud {
 
   setGodBadge(on: boolean): void {
     this.godChip.classList.toggle('hidden', !on);
+    // The ICBM button only exists while god mode is on.
+    this.icbmBtn.classList.toggle('hidden', !on);
+  }
+
+  setIcbmHandler(fn: () => void): void {
+    this.onIcbmOpen = fn;
   }
 
 

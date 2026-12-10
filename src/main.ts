@@ -7,7 +7,7 @@ import {
   type CoinBreakdown,
 } from './game/cosmetics';
 import { loadDifficulty, saveDifficulty, type DifficultyId } from './game/difficulty';
-import { choosePath, chooseUpgrade, createWorld, stepSim } from './game/sim';
+import { choosePath, chooseUpgrade, createWorld, launchNuke, stepSim } from './game/sim';
 import type { InputState, ShipPath, WorldState } from './game/types';
 import { emptyInput } from './game/types';
 import { Sfx } from './audio/sfx';
@@ -19,6 +19,7 @@ import { Renderer } from './render/renderer';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
 import { CommandBar, parseGodModeArgs } from './ui/commandBar';
+import { IcbmChart } from './ui/icbmChart';
 import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
 
@@ -32,6 +33,7 @@ const menu = new Menu(uiRoot);
 const hud = new Hud(uiRoot);
 const shop = new ShipwrightShop(uiRoot);
 const commandBar = new CommandBar(uiRoot);
+const icbm = new IcbmChart(uiRoot);
 
 let world: WorldState | null = null;
 let playing = false;
@@ -111,7 +113,24 @@ function setGodMode(on: boolean): void {
   online?.setGodMode(on);
   applyLocalGodMode();
   hud.setGodBadge(on && playing);
+  if (!on) icbm.close();
 }
+
+icbm.onOpenChange = (open) => {
+  input.suspended = open;
+  input.clearHeld();
+};
+icbm.onLaunch = (targetId, name) => {
+  if (!godMode || !world || !playing) return;
+  const ok =
+    onlineActive && online ? online.launchNuke(targetId) : launchNuke(world, world.playerId, targetId);
+  hud.showToast(ok ? `ICBM launched at ${name}` : 'ICBM not launched');
+};
+hud.setIcbmHandler(() => {
+  if (!godMode || !playing || paused || !world || shop.isOpen()) return;
+  if (commandBar.isOpen()) commandBar.close();
+  icbm.open(() => world);
+});
 
 /** Offline: flag the local ship. Online host/client flagging happens in OnlineGame. */
 function applyLocalGodMode(): void {
@@ -136,7 +155,7 @@ commandBar.onOpenChange = (open) => {
 };
 
 function canOpenCommandBar(): boolean {
-  return playing && !paused && !!world && !shop.isOpen();
+  return playing && !paused && !!world && !shop.isOpen() && !icbm.isOpen();
 }
 
 function openCommandBar(): void {
@@ -176,7 +195,10 @@ function setTouchVisible(show: boolean): void {
 function togglePause(nextPaused: boolean): void {
   if (!playing) return;
   paused = nextPaused;
-  if (paused) commandBar.close();
+  if (paused) {
+    commandBar.close();
+    icbm.close();
+  }
   if (paused) {
     setTouchVisible(false);
     menu.showPause(
@@ -466,10 +488,14 @@ function frame(now: number): void {
   const rawDt = Math.min(0.05, (now - last) / 1000);
   last = now;
 
+  // The chart only makes sense mid-run with the local ship afloat.
+  if (icbm.isOpen() && (!playing || !world || world.gameOver || online?.phase === 'dead')) icbm.close();
+
   if (online && (onlineActive || online.phase === 'lobby' || online.phase === 'finding')) {
     onlineFrame(now, true);
   } else if (playing && world) {
-    if (!paused) {
+    if (icbm.isOpen() && world.gameOver) icbm.close();
+    if (!paused && !icbm.isOpen()) {
       accum += rawDt;
       let steps = 0;
       if (godMode) applyLocalGodMode();

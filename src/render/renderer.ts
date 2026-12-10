@@ -20,6 +20,7 @@ import {
   drawWake,
   drawWindCompassRose,
 } from './seaArt';
+import { NukeFx } from './nukeFx';
 import { drawIsland, drawLoot, drawShip } from './shipArt';
 import { clearIslandSprites, warmStartupSprites } from './sprites';
 
@@ -46,6 +47,7 @@ export class Renderer {
   quality: QualityController = new QualityController();
   wakes: WakeTrail[] = [];
   pops: FloatingPop[] = [];
+  private nukeFx = new NukeFx();
   reducedMotion = false;
   dpr = 1;
   w = 1;
@@ -189,6 +191,13 @@ export class Renderer {
             scale: 1.35,
           });
         }
+      } else if (ev.type === 'nuke_launch') {
+        if (ev.shipId != null) this.nukeFx.launch(ev.x, ev.y, ev.shipId);
+      } else if (ev.type === 'nuke_blast') {
+        this.nukeFx.blast(ev.x, ev.y);
+        const mine = ev.shipId === world.playerId || ev.attackerId === world.playerId;
+        if (mine) bumpShake(this.cam, 11, this.reducedMotion);
+        else if (this.inView(ev.x, ev.y, 420)) bumpShake(this.cam, 8, this.reducedMotion);
       } else if (ev.type === 'loot' && (ev.shipId === world.playerId || this.inView(ev.x, ev.y, 65))) {
         this.pops.push({
           x: ev.x,
@@ -259,6 +268,7 @@ export class Renderer {
       clearIslandSprites();
       this.wakes = [];
       this.pops = [];
+      this.nukeFx.clear();
       const player = simWorld.ships.find((s) => s.id === simWorld.playerId);
       if (player) {
         this.cam.x = player.x;
@@ -287,6 +297,7 @@ export class Renderer {
       pop.vy *= 0.94;
     }
     this.pops = this.pops.filter((p) => p.life > 0);
+    if (this.nukeFx.active) this.nukeFx.update(dt, simWorld.ships);
     // Keep floating hit/loot labels from stacking on top of each other
     for (let i = 0; i < this.pops.length; i++) {
       const a = this.pops[i]!;
@@ -516,6 +527,18 @@ export class Renderer {
       if (!this.inView(p.x, p.y, 48)) continue;
       drawParticle(ctx, p, isHigh, this.reducedMotion);
       drawnParticles++;
+    }
+
+    // 10b. ICBM reticles, warheads and blasts
+    if (this.nukeFx.active) {
+      this.nukeFx.draw(
+        ctx,
+        (x, y) => ({ x: this.unwrapX(x), y: this.unwrapY(y) }),
+        (x, y, m) => this.inView(x, y, m),
+        isHigh,
+        this.reducedMotion,
+        world.time,
+      );
     }
 
     // 11. Obscuring Clouds (Sea Fog Bank & Runner Smoke Screen) above ships

@@ -194,6 +194,8 @@ export class OnlineSession {
   /** This tab's /god-mode toggle, sent in the input flags. */
   localGodMode = false;
   private actionQueue = new Map<string, ActionKind[]>();
+  /** Host: ICBM requests from god-mode players, as (sid, target ship id). */
+  private nukeRequests: Array<{ sid: string; targetId: number }> = [];
   private pendingEvents: EventTuple[] = [];
   private knownLoot = new Set<number>();
   private forceFull = true;
@@ -603,6 +605,13 @@ export class OnlineSession {
       this.pathChoices.set(msg.s, msg.k.slice(0, 16));
       return;
     }
+    if (msg.a === 'nuke') {
+      const targetId = Number(msg.k);
+      if (Number.isInteger(targetId) && this.nukeRequests.length < 16) {
+        this.nukeRequests.push({ sid: msg.s, targetId });
+      }
+      return;
+    }
     if (msg.a !== 'firePort' && msg.a !== 'fireStar' && msg.a !== 'torp' && msg.a !== 'ability') return;
     const q = this.actionQueue.get(msg.s) ?? [];
     if (q.length < ACTION_QUEUE_CAP) q.push(msg.a);
@@ -713,6 +722,18 @@ export class OnlineSession {
 
   sendPathChoice(path: string): void {
     this.sendAction('path', { k: path });
+  }
+
+  /** Client: ask the host to launch an ICBM at a ship. The host checks god mode before it fires. */
+  sendNuke(targetId: number): void {
+    this.sendAction('nuke', { k: String(targetId) });
+  }
+
+  /** Host: ICBM requests received since the last call. */
+  drainNukeRequests(): Array<{ sid: string; targetId: number }> {
+    const out = this.nukeRequests;
+    this.nukeRequests = [];
+    return out;
   }
 
   /** Host: whether a remote player has /god-mode on. */
