@@ -1,6 +1,6 @@
 /**
  * God-mode ICBM sea chart: a map of the whole arena plus a list of every living enemy ship.
- * Picking a ship, on the map or in the list, fires an ICBM at it. Local UI only; nothing here is chat.
+ * Picking a ship, on the map or in the list, locks onto it; the Launch ICBM button then fires. Local UI only; nothing here is chat.
  */
 import { WORLD_SIZE } from '../game/constants';
 import { botDisplayParts } from '../game/names';
@@ -54,6 +54,12 @@ export class IcbmChart {
   private hoverId: number | null = null;
   private mapSize = 0;
   private markers: Array<{ id: number; px: number; py: number }> = [];
+  /** Ship the player has locked onto, or null. Cleared if that ship sinks or the chart reopens. */
+  private lockedId: number | null = null;
+  private lockNameEl: HTMLElement;
+  private launchBtn: HTMLButtonElement;
+  private lockLabel = '';
+  private scrollToLock = false;
 
   onLaunch: ((targetId: number, name: string) => void) | null = null;
   /** True while /friendly is on, which makes teammates immune to the strike. */
@@ -70,7 +76,7 @@ export class IcbmChart {
       <div class="icbm-sheet chart-panel" tabindex="-1">
         <div class="icbm-head">
           <div class="icbm-title">ICBM</div>
-          <div class="icbm-sub">Pick a ship on the chart or in the list to fire at it.</div>
+          <div class="icbm-sub">Pick a ship on the chart or in the list to lock on, then launch.</div>
           <button type="button" class="icbm-close" aria-label="Close ICBM chart">Close</button>
         </div>
         <div class="icbm-body">
@@ -83,8 +89,18 @@ export class IcbmChart {
             <div class="icbm-list" role="list"></div>
           </div>
         </div>
+        <div class="icbm-foot">
+          <div class="icbm-lock">
+            <span class="icbm-lock-label">Target</span>
+            <span class="icbm-lock-name">Select a ship to lock on</span>
+          </div>
+          <button type="button" class="icbm-launch" disabled>Launch ICBM</button>
+        </div>
       </div>
     `;
+    this.lockNameEl = this.el.querySelector('.icbm-lock-name') as HTMLElement;
+    this.launchBtn = this.el.querySelector('.icbm-launch') as HTMLButtonElement;
+    this.launchBtn.addEventListener('click', () => this.launch());
     this.mapCanvas = this.el.querySelector('.icbm-map') as HTMLCanvasElement;
     this.listEl = this.el.querySelector('.icbm-list') as HTMLElement;
     this.countEl = this.el.querySelector('.icbm-count') as HTMLElement;
@@ -108,7 +124,7 @@ export class IcbmChart {
     });
     this.listEl.addEventListener('click', (e) => {
       const row = (e.target as Element).closest('[data-ship]') as HTMLElement | null;
-      if (row) this.fire(Number(row.dataset.ship));
+      if (row) this.lock(Number(row.dataset.ship), false);
     });
     this.listEl.addEventListener('pointerover', (e) => {
       const row = (e.target as Element).closest('[data-ship]') as HTMLElement | null;
@@ -129,7 +145,7 @@ export class IcbmChart {
     });
     this.mapCanvas.addEventListener('click', (e) => {
       const hit = this.markerAt(e);
-      if (hit != null) this.fire(hit);
+      if (hit != null) this.lock(hit, true);
     });
     window.addEventListener(
       'keydown',
@@ -139,6 +155,11 @@ export class IcbmChart {
           e.preventDefault();
           e.stopImmediatePropagation();
           this.close();
+        } else if (e.key === 'Enter') {
+          // Enter launches at the locked ship; it never falls through to the game or a focused row.
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (!e.repeat) this.launch();
         }
       },
       true,
@@ -171,15 +192,48 @@ export class IcbmChart {
     this.onOpenChange?.(false);
   }
 
-  private fire(id: number): void {
+  private lock(id: number, fromMap: boolean): void {
     const t = this.targets.find((x) => x.id === id);
+    if (!t) return;
+    // /friendly: a protected teammate cannot be locked onto.
+    if (t.allyTeam > 0 && this.isFriendly()) {
+      this.onProtected?.(t.name);
+      return;
+    }
+    this.lockedId = id;
+    this.scrollToLock = fromMap;
+    this.syncLock();
+  }
+
+  /** Fire at the locked ship, close the chart, and clear the lock. */
+  private launch(): void {
+    const t = this.lockedId == null ? undefined : this.targets.find((x) => x.id === this.lockedId);
     if (!t) return;
     if (t.allyTeam > 0 && this.isFriendly()) {
       this.onProtected?.(t.name);
       return;
     }
+    this.lockedId = null;
     this.close();
     this.onLaunch?.(t.id, t.name);
+  }
+
+  /** Mark the locked row, and keep the footer text and Launch button in step with the lock. */
+  private syncLock(): void {
+    if (this.lockedId != null && !this.targets.some((x) => x.id === this.lockedId)) this.lockedId = null;
+    for (const [id, row] of this.rows) row.el.classList.toggle('locked', id === this.lockedId);
+    if (this.scrollToLock && this.lockedId != null) {
+      this.rows.get(this.lockedId)?.el.scrollIntoView({ block: 'nearest' });
+      this.scrollToLock = false;
+    }
+    const t = this.lockedId == null ? undefined : this.targets.find((x) => x.id === this.lockedId);
+    const label = t ? t.name + (t.isBot ? ' [BOT]' : t.allyTeam > 0 ? ' ALLY' : '') : 'Select a ship to lock on';
+    if (label !== this.lockLabel) {
+      this.lockLabel = label;
+      this.lockNameEl.textContent = label;
+      this.el.querySelector('.icbm-lock')!.classList.toggle('has-lock', !!t);
+    }
+    this.launchBtn.disabled = !t;
   }
 
   private collect(world: WorldState): Target[] {
@@ -201,6 +255,7 @@ export class IcbmChart {
     if (!world) return;
     this.targets = this.collect(world);
     this.syncList();
+    this.syncLock();
     this.drawMap(world);
   }
 
@@ -208,6 +263,8 @@ export class IcbmChart {
     this.rows.clear();
     this.order = [];
     this.emptyEl = null;
+    this.lockedId = null;
+    this.lockLabel = '';
     this.listEl.replaceChildren();
     this.lastOrderCheck = 0;
   }
@@ -358,6 +415,31 @@ export class IcbmChart {
     inkStroke(ctx, P.ink, 3, 0.95);
     ctx.strokeRect(1.5, 1.5, size - 3, size - 3);
 
+    // Bearing line from you to the locked ship, drawn under the markers
+    const locked = this.lockedId == null ? undefined : this.targets.find((x) => x.id === this.lockedId);
+    const meShip = world.ships.find((sh) => sh.id === world.playerId);
+    if (locked && meShip) {
+      const fx = (meShip.x + HALF) * k;
+      const fy = (meShip.y + HALF) * k;
+      const tx = (locked.x + HALF) * k;
+      const ty = (locked.y + HALF) * k;
+      ctx.save();
+      ctx.setLineDash([9, 7]);
+      ctx.lineDashOffset = -((performance.now() / 60) % 16);
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(tx, ty);
+      inkStroke(ctx, P.paper, 5, 0.7);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(tx, ty);
+      inkStroke(ctx, P.rustDark, 2.2, 0.95);
+      ctx.stroke();
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+
     // Enemy ships
     this.markers = [];
     for (const t of this.targets) {
@@ -369,6 +451,13 @@ export class IcbmChart {
       if (t.isBot) drawBotMarker(ctx, px, py, hover);
       else if (t.allyTeam > 0) drawAllyMarker(ctx, px, py, hover, t.allyTeam, this.isFriendly());
       else drawHumanMarker(ctx, px, py, hover);
+    }
+
+    // Lock-on crosshair around the locked ship's live marker, turning slowly
+    if (locked) {
+      const lx = (locked.x + HALF) * k;
+      const ly = (locked.y + HALF) * k;
+      drawLockReticle(ctx, lx, ly, performance.now() / 1000);
     }
 
     // Your own ship: inked triangle pointing along your heading
@@ -427,6 +516,38 @@ export class IcbmChart {
     this.tipEl.style.left = `${x}px`;
     this.tipEl.style.top = `${Math.max(4, e.clientY - wrap.top - 26)}px`;
   }
+}
+
+/** Hand-inked crosshair: a wobbly rust ring with four tick marks that turns slowly. */
+function drawLockReticle(ctx: CanvasRenderingContext2D, x: number, y: number, t: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(t * 0.9);
+  const R = 15;
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass === 0) inkStroke(ctx, P.paper, 6, 0.8);
+    else inkStroke(ctx, P.rust, 2.6, 1);
+    ctx.beginPath();
+    const steps = 20;
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const wob = 1 + (hash2(9, i % steps, 4) - 0.5) * 0.09;
+      const px = Math.cos(a) * R * wob;
+      const py = Math.sin(a) * R * wob;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.moveTo(Math.cos(a) * (R - 4), Math.sin(a) * (R - 4));
+      ctx.lineTo(Math.cos(a) * (R + 9), Math.sin(a) * (R + 9));
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
 }
 
 function toTarget(s: ShipState, me: ShipState | undefined, allyTeam: number): Target {
