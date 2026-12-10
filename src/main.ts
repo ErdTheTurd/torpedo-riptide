@@ -18,7 +18,14 @@ import type { QualitySetting } from './render/quality';
 import { Renderer } from './render/renderer';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
-import { CommandBar, MAX_COIN_AMOUNT, parseCoinAmount, parseGiveCoins, parseGodModeArgs } from './ui/commandBar';
+import {
+  CommandBar,
+  MAX_COIN_AMOUNT,
+  parseCoinAmount,
+  parseFriendlyArgs,
+  parseGiveCoins,
+  parseGodModeArgs,
+} from './ui/commandBar';
 import { formatCoinsShort } from './game/metaProgress';
 import { IcbmChart } from './ui/icbmChart';
 import { ShipwrightShop } from './ui/shop';
@@ -50,6 +57,8 @@ let online: OnlineGame | null = null;
 let onlineActive = false;
 /** /god-mode toggle for this tab. Applies to the local ship offline and online (sent in input flags). */
 let godMode = false;
+/** /friendly toggle: your shots, rams, homing and ICBMs spare your lobby teammates. */
+let friendlyMode = false;
 
 function resize(): void {
   renderer.resize();
@@ -73,6 +82,7 @@ menu.onReturnToHarbor = () => {
   void returnToHarbor();
 };
 menu.onStartNow = () => online?.requestStartNow();
+menu.onPickTeam = (team) => online?.setTeam(team);
 menu.onCancelOnline = () => {
   void cancelOnlineToTitle();
 };
@@ -117,6 +127,8 @@ function setGodMode(on: boolean): void {
   if (!on) icbm.close();
 }
 
+icbm.isFriendly = () => friendlyMode;
+icbm.onProtected = () => hud.showToast('Teammate protected (/friendly)');
 icbm.onOpenChange = (open) => {
   input.suspended = open;
   input.clearHeld();
@@ -132,6 +144,19 @@ hud.setIcbmHandler(() => {
   if (commandBar.isOpen()) commandBar.close();
   icbm.open(() => world);
 });
+
+function setFriendlyMode(on: boolean): void {
+  friendlyMode = on;
+  online?.setFriendly(on);
+  applyLocalFriendly();
+  hud.setFriendlyBadge(on);
+}
+
+function applyLocalFriendly(): void {
+  if (!world || onlineActive) return;
+  const me = world.ships.find((s) => s.id === world!.playerId);
+  if (me) me.friendly = friendlyMode;
+}
 
 /** Offline: flag the local ship. Online host/client flagging happens in OnlineGame. */
 function applyLocalGodMode(): void {
@@ -165,6 +190,16 @@ commandBar.onCommand = (cmd, args) => {
     if (next === null) return { ok: false, message: 'Use /god-mode, /god-mode on, or /god-mode off' };
     setGodMode(next);
     return { ok: true, message: next ? 'God mode on' : 'God mode off' };
+  }
+  if (cmd === 'friendly') {
+    const next = parseFriendlyArgs(args, friendlyMode);
+    if (next === null) return { ok: false, message: 'Use /friendly, /friendly on, or /friendly off' };
+    setFriendlyMode(next);
+    if (!next) return { ok: true, message: 'Friendly mode off' };
+    return {
+      ok: true,
+      message: onlineActive || online ? 'Friendly mode on' : 'Friendly mode on (applies to online teammates)',
+    };
   }
   const give = parseGiveCoins([cmd, ...args]);
   if (give.kind === 'prompt') return { ok: true, message: '', prompt: 'deposit' };
@@ -269,6 +304,7 @@ function startRun(name: string): void {
   world = createWorld(name);
   playing = true;
   applyLocalGodMode();
+  applyLocalFriendly();
   hud.setGodBadge(godMode);
   paused = false;
   deathDelay = 0;
@@ -313,6 +349,7 @@ async function beginOnline(name: string): Promise<void> {
   });
   online = game;
   game.setGodMode(godMode);
+  game.setFriendly(friendlyMode);
   // Tests can force a high room index so parallel clients share a quiet pool slot.
   try {
     await game.start(name);
@@ -546,6 +583,7 @@ function frame(now: number): void {
       accum += rawDt;
       let steps = 0;
       if (godMode) applyLocalGodMode();
+      if (friendlyMode) applyLocalFriendly();
       while (accum >= DT && steps < 5) {
         latestInput = input.sample();
         stepSim(world, latestInput);

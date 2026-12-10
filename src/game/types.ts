@@ -74,6 +74,10 @@ export interface ShipState {
   isEventGalleon?: boolean;
   /** /god-mode cheat: invincible, fast, heavy guns. Local toggle; host-authoritative online. */
   godMode?: boolean;
+  /** Lobby team (0 or absent = Solo). Humans on the same non-Solo team are teammates. */
+  team?: number;
+  /** /friendly: this ship's weapons, rams, homing and ICBMs spare its teammates. */
+  friendly?: boolean;
   personality?: BotPersonality;
   skill?: number; // 0.35..1.0 bot skill weight
   x: number;

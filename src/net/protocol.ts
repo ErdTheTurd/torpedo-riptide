@@ -1,5 +1,6 @@
 import { COSMETIC_CATALOG, type EquippedCosmetics } from '../game/cosmetics';
 import type { DifficultyId } from '../game/difficulty';
+import { clampTeam } from '../game/teams';
 import type {
   Cannonball,
   Island,
@@ -48,7 +49,7 @@ export type ShipTuple = [
   cosFlag: number,
   cosTrail: number,
   cosFigure: number,
-  flags: number, // bit0 bounty, bit1 inCurrent, bit2 stealth, bit3 brace, bit4 powder, bit5 eventGalleon, bit6 godMode
+  flags: number, // bit0 bounty, bit1 inCurrent, bit2 stealth, bit3 brace, bit4 powder, bit5 eventGalleon, bit6 godMode, bit7 friendly, bits8-10 team
 ];
 
 export type RosterTuple = [shipId: number, sid: string, name: string, isBot: number, colorSeed: number];
@@ -69,7 +70,11 @@ export type EventTuple =
   | [kind: number, x: number, y: number, shipId: number, attackerId: number, value: number];
 
 export const INPUT_FLAG_GOD = 8;
+export const INPUT_FLAG_FRIENDLY = 16;
 export const SHIP_FLAG_GOD = 64;
+export const SHIP_FLAG_FRIENDLY = 128;
+/** Lobby team (0..4) rides in ship flag bits 8..10. */
+export const SHIP_TEAM_SHIFT = 8;
 
 export const EVENT_KIND = {
   cannon_fire: 0,
@@ -116,7 +121,7 @@ export interface InputMsg {
   tu: number;
   ax: number;
   ay: number;
-  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar, bit3 godMode (local /god-mode toggle) */
+  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar, bit3 godMode (local /god-mode toggle), bit4 friendly (/friendly) */
   fl: number;
 }
 
@@ -160,6 +165,8 @@ export interface PresenceMeta {
   joinedAt: number;
   /** Tab has been in the background past the handoff delay; visible peers win host election. */
   hid?: boolean;
+  /** Lobby team picked by this player: 0 = Solo, 1..4 = a team. Humans only; no other data. */
+  tm?: number;
 }
 
 /** First claim per sid wins for the room (kept on every peer for host migration). */
@@ -228,7 +235,9 @@ export function shipTuple(s: ShipState): ShipTuple {
   if (s.braceTimer > 0) flags |= 8;
   if (s.powderTimer > 0) flags |= 16;
   if (s.isEventGalleon) flags |= 32;
-  if (s.godMode) flags |= 64;
+  if (s.godMode) flags |= SHIP_FLAG_GOD;
+  if (s.friendly) flags |= SHIP_FLAG_FRIENDLY;
+  flags |= (clampTeam(s.team) & 7) << SHIP_TEAM_SHIFT;
   return [
     s.id,
     q1(s.x),

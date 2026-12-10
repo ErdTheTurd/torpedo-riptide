@@ -62,6 +62,7 @@ export class Hud {
   private buffRow!: HTMLElement;
   private onlineChip: HTMLElement;
   private godChip: HTMLElement;
+  private friendlyChip: HTMLElement;
   private cmdBtn: HTMLButtonElement;
   private icbmBtn: HTMLButtonElement;
   private onCommandOpen: (() => void) | null = null;
@@ -150,7 +151,11 @@ export class Hud {
     this.godChip = document.createElement('div');
     this.godChip.className = 'god-chip hidden';
     this.godChip.textContent = 'God mode';
-    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.godChip, this.onlineChip, this.fpsText);
+    this.friendlyChip = document.createElement('div');
+    this.friendlyChip.className = 'friendly-chip hidden';
+    this.friendlyChip.textContent = 'Friendly';
+    this.friendlyChip.title = 'You cannot hurt your teammates (/friendly)';
+    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.godChip, this.friendlyChip, this.onlineChip, this.fpsText);
 
     this.feedEl = document.createElement('div');
     this.feedEl.className = 'sink-feed';
@@ -219,6 +224,10 @@ export class Hud {
     this.godChip.classList.toggle('hidden', !on);
     // The ICBM button only exists while god mode is on.
     this.icbmBtn.classList.toggle('hidden', !on);
+  }
+
+  setFriendlyBadge(on: boolean): void {
+    this.friendlyChip.classList.toggle('hidden', !on);
   }
 
   setIcbmHandler(fn: () => void): void {

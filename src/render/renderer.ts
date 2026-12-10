@@ -21,6 +21,7 @@ import {
   drawWindCompassRose,
 } from './seaArt';
 import { NukeFx } from './nukeFx';
+import { areTeammates } from '../game/teams';
 import { drawIsland, drawLoot, drawShip } from './shipArt';
 import { clearIslandSprites, warmStartupSprites } from './sprites';
 
@@ -502,6 +503,7 @@ export class Renderer {
     // 9. Ships sorted by y (labels deconflicted so they never stack near smoke/events)
     const ships = world.ships.filter((s) => s.alive || s.sinking > 0).sort((a, b) => a.y - b.y);
     const labelLift = resolveShipLabelLifts(ships);
+    const localShip = world.online ? world.ships.find((s) => s.id === world.playerId) : undefined;
     for (const ship of ships) {
       drawShip(
         ctx,
@@ -512,6 +514,7 @@ export class Renderer {
         isHigh,
         ship.id === world.playerId,
         labelLift.get(ship.id) ?? 0,
+        areTeammates(localShip, ship) ? (ship.team ?? 0) : 0,
       );
     }
 
@@ -589,8 +592,10 @@ export class Renderer {
       }
       // Online: teal pointers to off-screen humans only (never bots); they fade as the ship enters view.
       if (world.online) {
+        const me = simWorld.ships.find((s) => s.id === world.playerId);
         for (const ship of simWorld.ships) {
           if (ship.isBot || !ship.alive || ship.id === world.playerId) continue;
+          const ally = areTeammates(me, ship);
           drawHumanEdgeArrow(
             ctx,
             this.cam.x,
@@ -602,6 +607,7 @@ export class Renderer {
             ship.y,
             ship.name.slice(0, 14),
             ship.id,
+            ally ? ship.team : 0,
           );
         }
       }

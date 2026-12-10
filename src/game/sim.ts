@@ -34,6 +34,7 @@ import {
   type MetaUpgradeId,
 } from './metaProgress';
 import { Rng } from './rng';
+import { friendlyFireBlocked } from './teams';
 import { applyTierToShip, computeStats, GOD, PATH_INFOS, shipClassTitle, UPGRADE_LABELS } from './shipStats';
 import type {
   InputState,
@@ -815,8 +816,10 @@ function homingForShooter(ship: ShipState): Partial<Torpedo> {
 function acquireHomingTarget(world: WorldState, t: Torpedo): ShipState | null {
   let best: ShipState | null = null;
   let bestD: number = t.homingRange ?? GOD.homingRange;
+  const owner = world.ships.find((o) => o.id === t.ownerId);
   for (const s of world.ships) {
     if (s.id === t.ownerId || !s.alive || s.sinking > 0 || s.invuln > 0) continue;
+    if (friendlyFireBlocked(owner, s)) continue;
     const d = Math.hypot(wrapDelta(s.x - t.x, WORLD_SIZE), wrapDelta(s.y - t.y, WORLD_SIZE));
     if (d < bestD) {
       bestD = d;
@@ -831,7 +834,11 @@ function steerHomingTorpedo(world: WorldState, t: Torpedo): void {
   let target: ShipState | null = null;
   if (t.targetId != null) {
     const cur = world.ships.find((s) => s.id === t.targetId);
-    if (cur && cur.alive && cur.sinking <= 0) target = cur;
+    if (cur && cur.alive && cur.sinking <= 0) {
+      const owner = world.ships.find((o) => o.id === t.ownerId);
+      // /friendly turned on after launch: let go of a teammate and look for someone else.
+      if (!friendlyFireBlocked(owner, cur)) target = cur;
+    }
   }
   if (!target) target = acquireHomingTarget(world, t);
   t.targetId = target ? target.id : null;
@@ -862,6 +869,8 @@ function damageShip(
   opts: { heavy?: boolean; sternCrit?: boolean; chainShot?: boolean; isRam?: boolean } = {},
 ): void {
   if (!ship.alive || ship.sinking > 0 || ship.invuln > 0) return;
+  // /friendly: a shooter never hurts a teammate, by any weapon.
+  if (attackerId != null && friendlyFireBlocked(world.ships.find((s) => s.id === attackerId), ship)) return;
   // God mode: no damage from cannons, torpedoes, rams, or hazards.
   if (ship.godMode) return;
 
@@ -1070,6 +1079,7 @@ export function launchNuke(world: WorldState, ownerId: number, targetId: number)
   const target = world.ships.find((s) => s.id === targetId);
   if (!owner || !owner.alive || owner.sinking > 0 || !owner.godMode) return false;
   if (!target || target.id === owner.id || !target.alive || target.sinking > 0 || target.isEventGalleon) return false;
+  if (friendlyFireBlocked(owner, target)) return false;
   const nukes = (world.nukes ??= []);
   if (nukes.length >= NUKE_MAX_IN_FLIGHT) return false;
   if (nukes.some((n) => n.ownerId === ownerId && n.targetId === targetId)) return false;
@@ -1098,7 +1108,8 @@ function stepNukes(world: WorldState, rng: Rng): void {
       continue;
     }
     world.events.push({ type: 'nuke_blast', x: n.x, y: n.y, shipId: n.targetId, attackerId: n.ownerId });
-    if (target && target.alive && target.sinking === 0 && target.id !== n.ownerId) {
+    const nukeOwner = world.ships.find((s) => s.id === n.ownerId);
+    if (target && target.alive && target.sinking === 0 && target.id !== n.ownerId && !friendlyFireBlocked(nukeOwner, target)) {
       sinkShip(world, target, n.ownerId, rng, true);
     }
   }
@@ -1526,7 +1537,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
             const selfDmg = closing * 0.065 * (1 / sizeRatio) * stA.ramSelfMult * (a.braceTimer > 0 ? 0.3 : 1);
             a.ramCooldown = 0.65;
             damageShip(world, b, dmgToB, a.id, hitX, hitY, rng, { heavy: dmgToB >= 28, isRam: true });
-            if (selfDmg >= 3) damageShip(world, a, selfDmg, b.id, hitX, hitY, rng);
+            if (selfDmg >= 3 && !friendlyFireBlocked(a, b)) damageShip(world, a, selfDmg, b.id, hitX, hitY, rng);
             // Knockback
             const kb = 125 * sizeRatio * braceRam;
             b.vx += nx * kb;
@@ -1542,7 +1553,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
             const selfDmg = closing * 0.065 * (1 / sizeRatio) * stB.ramSelfMult * (b.braceTimer > 0 ? 0.3 : 1);
             b.ramCooldown = 0.65;
             damageShip(world, a, dmgToA, b.id, hitX, hitY, rng, { heavy: dmgToA >= 28, isRam: true });
-            if (selfDmg >= 3) damageShip(world, b, selfDmg, a.id, hitX, hitY, rng);
+            if (selfDmg >= 3 && !friendlyFireBlocked(b, a)) damageShip(world, b, selfDmg, a.id, hitX, hitY, rng);
             const kb = 125 * sizeRatio * braceRam;
             a.vx -= nx * kb;
             a.vy -= ny * kb;
@@ -1564,6 +1575,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     b.life -= DT;
 
     let remove = b.life <= 0 || b.z <= 0;
+    const cannonOwner = world.ships.find((o) => o.id === b.ownerId);
     if (!remove) {
       for (const isl of world.islands) {
         if (Math.hypot(wrapDelta(b.x - isl.x, WORLD_SIZE), wrapDelta(b.y - isl.y, WORLD_SIZE)) < isl.radius * 0.92) {
@@ -1576,6 +1588,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     if (!remove) {
       for (const ship of world.ships) {
         if (ship.id === b.ownerId || !ship.alive || ship.sinking > 0) continue;
+        if (friendlyFireBlocked(cannonOwner, ship)) continue;
         const d = Math.hypot(wrapDelta(b.x - ship.x, WORLD_SIZE), wrapDelta(b.y - ship.y, WORLD_SIZE));
         if (d < ship.radius * 0.96) {
           damageShip(world, ship, b.damage, b.ownerId, b.x, b.y, rng, {
@@ -1633,6 +1646,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     }
 
     let remove = t.life <= 0;
+    const torpOwner = world.ships.find((o) => o.id === t.ownerId);
     if (!remove) {
       for (const isl of world.islands) {
         if (Math.hypot(wrapDelta(t.x - isl.x, WORLD_SIZE), wrapDelta(t.y - isl.y, WORLD_SIZE)) < isl.radius * 0.94) {
@@ -1647,6 +1661,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     if (!remove) {
       for (const ship of world.ships) {
         if (ship.id === t.ownerId || !ship.alive || ship.sinking > 0) continue;
+        if (friendlyFireBlocked(torpOwner, ship)) continue;
         const dx = wrapDelta(t.x - ship.x, WORLD_SIZE);
         const dy = wrapDelta(t.y - ship.y, WORLD_SIZE);
         if (Math.hypot(dx, dy) < ship.radius * 1.04) {

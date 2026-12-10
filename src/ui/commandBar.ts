@@ -166,6 +166,11 @@ export function parseGodModeArgs(args: string[], current: boolean): boolean | nu
   return null;
 }
 
+/** Parses /friendly [on|off]. Same rules as /god-mode. */
+export function parseFriendlyArgs(args: string[], current: boolean): boolean | null {
+  return parseGodModeArgs(args, current);
+}
+
 /** Largest coin balance/deposit we allow, so nothing ever turns into Infinity. */
 export const MAX_COIN_AMOUNT = 999_999_999_999;
 
