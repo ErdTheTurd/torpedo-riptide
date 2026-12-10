@@ -45,9 +45,10 @@ export function bumpShake(
   amount: number,
   reducedMotion: boolean,
   kickAngle?: number,
+  maxShake = 11,
 ): void {
   if (reducedMotion) return;
-  cam.shake = Math.min(11, cam.shake + amount);
+  cam.shake = Math.min(maxShake, cam.shake + amount);
   if (kickAngle !== undefined) {
     cam.kickX = Math.max(-14, Math.min(14, cam.kickX + Math.cos(kickAngle) * amount * 1.4));
     cam.kickY = Math.max(-14, Math.min(14, cam.kickY + Math.sin(kickAngle) * amount * 1.4));
