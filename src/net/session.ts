@@ -1,5 +1,6 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { WORLD_SIZE } from '../game/constants';
+import { META_UPGRADES } from '../game/metaProgress';
 import type { DifficultyId } from '../game/difficulty';
 import { wrapDelta } from '../game/math';
 import type { InputState, WorldState } from '../game/types';
@@ -130,9 +131,13 @@ function sanitizeClaim(msg: ActionMsg): LoadoutClaim | null {
   const l = Array.isArray(msg.l) ? msg.l.slice(0, 5).map((v) => (typeof v === 'string' ? v.slice(0, 32) : null)) : [];
   while (l.length < 5) l.push(null);
   const u = Array.isArray(msg.u)
-    ? msg.u.slice(0, 8).map((n) => (Number.isFinite(n) ? Math.max(0, Math.min(5, Math.floor(Number(n)))) : 0))
-    : [0, 0, 0, 0, 0, 0, 0, 0];
-  while (u.length < 8) u.push(0);
+    ? msg.u
+        .slice(0, META_UPGRADES.length)
+        .map((n, i) =>
+          Number.isFinite(n) ? Math.max(0, Math.min(META_UPGRADES[i]!.maxLevel, Math.floor(Number(n)))) : 0,
+        )
+    : [];
+  while (u.length < META_UPGRADES.length) u.push(0);
   const b = Array.isArray(msg.b)
     ? msg.b.slice(0, 4).map((n) => (Number.isFinite(n) ? Math.max(0, Math.min(1, Math.floor(Number(n)))) : 0))
     : [0, 0, 0, 0];

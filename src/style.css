@@ -1747,6 +1747,20 @@ body {
   border: 1.5px solid var(--ink);
   border-radius: 2px;
 }
+.shop-row .shop-swatch.shop-swatch-drawn {
+  width: 22px;
+  height: 22px;
+  background: var(--paper-warm, #f0e6d0);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+}
+.shop-swatch-icon {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
 
 .shop-row-text {
   display: grid;

@@ -24,7 +24,10 @@ import { angleDiff, clamp, moveTowardAngle, wrapCoord, wrapDelta } from './math'
 import { makeBotName, sanitizeNickname } from './names';
 import { consumeArmedBoosts, loadCosmetics, randomBotCosmetics, type EquippedCosmetics } from './cosmetics';
 import {
+  clampHomingLevel,
   emptyUpgradeLevels,
+  homingRangeForLevel,
+  homingTurnForLevel,
   META_UPGRADES,
   resolveRunMeta,
   type BoostId,
@@ -372,6 +375,7 @@ export function createWorld(
   player.shopReloadMult = mods.reloadMult;
   player.shopSpeedMult = mods.speedMult;
   player.shopTorpBonus = mods.startTorps + (mods.spareTorps ? 1 : 0);
+  player.shopHomingLevel = mods.homingLevel;
   player.angle = -0.22;
   player.invuln = SPAWN_INVULN + mods.spawnShieldBonus;
   if (mods.headStartScore > 0) {
@@ -694,7 +698,7 @@ function fireTorpedo(world: WorldState, ship: ShipState): void {
     life: ship.godMode ? GOD.homingLife : BASE_SHIP.torpedoLife,
     maxLife: ship.godMode ? GOD.homingLife : BASE_SHIP.torpedoLife,
     wakePhase: 0,
-    ...(ship.godMode ? { homing: true, targetId: null } : {}),
+    ...homingForShooter(ship),
   });
   spawnParticle(world, 'foam', ox, oy, 0, 0, 11, 0.38, ship.angle);
   world.events.push({ type: 'torpedo_fire', x: ox, y: oy, shipId: ship.id });
@@ -796,10 +800,21 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
   }
 }
 
+/**
+ * Heat-seeker fields for a new torpedo. /god-mode always gets full-strength homing;
+ * otherwise the shooter's shop Heat-Seeking Torpedoes level (humans only) sets the curve.
+ */
+function homingForShooter(ship: ShipState): Partial<Torpedo> {
+  if (ship.godMode) return { homing: true, targetId: null };
+  const lv = ship.isBot ? 0 : clampHomingLevel(ship.shopHomingLevel);
+  if (lv <= 0) return {};
+  return { homing: true, targetId: null, homingTurn: homingTurnForLevel(lv), homingRange: homingRangeForLevel(lv) };
+}
+
 /** Nearest living enemy within homing range (wrap-aware), or null. */
 function acquireHomingTarget(world: WorldState, t: Torpedo): ShipState | null {
   let best: ShipState | null = null;
-  let bestD: number = GOD.homingRange;
+  let bestD: number = t.homingRange ?? GOD.homingRange;
   for (const s of world.ships) {
     if (s.id === t.ownerId || !s.alive || s.sinking > 0 || s.invuln > 0) continue;
     const d = Math.hypot(wrapDelta(s.x - t.x, WORLD_SIZE), wrapDelta(s.y - t.y, WORLD_SIZE));
@@ -830,7 +845,7 @@ function steerHomingTorpedo(world: WorldState, t: Torpedo): void {
   const aimY = dy + target.vy * lead;
   const want = Math.atan2(aimY, aimX);
   const heading = Math.atan2(t.vy, t.vx);
-  const next = moveTowardAngle(heading, want, GOD.homingTurn * DT);
+  const next = moveTowardAngle(heading, want, (t.homingTurn ?? GOD.homingTurn) * DT);
   t.vx = Math.cos(next) * speed;
   t.vy = Math.sin(next) * speed;
   t.angle = next;
@@ -1829,6 +1844,7 @@ function applyHumanLoadout(ship: ShipState, opts: HumanSpawnOpts): void {
   ship.shopReloadMult = mods.reloadMult;
   ship.shopSpeedMult = mods.speedMult;
   ship.shopTorpBonus = mods.startTorps + (mods.spareTorps ? 1 : 0);
+  ship.shopHomingLevel = mods.homingLevel;
   ship.shopLootMagnet = mods.lootMagnet;
   ship.extraLives = mods.extraLives;
   ship.invuln = Math.max(ship.invuln, SPAWN_INVULN + mods.spawnShieldBonus);
