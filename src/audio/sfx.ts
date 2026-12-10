@@ -47,7 +47,11 @@ export class Sfx {
         this.crack(1.4);
       } else if (e.type === 'ability') this.abilityCue();
       else if (e.type === 'event_start' || e.type === 'bounty') this.horn();
-      else if (e.type === 'sink') {
+      else if (e.type === 'nuke_launch') this.whoosh();
+      else if (e.type === 'nuke_blast') {
+        this.boom(2.2);
+        this.crack(1.6);
+      } else if (e.type === 'sink') {
         this.boom(1);
         this.creak();
       } else if (e.type === 'loot') this.pickup();

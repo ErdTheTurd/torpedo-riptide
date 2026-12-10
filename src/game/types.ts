@@ -305,7 +305,9 @@ export interface SimEvent {
     | 'ability'
     | 'ram'
     | 'event_start'
-    | 'bounty';
+    | 'bounty'
+    | 'nuke_launch'
+    | 'nuke_blast';
   x: number;
   y: number;
   shipId?: number;
@@ -327,6 +329,20 @@ export interface GameStats {
   path: ShipPath;
   /** True if the player held the #1 bounty at any point this run. */
   heldBounty: boolean;
+}
+
+/** God-mode ICBM in flight. The host sim owns it; clients only see its launch and blast events. */
+export interface Nuke {
+  id: number;
+  ownerId: number;
+  targetId: number;
+  /** Seconds until impact. */
+  timer: number;
+  /** The launch event has been emitted by a sim step. */
+  announced?: boolean;
+  /** Last known target position (the blast lands here if the target is already gone). */
+  x: number;
+  y: number;
 }
 
 export interface WorldState {
@@ -351,6 +367,8 @@ export interface WorldState {
   sinkFeed: SinkFeedEntry[];
   callouts: CalloutBanner[];
   events: SimEvent[];
+  /** God-mode ICBMs in flight (host / offline sim only). */
+  nukes?: Nuke[];
   pendingUpgradeFor: number | null;
   pendingUpgrades: UpgradeKind[];
   pendingUpgradeOwed: number;

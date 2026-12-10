@@ -926,8 +926,14 @@ function damageShip(
   }
 }
 
-function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null, rng: Rng): void {
-  if (ship.godMode) return;
+function sinkShip(
+  world: WorldState,
+  ship: ShipState,
+  attackerId: number | null,
+  rng: Rng,
+  force = false,
+): void {
+  if (ship.godMode && !force) return;
   ship.hull = 0;
   ship.sinking = 0.001;
   ship.alive = false;
@@ -1034,6 +1040,54 @@ function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null,
   } else if (ship.id === world.playerId) {
     world.gameOver = true;
   }
+}
+
+/** Seconds between an ICBM launch and its impact. */
+export const NUKE_FLIGHT = 0.7;
+const NUKE_MAX_IN_FLIGHT = 12;
+
+/**
+ * God-mode ICBM. The shooter must be alive with god mode on. The strike lands after NUKE_FLIGHT seconds
+ * and sinks the target outright (hull, armor and spawn shield do not matter). Returns false if refused.
+ */
+export function launchNuke(world: WorldState, ownerId: number, targetId: number): boolean {
+  const owner = world.ships.find((s) => s.id === ownerId);
+  const target = world.ships.find((s) => s.id === targetId);
+  if (!owner || !owner.alive || owner.sinking > 0 || !owner.godMode) return false;
+  if (!target || target.id === owner.id || !target.alive || target.sinking > 0 || target.isEventGalleon) return false;
+  const nukes = (world.nukes ??= []);
+  if (nukes.length >= NUKE_MAX_IN_FLIGHT) return false;
+  if (nukes.some((n) => n.ownerId === ownerId && n.targetId === targetId)) return false;
+  // The launch event is emitted by the next step: stepSim clears world.events when it starts.
+  nukes.push({ id: world.nextId++, ownerId, targetId, timer: NUKE_FLIGHT, x: target.x, y: target.y });
+  return true;
+}
+
+function stepNukes(world: WorldState, rng: Rng): void {
+  const nukes = world.nukes;
+  if (!nukes || nukes.length === 0) return;
+  const live: typeof nukes = [];
+  for (const n of nukes) {
+    const target = world.ships.find((s) => s.id === n.targetId);
+    if (target && target.alive && target.sinking === 0) {
+      n.x = target.x;
+      n.y = target.y;
+    }
+    if (!n.announced) {
+      n.announced = true;
+      world.events.push({ type: 'nuke_launch', x: n.x, y: n.y, shipId: n.targetId, attackerId: n.ownerId });
+    }
+    n.timer -= DT;
+    if (n.timer > 0) {
+      live.push(n);
+      continue;
+    }
+    world.events.push({ type: 'nuke_blast', x: n.x, y: n.y, shipId: n.targetId, attackerId: n.ownerId });
+    if (target && target.alive && target.sinking === 0 && target.id !== n.ownerId) {
+      sinkShip(world, target, n.ownerId, rng, true);
+    }
+  }
+  world.nukes = live;
 }
 
 function updateBountyLeader(world: WorldState): void {
@@ -1211,6 +1265,9 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
 
   // Active map events
   stepMapEvents(world, rng);
+
+  // God-mode ICBMs in flight
+  stepNukes(world, rng);
 
   // Step ships
   for (const ship of world.ships) {
