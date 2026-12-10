@@ -45,6 +45,7 @@ export class Hud {
   private lastFeedKey = '';
   private lastBannerId = -1;
   private toastTimer = 0;
+  private toastWallTimer = 0;
   private upgradeToastQueue: string[] = [];
   private tutElapsed = 0;
   private tutActive = false;
@@ -234,6 +235,12 @@ export class Hud {
     this.toastEl.textContent = msg;
     this.toastEl.classList.remove('hidden');
     this.toastTimer = 4.2;
+    // Wall-clock fallback so toasts also clear on menus, where hud.render does not tick.
+    window.clearTimeout(this.toastWallTimer);
+    this.toastWallTimer = window.setTimeout(() => {
+      this.toastEl.classList.add('hidden');
+      this.toastTimer = 0;
+    }, 4200);
   }
 
   setOnlineTag(players: number | null): void {

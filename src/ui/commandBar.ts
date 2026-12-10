@@ -1,14 +1,27 @@
 /**
  * Local slash-command bar. Nothing typed here is sent to other players or kept in a log:
- * it only runs local commands like /god-mode.
+ * it only runs local commands like /god-mode and /give coins.
  */
-export type CommandResult = { ok: boolean; message: string };
+export type CommandResult = {
+  ok: boolean;
+  message: string;
+  /** Ask the bar to stay open and switch to the "Deposit coins" amount prompt. */
+  prompt?: 'deposit';
+};
+
+type BarMode = 'command' | 'deposit';
 
 export class CommandBar {
   readonly el: HTMLFormElement;
   private input: HTMLInputElement;
+  private label: HTMLLabelElement;
+  private go: HTMLButtonElement;
+  private error: HTMLElement;
   private openState = false;
+  private mode: BarMode = 'command';
   onCommand: ((cmd: string, args: string[]) => CommandResult) | null = null;
+  /** Called when the Deposit prompt is submitted. Return ok=false to keep the prompt open with an error. */
+  onDeposit: ((amountText: string) => CommandResult) | null = null;
   onOpenChange: ((open: boolean) => void) | null = null;
   onNotice: ((msg: string) => void) | null = null;
 
@@ -16,20 +29,25 @@ export class CommandBar {
     this.el = document.createElement('form');
     this.el.className = 'command-bar chart-panel hidden';
     this.el.setAttribute('autocomplete', 'off');
-    this.el.innerHTML = `
-      <label class="command-label" for="command-input">Command</label>
-      <input id="command-input" class="command-input" type="text" maxlength="40"
-        spellcheck="false" autocapitalize="off" autocomplete="off" enterkeyhint="go"
-        aria-label="Command" placeholder="/god-mode" />
-      <button type="submit" class="command-go">Run</button>
-    `;
+    this.el.innerHTML = [
+      '<label class="command-label" for="command-input">Command</label>',
+      '<input id="command-input" class="command-input" type="text" maxlength="40"',
+      '  spellcheck="false" autocapitalize="off" autocomplete="off" enterkeyhint="go"',
+      '  aria-label="Command" placeholder="/god-mode" />',
+      '<button type="submit" class="command-go">Run</button>',
+      '<div class="command-error hidden" role="alert"></div>',
+    ].join('\n');
     this.input = this.el.querySelector('input') as HTMLInputElement;
+    this.label = this.el.querySelector('label') as HTMLLabelElement;
+    this.go = this.el.querySelector('button') as HTMLButtonElement;
+    this.error = this.el.querySelector('.command-error') as HTMLElement;
     root.append(this.el);
 
     this.el.addEventListener('submit', (e) => {
       e.preventDefault();
       this.run(this.input.value);
     });
+    this.input.addEventListener('input', () => this.setError(''));
     // Keep every key inside the bar: gameplay controls and Esc-to-pause never see them.
     const swallow = (e: KeyboardEvent) => {
       e.stopPropagation();
@@ -45,7 +63,7 @@ export class CommandBar {
       'pointerdown',
       (e) => {
         const t = e.target as Element | null;
-        if (!this.openState || this.el.contains(t as Node) || t?.closest?.('.hud-cmd-btn')) return;
+        if (!this.openState || this.el.contains(t as Node) || t?.closest?.('.hud-cmd-btn, .menu-cmd-btn')) return;
         this.close();
       },
       true,
@@ -56,9 +74,14 @@ export class CommandBar {
     return this.openState;
   }
 
+  isDepositPrompt(): boolean {
+    return this.openState && this.mode === 'deposit';
+  }
+
   open(prefill = '/'): void {
     if (this.openState) return;
     this.openState = true;
+    this.setMode('command');
     this.el.classList.remove('hidden');
     this.input.value = prefill;
     this.onOpenChange?.(true);
@@ -76,16 +99,60 @@ export class CommandBar {
     this.openState = false;
     this.el.classList.add('hidden');
     this.input.value = '';
+    this.setMode('command');
     this.input.blur();
     this.onOpenChange?.(false);
   }
 
+  private setMode(mode: BarMode): void {
+    this.mode = mode;
+    const deposit = mode === 'deposit';
+    this.el.classList.toggle('deposit-mode', deposit);
+    this.label.textContent = deposit ? 'Deposit coins' : 'Command';
+    this.input.placeholder = deposit ? 'Amount (e.g. 1000000 or 10m)' : '/god-mode';
+    this.input.setAttribute('aria-label', deposit ? 'Amount of coins to deposit' : 'Command');
+    this.input.inputMode = deposit ? 'decimal' : 'text';
+    this.go.textContent = deposit ? 'Deposit' : 'Run';
+    this.setError('');
+  }
+
+  private setError(msg: string): void {
+    this.error.textContent = msg;
+    this.error.classList.toggle('hidden', !msg);
+  }
+
+  private enterDepositPrompt(): void {
+    this.setMode('deposit');
+    this.input.value = '';
+    window.setTimeout(() => {
+      if (this.isDepositPrompt()) this.input.focus({ preventScroll: true });
+    }, 0);
+  }
+
   private run(raw: string): void {
-    const text = raw.trim().replace(/^\/+/, '').toLowerCase();
-    this.close();
-    if (!text) return;
-    const [cmd = '', ...args] = text.split(/\s+/);
+    if (this.mode === 'deposit') {
+      const res = this.onDeposit?.(raw) ?? { ok: false, message: 'Unknown command' };
+      if (!res.ok) {
+        this.setError(res.message);
+        this.input.select();
+        return;
+      }
+      this.close();
+      this.onNotice?.(res.message);
+      return;
+    }
+    const text = raw.trim().replace(/^\/+/, '').trim();
+    if (!text) {
+      this.close();
+      return;
+    }
+    const [cmd = '', ...args] = text.toLowerCase().split(/\s+/);
     const res = this.onCommand?.(cmd, args) ?? { ok: false, message: 'Unknown command' };
+    if (res.prompt === 'deposit') {
+      this.enterDepositPrompt();
+      return;
+    }
+    this.close();
     this.onNotice?.(res.message);
   }
 }
@@ -97,4 +164,53 @@ export function parseGodModeArgs(args: string[], current: boolean): boolean | nu
   if (a === 'on' || a === '1' || a === 'true') return true;
   if (a === 'off' || a === '0' || a === 'false') return false;
   return null;
+}
+
+/** Largest coin balance/deposit we allow, so nothing ever turns into Infinity. */
+export const MAX_COIN_AMOUNT = 999_999_999_999;
+
+export type GiveCoinsParse =
+  | { kind: 'other' }
+  | { kind: 'prompt' }
+  | { kind: 'amount'; amount: number }
+  | { kind: 'invalid' };
+
+/**
+ * Recognizes /give coins, give coins, /give-coins, /givecoins (case-insensitive), with an
+ * optional amount on the same line. tokens are the whitespace-split words, lowercased,
+ * leading slashes removed.
+ */
+export function parseGiveCoins(tokens: string[]): GiveCoinsParse {
+  if (tokens.length === 0) return { kind: 'other' };
+  const joined = tokens.join(' ');
+  const m = /^(?:give[\s_-]*coins)(?:\s+(.*))?$/.exec(joined);
+  if (!m) return { kind: 'other' };
+  const rest = (m[1] ?? '').trim();
+  if (!rest) return { kind: 'prompt' };
+  const amount = parseCoinAmount(rest);
+  return amount === null ? { kind: 'invalid' } : { kind: 'amount', amount };
+}
+
+/**
+ * Parses a coin amount: plain positive integers with optional comma/underscore separators
+ * ("250000", "1,000,000", "1_000") or shorthand k/m/b ("500k", "1m", "10m", "1.5b").
+ * Returns a whole number in [1, MAX_COIN_AMOUNT], or null when invalid/zero/negative.
+ */
+export function parseCoinAmount(raw: string): number | null {
+  let s = raw.trim().toLowerCase().replace(/\s+/g, '');
+  if (!s) return null;
+  // Comma/underscore thousands separators must be in groups of three.
+  if (/^\d{1,3}([,_]\d{3})+(\.\d+)?[kmb]?$/.test(s)) s = s.replace(/[,_]/g, '');
+  const m = /^(\d+(?:\.\d+)?|\.\d+)([kmb])?$/.exec(s);
+  if (!m) return null;
+  const base = Number(m[1]);
+  if (!Number.isFinite(base)) return null;
+  // Plain amounts must be whole numbers; decimals only make sense with k/m/b.
+  if (!m[2] && !Number.isInteger(base)) return null;
+  const mult = m[2] === 'k' ? 1_000 : m[2] === 'm' ? 1_000_000 : m[2] === 'b' ? 1_000_000_000 : 1;
+  const value = base * mult;
+  if (!Number.isFinite(value)) return MAX_COIN_AMOUNT;
+  const whole = Math.floor(value + 1e-6);
+  if (whole <= 0) return null;
+  return Math.min(whole, MAX_COIN_AMOUNT);
 }

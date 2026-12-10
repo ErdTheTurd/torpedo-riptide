@@ -61,6 +61,12 @@ export class ShipwrightShop {
     this.state = loadCosmetics();
   }
 
+  /** Re-read the saved purse and redraw in place (e.g. after /give coins) so coin pill and Buy buttons update. */
+  refreshView(): void {
+    this.refreshFromStorage();
+    if (this.isOpen()) this.render();
+  }
+
   open(): void {
     this.refreshFromStorage();
     this.panel.classList.remove('hidden');

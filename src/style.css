@@ -2013,7 +2013,7 @@ body {
   }
 }
 
-/* Local command bar (/god-mode). Not chat: nothing typed here leaves this tab. */
+/* Local command bar (/god-mode, /give coins). Not chat: nothing typed here leaves this tab. */
 .command-bar {
   position: absolute;
   left: 50%;
@@ -2026,6 +2026,7 @@ body {
   padding: 6px 8px 6px 12px;
   width: min(360px, calc(100vw - 24px));
   pointer-events: auto;
+  flex-wrap: wrap;
 }
 
 .command-label {
@@ -2376,3 +2377,66 @@ body.touch-ui .hud-cmd-btn {
   box-shadow: 2px 2px 0 rgba(13, 43, 54, 0.35);
 }
 
+
+/* Command bar and its toasts sit above the main menu (25) and Shipwright shop (30). */
+.command-bar {
+  z-index: 45;
+}
+
+.quality-toast {
+  z-index: 46;
+}
+
+.command-bar.deposit-mode {
+  width: min(440px, calc(100vw - 24px));
+}
+
+.command-error {
+  flex-basis: 100%;
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  color: var(--rust);
+  padding: 0 2px 2px;
+}
+
+/* Touch-only '/' button on the main menu and in the Shipwright (the in-game one lives in the HUD). */
+.menu-cmd-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 40;
+}
+
+@media (pointer: coarse) {
+  .menu-cmd-btn {
+    display: inline-flex;
+  }
+}
+
+body.in-game .menu-cmd-btn {
+  display: none;
+}
+
+/* Narrow screens: give the amount field its own full-width row so the placeholder fits. */
+@media (max-width: 520px) {
+  .command-bar.deposit-mode .command-label {
+    flex: 1 1 auto;
+  }
+  .command-bar.deposit-mode .command-input {
+    flex: 1 1 100%;
+    order: 3;
+  }
+  .command-bar.deposit-mode .command-go {
+    order: 2;
+    margin-left: auto;
+  }
+  .command-bar.deposit-mode .command-error {
+    order: 4;
+  }
+}
+
+/* On menus the bar sits at the top so it does not cover the title card's controls help. */
+body:not(.in-game) .command-bar {
+  bottom: auto;
+  top: 14px;
+}
