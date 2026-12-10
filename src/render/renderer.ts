@@ -69,14 +69,20 @@ export class Renderer {
   }
 
   resize(): void {
-    this.dpr = Math.min(window.devicePixelRatio || 1, this.quality.maxDpr);
     this.w = window.innerWidth;
     this.h = window.innerHeight;
-    this.canvas.width = Math.floor(this.w * this.dpr);
-    this.canvas.height = Math.floor(this.h * this.dpr);
+    // Cap total backing pixels (Retina/4K), then apply dynamic resolution scale.
+    const budgetDpr = Math.sqrt(this.quality.pixelBudget / Math.max(1, this.w * this.h));
+    const dpr = Math.min(window.devicePixelRatio || 1, this.quality.maxDpr, budgetDpr) * this.quality.resScale;
+    this.dpr = Math.max(0.6, dpr);
+    const cw = Math.floor(this.w * this.dpr);
+    const ch = Math.floor(this.h * this.dpr);
+    if (this.canvas.width !== cw) this.canvas.width = cw;
+    if (this.canvas.height !== ch) this.canvas.height = ch;
     this.canvas.style.width = `${this.w}px`;
     this.canvas.style.height = `${this.h}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.ctx.imageSmoothingQuality = 'low';
   }
 
   worldFromScreen(sx: number, sy: number): { x: number; y: number } {
@@ -94,7 +100,13 @@ export class Renderer {
       if (!ship.alive || ship.sinking > 0) continue;
       const spd = Math.hypot(ship.vx, ship.vy);
       if (spd < 24) continue;
-      let trail = this.wakes.find((w) => w.shipId === ship.id);
+      let trail: WakeTrail | undefined;
+      for (const w of this.wakes) {
+        if (w.shipId === ship.id) {
+          trail = w;
+          break;
+        }
+      }
       if (!trail) {
         trail = { shipId: ship.id, points: [] };
         this.wakes.push(trail);
@@ -107,7 +119,7 @@ export class Renderer {
         trail.points = [];
       }
       if (!prev || Math.hypot(wx - prev.x, wy - prev.y) > 9) {
-        const trailTint = resolveCosmetics(ship.cosmetics).trailTint;
+        const trailTint = ship.cosmetics.trail ? resolveCosmetics(ship.cosmetics).trailTint : null;
         trail.points.push({
           x: wx,
           y: wy,
@@ -120,11 +132,19 @@ export class Renderer {
         if (trail.points.length > maxPts) trail.points.shift();
       }
     }
+    let liveTrails = 0;
     for (const trail of this.wakes) {
-      for (const p of trail.points) p.age += dt;
-      trail.points = trail.points.filter((p) => p.age < 1.55);
+      const pts = trail.points;
+      let n = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i]!;
+        p.age += dt;
+        if (p.age < 1.55) pts[n++] = p;
+      }
+      pts.length = n;
+      if (n > 0) this.wakes[liveTrails++] = trail;
     }
-    this.wakes = this.wakes.filter((t) => t.points.length > 0);
+    this.wakes.length = liveTrails;
   }
 
   ingestStepEvents(world: WorldState): void {
@@ -195,17 +215,26 @@ export class Renderer {
 
   /** Entities copied with positions unwrapped next to the camera so seam-crossing objects draw on screen. */
   private viewOf(simWorld: WorldState): WorldState {
-    const near = <T extends { x: number; y: number }>(list: T[]): T[] =>
-      list.map((o) => ({ ...o, x: this.unwrapX(o.x), y: this.unwrapY(o.y) }));
+    // Cull first, then copy only what can reach the screen (was: every entity, every frame).
+    const near = <T extends { x: number; y: number }>(list: T[], margin: (o: T) => number): T[] => {
+      const out: T[] = [];
+      for (const o of list) {
+        if (!this.inView(o.x, o.y, margin(o))) continue;
+        const ux = this.unwrapX(o.x);
+        const uy = this.unwrapY(o.y);
+        out.push(ux === o.x && uy === o.y ? o : { ...o, x: ux, y: uy });
+      }
+      return out;
+    };
     return {
       ...simWorld,
-      ships: near(simWorld.ships),
-      islands: near(simWorld.islands),
-      loot: near(simWorld.loot),
-      torpedoes: near(simWorld.torpedoes),
-      cannonballs: near(simWorld.cannonballs),
-      particles: near(simWorld.particles),
-      smokeClouds: near(simWorld.smokeClouds),
+      ships: near(simWorld.ships, (s) => s.radius * 2 + 100),
+      islands: near(simWorld.islands, (i) => i.radius + 85),
+      loot: near(simWorld.loot, () => 44),
+      torpedoes: near(simWorld.torpedoes, () => 55),
+      cannonballs: near(simWorld.cannonballs, () => 44),
+      particles: near(simWorld.particles, () => 48),
+      smokeClouds: near(simWorld.smokeClouds, (c) => c.radius * 1.6 + 40),
       activeEvent: simWorld.activeEvent
         ? {
             ...simWorld.activeEvent,
@@ -275,8 +304,7 @@ export class Renderer {
     const shy = this.reducedMotion ? 0 : (Math.random() - 0.5) * this.cam.shake + this.cam.kickY;
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = P.seaDeep;
-    ctx.fillRect(0, 0, this.w, this.h);
+    // No clear pass: drawSeaBackground paints the whole view (+160 margin) opaquely.
 
     ctx.save();
     ctx.translate(this.w / 2 + shx, this.h / 2 + shy);
@@ -322,11 +350,18 @@ export class Renderer {
 
     // 5. Spreading foam-ribbon wakes
     for (const trail of this.wakes) {
-      drawWake(
-        ctx,
-        trail.points.map((p) => ({ ...p, x: this.unwrapX(p.x), y: this.unwrapY(p.y) })),
-        isHigh,
-      );
+      const p0 = trail.points[trail.points.length - 1];
+      if (!p0 || !this.inView(p0.x, p0.y, 260)) continue;
+      const ox = this.unwrapX(p0.x) - p0.x;
+      const oy = this.unwrapY(p0.y) - p0.y;
+      if (ox !== 0 || oy !== 0) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        drawWake(ctx, trail.points, isHigh);
+        ctx.restore();
+      } else {
+        drawWake(ctx, trail.points, isHigh);
+      }
     }
 
     // 6. Illustrated Loot pickups
@@ -418,10 +453,7 @@ export class Renderer {
     }
 
     // 9. Ships sorted by y (labels deconflicted so they never stack near smoke/events)
-    const ships = world.ships
-      .filter((s) => s.alive || s.sinking > 0)
-      .filter((s) => this.inView(s.x, s.y, s.radius * 2 + 100))
-      .sort((a, b) => a.y - b.y);
+    const ships = world.ships.filter((s) => s.alive || s.sinking > 0).sort((a, b) => a.y - b.y);
     const labelLift = resolveShipLabelLifts(ships);
     for (const ship of ships) {
       drawShip(
@@ -451,7 +483,7 @@ export class Renderer {
     }
 
     // 11. Obscuring Clouds (Sea Fog Bank & Runner Smoke Screen) above ships
-    drawObscuringClouds(ctx, world.activeEvent, world.smokeClouds, world.time, this.reducedMotion, isHigh, world.playerId, world.ships);
+    drawObscuringClouds(ctx, world.activeEvent, world.smokeClouds, world.time, this.reducedMotion, isHigh, world.playerId, simWorld.ships);
 
     // 12. Floating hand-lettered popups
     for (const pop of this.pops) {
@@ -471,12 +503,9 @@ export class Renderer {
     }
 
     // 13. High-quality drifting cloud shadows & gulls flock
+    // Drawn every frame: skipping alternate ticks made them flicker at 30 Hz.
     if (isHigh) {
-      if (isHigh && (world.tick & 1) === 0) {
       drawCloudShadows(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, world.time, world.wind.angle, this.reducedMotion);
-    } else if (!isHigh && (world.tick % 3) === 0) {
-      drawCloudShadows(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, world.time, world.wind.angle, this.reducedMotion);
-    }
     }
     drawGulls(ctx, world.time, this.cam.x, this.cam.y, this.reducedMotion, isHigh);
 
@@ -494,14 +523,14 @@ export class Renderer {
         drawEventEdgeIndicator(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, ev.x, ev.y, lbl, col);
       }
       if (world.bountyShipId !== null && world.bountyShipId !== world.playerId) {
-        const bShip = world.ships.find((s) => s.id === world.bountyShipId && s.alive);
+        const bShip = simWorld.ships.find((s) => s.id === world.bountyShipId && s.alive);
         if (bShip) {
           drawEventEdgeIndicator(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, bShip.x, bShip.y, '★ BOUNTY', P.mustardLight);
         }
       }
       // Online: teal pointers to off-screen humans only (never bots); they fade as the ship enters view.
       if (world.online) {
-        for (const ship of world.ships) {
+        for (const ship of simWorld.ships) {
           if (ship.isBot || !ship.alive || ship.id === world.playerId) continue;
           drawHumanEdgeArrow(
             ctx,

@@ -31,7 +31,7 @@ import {
   type MetaUpgradeId,
 } from './metaProgress';
 import { Rng } from './rng';
-import { applyTierToShip, computeStats, shipClassTitle } from './shipStats';
+import { applyTierToShip, computeStats, GOD, shipClassTitle } from './shipStats';
 import type {
   InputState,
   Island,
@@ -657,7 +657,7 @@ function fireTorpedo(world: WorldState, ship: ShipState): void {
   if (ship.torpedoCharges <= 0 || ship.torpedoFireCd > 0) return;
   const stats = computeStats(ship);
   ship.torpedoCharges -= 1;
-  ship.torpedoFireCd = BASE_SHIP.torpedoFireCd;
+  ship.torpedoFireCd = ship.godMode ? GOD.torpedoFireCd : BASE_SHIP.torpedoFireCd;
   breakSpawnProtection(ship);
   const powderMult = ship.powderTimer > 0 ? 1.3 : 1;
   const ox = ship.x + Math.cos(ship.angle) * (ship.radius * 1.18);
@@ -786,6 +786,8 @@ function damageShip(
   opts: { heavy?: boolean; sternCrit?: boolean; chainShot?: boolean; isRam?: boolean } = {},
 ): void {
   if (!ship.alive || ship.sinking > 0 || ship.invuln > 0) return;
+  // God mode: no damage from cannons, torpedoes, rams, or hazards.
+  if (ship.godMode) return;
 
   const braceMult = ship.braceTimer > 0 ? 0.45 : 1;
   const dmg = Math.max(2, Math.round(rawDmg * braceMult));
@@ -864,6 +866,7 @@ function damageShip(
 }
 
 function sinkShip(world: WorldState, ship: ShipState, attackerId: number | null, rng: Rng): void {
+  if (ship.godMode) return;
   ship.hull = 0;
   ship.sinking = 0.001;
   ship.alive = false;
@@ -1204,6 +1207,11 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     if (ship.ramCooldown > 0) ship.ramCooldown = Math.max(0, ship.ramCooldown - DT);
     if (ship.hitFlash > 0) ship.hitFlash = Math.max(0, ship.hitFlash - DT * 5.2);
     if (ship.hitMarkerTimer > 0) ship.hitMarkerTimer = Math.max(0, ship.hitMarkerTimer - DT);
+
+    if (ship.godMode) {
+      ship.hull = ship.maxHull;
+      ship.slowTimer = 0;
+    }
 
     if (ship.chainShotReady && ship.abilityActiveTimer <= 0) {
       ship.chainShotReady = false;

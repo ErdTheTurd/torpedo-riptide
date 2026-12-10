@@ -153,9 +153,18 @@ export class OnlineGame {
   }
 
   /** Sampled each frame while online. Pause must not freeze the online world. */
+  /** Local /god-mode toggle. Host applies it to its own ship; clients send it in input flags. */
+  godMode = false;
+
+  setGodMode(on: boolean): void {
+    this.godMode = on;
+    if (this.session) this.session.localGodMode = on;
+  }
+
   tick(dt: number, sampleInput: () => InputState, paused: boolean): WorldState | null {
     const s = this.session;
     if (!s || s.isSuspended) return null;
+    s.localGodMode = this.godMode;
     if (s.matchPhase === 'lobby') {
       this.tickLobby(s, dt);
       return this.world;
@@ -476,7 +485,14 @@ export class OnlineGame {
   ): Map<number, InputState> {
     const bySid = new Map<string, number>();
     for (const sh of world.ships) {
-      if (sh.sid && sh.sid !== s.sid) bySid.set(sh.sid, sh.id);
+      if (!sh.sid) continue;
+      if (sh.sid === s.sid) {
+        sh.godMode = this.godMode;
+        continue;
+      }
+      bySid.set(sh.sid, sh.id);
+      const god = s.godModeFor(sh.sid);
+      if (god !== undefined) sh.godMode = god;
     }
     const intents = s.hostIntents(bySid, performance.now());
     const local = world.ships.find((sh) => sh.sid === s.sid);

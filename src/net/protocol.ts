@@ -48,7 +48,7 @@ export type ShipTuple = [
   cosFlag: number,
   cosTrail: number,
   cosFigure: number,
-  flags: number, // bit0 bounty, bit1 inCurrent, bit2 stealth, bit3 brace, bit4 powder, bit5 eventGalleon
+  flags: number, // bit0 bounty, bit1 inCurrent, bit2 stealth, bit3 brace, bit4 powder, bit5 eventGalleon, bit6 godMode
 ];
 
 export type RosterTuple = [shipId: number, sid: string, name: string, isBot: number, colorSeed: number];
@@ -63,6 +63,9 @@ export type EventTuple =
   | [kind: number, x: number, y: number, shipId: number]
   | [kind: number, x: number, y: number, shipId: number, attackerId: number]
   | [kind: number, x: number, y: number, shipId: number, attackerId: number, value: number];
+
+export const INPUT_FLAG_GOD = 8;
+export const SHIP_FLAG_GOD = 64;
 
 export const EVENT_KIND = {
   cannon_fire: 0,
@@ -107,7 +110,7 @@ export interface InputMsg {
   tu: number;
   ax: number;
   ay: number;
-  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar */
+  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar, bit3 godMode (local /god-mode toggle) */
   fl: number;
 }
 
@@ -218,6 +221,7 @@ export function shipTuple(s: ShipState): ShipTuple {
   if (s.braceTimer > 0) flags |= 8;
   if (s.powderTimer > 0) flags |= 16;
   if (s.isEventGalleon) flags |= 32;
+  if (s.godMode) flags |= 64;
   return [
     s.id,
     q1(s.x),

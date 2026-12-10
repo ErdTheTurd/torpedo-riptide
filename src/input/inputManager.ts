@@ -20,6 +20,8 @@ export class InputManager {
   private stickActive = false;
   usingTouch = false;
   onPauseToggle: (() => void) | null = null;
+  /** True while the local command bar is open: no gameplay keys, no Esc-to-pause. */
+  suspended = false;
   /** Optional override merged into each sample (playtest / debug). */
   injectOverride: Partial<InputState> | null = null;
 
@@ -45,6 +47,7 @@ export class InputManager {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (this.suspended) return;
     if (e.code === 'Escape') {
       this.onPauseToggle?.();
       return;
@@ -68,6 +71,11 @@ export class InputManager {
     this.keys.delete(e.code);
   };
 
+  /** Drop held keys and pending edge presses (used when the command bar opens). */
+  clearHeld(): void {
+    this.onBlur();
+  }
+
   private onBlur = (): void => {
     this.keys.clear();
     this.mouseDown.clear();
@@ -78,6 +86,7 @@ export class InputManager {
   };
 
   private onMouseDown = (e: MouseEvent): void => {
+    if (this.suspended) return;
     this.mouseDown.add(e.button);
   };
 

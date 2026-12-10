@@ -1,6 +1,8 @@
 import { WORLD_SIZE } from '../game/constants';
 import { getDifficulty, type DifficultyId } from '../game/difficulty';
-import { wrapCoord, wrapDelta } from '../game/math';
+import { sampleCurrent, windSpeedFactor } from '../game/currents';
+import { angleDiff, wrapCoord, wrapDelta } from '../game/math';
+import { computeStats } from '../game/shipStats';
 import type {
   Cannonball,
   InputState,
@@ -18,6 +20,7 @@ import {
   cosmeticsFromCodes,
   lootKindFromCode,
   pathFromCode,
+  SHIP_FLAG_GOD,
   simEventsFromTuples,
   type BeaconTuple,
   type CannonTuple,
@@ -50,6 +53,15 @@ interface Pose {
   vx: number;
   vy: number;
   angle: number;
+  angVel: number;
+  /** Remaining authoritative correction, bled in over a few frames instead of snapping at 15 Hz. */
+  cx: number;
+  cy: number;
+  ca: number;
+}
+
+function newPose(x: number, y: number, vx: number, vy: number, angle: number): Pose {
+  return { x, y, vx, vy, angle, angVel: 0, cx: 0, cy: 0, ca: 0 };
 }
 
 export interface RosterEntry {
@@ -184,22 +196,28 @@ export class RemoteMirror {
     const ty = s[2] + s[4] * NET.predictionLeadSec;
     const p = this.pred.get(mine);
     if (!p) {
-      this.pred.set(mine, { x: tx, y: ty, vx: s[3], vy: s[4], angle: s[5] });
+      this.pred.set(mine, newPose(tx, ty, s[3], s[4], s[5]));
       return;
     }
-    const err = Math.hypot(tx - p.x, ty - p.y);
-    if (err > NET.predictionSnapPx) {
+    const ex = wrapDelta(tx - p.x, WORLD_SIZE);
+    const ey = wrapDelta(ty - p.y, WORLD_SIZE);
+    if (Math.hypot(ex, ey) > NET.predictionSnapPx) {
       p.x = tx;
       p.y = ty;
       p.vx = s[3];
       p.vy = s[4];
       p.angle = s[5];
+      p.angVel = 0;
+      p.cx = 0;
+      p.cy = 0;
+      p.ca = 0;
     } else {
-      p.x += (tx - p.x) * 0.3;
-      p.y += (ty - p.y) * 0.3;
-      p.vx += (s[3] - p.vx) * 0.3;
-      p.vy += (s[4] - p.vy) * 0.3;
-      p.angle = lerpAngle(p.angle, s[5], 0.3);
+      // Smooth correction: the error is applied over the next frames (see stepLocalPose).
+      p.cx = ex;
+      p.cy = ey;
+      p.ca = angleDiff(p.angle, s[5]);
+      p.vx += (s[3] - p.vx) * 0.35;
+      p.vy += (s[4] - p.vy) * 0.35;
     }
   }
 
@@ -228,10 +246,10 @@ export class RemoteMirror {
       if (isMine) {
         let p = this.pred.get(id);
         if (!p) {
-          p = { x: latestShip[1], y: latestShip[2], vx: latestShip[3], vy: latestShip[4], angle: latestShip[5] };
+          p = newPose(latestShip[1], latestShip[2], latestShip[3], latestShip[4], latestShip[5]);
           this.pred.set(id, p);
         }
-        stepLocalPose(p, input, dt);
+        stepLocalPose(p, input, dt, predictionModel(latestShip, roster), this.currents, this.wind);
         x = p.x;
         y = p.y;
         vx = p.vx;
@@ -407,19 +425,76 @@ export class RemoteMirror {
   }
 }
 
-function stepLocalPose(p: Pose, input: InputState, dt: number): void {
-  const turn = clamp(input.turn, -1, 1);
-  p.angle += turn * 2.3 * dt;
+interface PredictionModel {
+  maxSpeed: number;
+  accel: number;
+  turnRate: number;
+  speedMult: number;
+}
+
+/** Same movement stats the host uses (tier, path, god mode, smoke/brace), so prediction agrees with it. */
+function predictionModel(t: ShipTuple, roster: RosterEntry | undefined): PredictionModel {
+  const ship = shipFromTuple(t, roster, t[1], t[2], t[3], t[4], t[5]);
+  const st = computeStats(ship);
+  const flags = t[28] ?? 0;
+  const smoke = (flags & 4) !== 0 ? 1.42 : 1;
+  const brace = (flags & 8) !== 0 ? 1.15 : 1;
+  return { maxSpeed: st.maxSpeed, accel: st.accel, turnRate: st.turnRate, speedMult: smoke * brace };
+}
+
+/** Mirrors stepSim ship movement (turn inertia, thrust, currents, keel damping, speed cap). */
+function stepLocalPose(
+  p: Pose,
+  input: InputState,
+  dt: number,
+  m: PredictionModel,
+  currents: RiptideCurrent[],
+  wind: { angle: number; strength: number },
+): void {
+  if (dt <= 0) return;
+  let turnCmd = clamp(input.turn, -1, 1);
+  if (input.mouseSteer) {
+    turnCmd = clamp(angleDiff(p.angle, Math.atan2(input.aimY - p.y, input.aimX - p.x)) * 2.2, -1, 1);
+  }
+  const speedMult = m.speedMult * windSpeedFactor(p.angle, { angle: wind.angle, targetAngle: wind.angle, strength: wind.strength, shiftTimer: 99 });
+  p.angVel += (turnCmd * m.turnRate - p.angVel) * Math.min(1, dt * 7.5);
+  p.angle += p.angVel * dt;
+
   const thrust = clamp(input.thrust, -0.35, 1);
-  const ax = Math.cos(p.angle) * thrust * 300;
-  const ay = Math.sin(p.angle) * thrust * 300;
-  p.vx += ax * dt;
-  p.vy += ay * dt;
-  const drag = Math.exp(-1.55 * dt);
-  p.vx *= drag;
-  p.vy *= drag;
-  p.x = wrapCoord(p.x + p.vx * dt, WORLD_SIZE);
-  p.y = wrapCoord(p.y + p.vy * dt, WORLD_SIZE);
+  p.vx += Math.cos(p.angle) * thrust * m.accel * speedMult * dt;
+  p.vy += Math.sin(p.angle) * thrust * m.accel * speedMult * dt;
+
+  const cur = sampleCurrent(currents, p.x, p.y);
+  if (cur.inCurrent) {
+    p.vx += cur.vx * 1.45 * dt;
+    p.vy += cur.vy * 1.45 * dt;
+  }
+
+  const fwdX = Math.cos(p.angle);
+  const fwdY = Math.sin(p.angle);
+  const fwd = (p.vx * fwdX + p.vy * fwdY) * Math.exp(-1.55 * dt);
+  const side = (p.vx * -fwdY + p.vy * fwdX) * Math.exp(-3.4 * dt);
+  p.vx = fwdX * fwd - fwdY * side;
+  p.vy = fwdY * fwd + fwdX * side;
+
+  const cap = m.maxSpeed * speedMult + (cur.inCurrent ? cur.strength * 0.78 : 0);
+  const spd = Math.hypot(p.vx, p.vy);
+  if (spd > cap) {
+    p.vx = (p.vx / spd) * cap;
+    p.vy = (p.vy / spd) * cap;
+  }
+
+  // Bleed in the latest authoritative correction (~120 ms time constant).
+  const k = 1 - Math.exp(-dt * 8);
+  const kx = p.cx * k;
+  const ky = p.cy * k;
+  const ka = p.ca * k;
+  p.cx -= kx;
+  p.cy -= ky;
+  p.ca -= ka;
+  p.x = wrapCoord(p.x + p.vx * dt + kx, WORLD_SIZE);
+  p.y = wrapCoord(p.y + p.vy * dt + ky, WORLD_SIZE);
+  p.angle += ka;
 }
 
 function shipFromTuple(
@@ -437,6 +512,7 @@ function shipFromTuple(
     name: roster?.name ?? (t[15] ? 'Bot' : 'Sailor'),
     isBot: t[15] === 1,
     isEventGalleon: (flags & 32) !== 0,
+    godMode: (flags & SHIP_FLAG_GOD) !== 0,
     sid: roster?.sid || null,
     skill: 1,
     x,

@@ -65,6 +65,8 @@ export interface ShipState {
   /** Online human session id; null for bots and offline solo. */
   sid?: string | null;
   isEventGalleon?: boolean;
+  /** /god-mode cheat: invincible, fast, heavy guns. Local toggle; host-authoritative online. */
+  godMode?: boolean;
   personality?: BotPersonality;
   skill?: number; // 0.35..1.0 bot skill weight
   x: number;
