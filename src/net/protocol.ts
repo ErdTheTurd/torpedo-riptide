@@ -308,7 +308,7 @@ export function eventTuples(events: SimEvent[]): EventTuple[] {
     if (kind == null) continue;
     const shipId = e.shipId ?? 0;
     const attacker = e.attackerId ?? 0;
-    if (e.type === 'hit' || e.type === 'sink' || e.type === 'ram') {
+    if (e.type === 'hit' || e.type === 'sink' || e.type === 'ram' || e.type === 'upgrade') {
       out.push([kind, q1(e.x), q1(e.y), shipId, attacker, e.value ?? 0]);
     } else {
       out.push([kind, q1(e.x), q1(e.y), shipId, attacker]);

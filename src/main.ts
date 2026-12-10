@@ -103,12 +103,6 @@ shop.onChange = () => {
   // Purse / equipped loadout already persisted inside the shop helpers.
 };
 
-hud.setUpgradeHandler((kind) => {
-  if (world) chooseUpgrade(world, kind);
-});
-hud.setPathHandler((path) => {
-  if (world) choosePath(world, path);
-});
 hud.setSettingsHandler(() => {
   if (playing) togglePause(!paused);
 });
@@ -179,18 +173,8 @@ function setTouchVisible(show: boolean): void {
   tc?.setAttribute('aria-hidden', show ? 'false' : 'true');
 }
 
-/** A level-up or path picker is on screen; Pause must not stack on top of it. */
-function pickerBlocksPause(): boolean {
-  if (!world || world.gameOver || world.online) return false;
-  return (
-    world.pendingPathChoiceFor === world.playerId ||
-    (world.pendingUpgradeFor === world.playerId && world.pendingUpgrades.length > 0)
-  );
-}
-
 function togglePause(nextPaused: boolean): void {
   if (!playing) return;
-  if (nextPaused && pickerBlocksPause()) return;
   paused = nextPaused;
   if (paused) commandBar.close();
   if (paused) {
