@@ -18,7 +18,8 @@ import type { QualitySetting } from './render/quality';
 import { Renderer } from './render/renderer';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
-import { CommandBar, parseGodModeArgs } from './ui/commandBar';
+import { CommandBar, MAX_COIN_AMOUNT, parseCoinAmount, parseGiveCoins, parseGodModeArgs } from './ui/commandBar';
+import { formatCoinsShort } from './game/metaProgress';
 import { IcbmChart } from './ui/icbmChart';
 import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
@@ -139,6 +140,25 @@ function applyLocalGodMode(): void {
   if (me) me.godMode = godMode;
 }
 
+function depositCoins(amount: number): string {
+  const save = loadCosmetics();
+  const before = Math.max(0, Math.floor(save.coins));
+  const next = Math.min(MAX_COIN_AMOUNT, before + amount);
+  grantCoins(save, next - before);
+  refreshCoinDisplays();
+  return 'Deposited ' + formatCoinsShort(next - before) + ' coins';
+}
+
+/** Update every visible coin counter (title menu, Shipwright) after a deposit. */
+function refreshCoinDisplays(): void {
+  const coins = loadCosmetics().coins;
+  const menuCoins = document.querySelector('.menu-coins strong');
+  if (menuCoins) menuCoins.textContent = String(coins);
+  if (shop.isOpen()) shop.refreshView();
+}
+
+const INVALID_AMOUNT = 'Enter a positive number';
+
 commandBar.onCommand = (cmd, args) => {
   if (cmd === 'god-mode' || cmd === 'godmode' || cmd === 'god') {
     const next = parseGodModeArgs(args, godMode);
@@ -146,7 +166,16 @@ commandBar.onCommand = (cmd, args) => {
     setGodMode(next);
     return { ok: true, message: next ? 'God mode on' : 'God mode off' };
   }
+  const give = parseGiveCoins([cmd, ...args]);
+  if (give.kind === 'prompt') return { ok: true, message: '', prompt: 'deposit' };
+  if (give.kind === 'invalid') return { ok: false, message: INVALID_AMOUNT };
+  if (give.kind === 'amount') return { ok: true, message: depositCoins(give.amount) };
   return { ok: false, message: 'Unknown command' };
+};
+commandBar.onDeposit = (amountText) => {
+  const amount = parseCoinAmount(amountText);
+  if (amount === null) return { ok: false, message: INVALID_AMOUNT };
+  return { ok: true, message: depositCoins(amount) };
 };
 commandBar.onNotice = (msg) => hud.showToast(msg);
 commandBar.onOpenChange = (open) => {
@@ -154,13 +183,30 @@ commandBar.onOpenChange = (open) => {
   input.clearHeld();
 };
 
+/** The local command bar works mid-run, on the main menu, and in the Shipwright shop. */
 function canOpenCommandBar(): boolean {
-  return playing && !paused && !!world && !shop.isOpen() && !icbm.isOpen();
+  if (icbm.isOpen()) return false;
+  if (playing) return !paused && !!world;
+  return true;
 }
 
 function openCommandBar(): void {
   if (canOpenCommandBar()) commandBar.open('/');
 }
+
+// Subtle '/' button for touch devices on the main menu and in the Shipwright shop.
+const menuCmdBtn = document.createElement('button');
+menuCmdBtn.type = 'button';
+menuCmdBtn.className = 'hud-cmd-btn menu-cmd-btn';
+menuCmdBtn.textContent = '/';
+menuCmdBtn.title = 'Commands (/)';
+menuCmdBtn.setAttribute('aria-label', 'Open command bar');
+uiRoot.append(menuCmdBtn);
+menuCmdBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+menuCmdBtn.addEventListener('click', () => {
+  if (commandBar.isOpen()) commandBar.close();
+  else openCommandBar();
+});
 
 hud.setCommandHandler(() => {
   if (commandBar.isOpen()) commandBar.close();
