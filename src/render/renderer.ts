@@ -376,19 +376,34 @@ export class Renderer {
       ctx.save();
       ctx.translate(tor.x, tor.y);
       ctx.rotate(tor.angle);
-      // Faint crisp wake line trailing behind
-      inkStroke(ctx, P.foam, 2.0, 0.56);
+      const homing = !!tor.homing;
+      // Faint crisp wake line trailing behind (homing: warm brass wake)
+      inkStroke(ctx, homing ? P.mustardLight : P.foam, 2.0, homing ? 0.78 : 0.56);
       ctx.beginPath();
       ctx.moveTo(-12, 0);
       ctx.lineTo(-34 - Math.sin(tor.wakePhase) * 5, 0);
       ctx.stroke();
-      inkStroke(ctx, P.foam, 1.0, 0.34);
+      inkStroke(ctx, homing ? P.mustardLight : P.foam, 1.0, homing ? 0.5 : 0.34);
       ctx.beginPath();
       ctx.moveTo(-12, -2);
       ctx.lineTo(-26, -5.5);
       ctx.moveTo(-12, 2);
       ctx.lineTo(-26, 5.5);
       ctx.stroke();
+      if (homing) {
+        // Inked brass tail fins
+        ctx.fillStyle = P.mustard;
+        ctx.beginPath();
+        ctx.moveTo(-6, 3.4);
+        ctx.lineTo(-13, 8.6);
+        ctx.lineTo(-11, 3.2);
+        ctx.moveTo(-6, -3.4);
+        ctx.lineTo(-13, -8.6);
+        ctx.lineTo(-11, -3.2);
+        ctx.fill();
+        inkStroke(ctx, P.ink, 1.1, 0.9);
+        ctx.stroke();
+      }
 
       // Torpedo hull
       ctx.fillStyle = P.ironDark;
@@ -411,6 +426,27 @@ export class Renderer {
       inkStroke(ctx, P.ink, 1.5, 0.96);
       ctx.stroke();
       ctx.restore();
+
+      // Hand-inked lock ring on the ship a heat seeker is chasing
+      if (homing && tor.targetId != null) {
+        const tgt = world.ships.find((s) => s.id === tor.targetId);
+        if (tgt && tgt.alive) {
+          const R = tgt.radius * 1.5;
+          const spin = this.reducedMotion ? 0 : world.time * 1.8;
+          ctx.save();
+          ctx.translate(tgt.x, tgt.y);
+          ctx.rotate(spin);
+          ctx.setLineDash([9, 7]);
+          inkStroke(ctx, P.ink, 3.4, 0.5);
+          ctx.beginPath();
+          ctx.arc(0, 0, R, 0, Math.PI * 2);
+          ctx.stroke();
+          inkStroke(ctx, P.mustardLight, 1.7, 0.9);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+      }
     }
 
     // 8. Cannonballs (including spinning Chain Shot twin-balls!)

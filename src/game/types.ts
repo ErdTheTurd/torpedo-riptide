@@ -180,6 +180,10 @@ export interface Torpedo {
   life: number;
   maxLife: number;
   wakePhase: number;
+  /** God-mode heat seeker: steers onto the nearest living enemy ship. */
+  homing?: boolean;
+  /** Ship id this missile is locked on (null/undefined = searching). */
+  targetId?: number | null;
 }
 
 export interface LootItem {

@@ -20,6 +20,7 @@ import {
   cosmeticsFromCodes,
   lootKindFromCode,
   pathFromCode,
+  HOMING_SEARCHING,
   SHIP_FLAG_GOD,
   simEventsFromTuples,
   type BeaconTuple,
@@ -280,7 +281,15 @@ export class RemoteMirror {
     }
 
     const cannons: Cannonball[] = latest.cannons.map(cannonFromTuple);
-    const torpedoes: Torpedo[] = latest.torpedoes.map(torpedoFromTuple);
+    // Snapshots land at 15 Hz; coast torpedoes along their heading so fast missiles move smoothly between them.
+    const coast = Math.max(0, Math.min(0.1, (now - latest.at) / 1000));
+    const torpedoes: Torpedo[] = latest.torpedoes.map((tp) => {
+      const tor = torpedoFromTuple(tp);
+      tor.x = wrapCoord(tor.x + tor.vx * coast, WORLD_SIZE);
+      tor.y = wrapCoord(tor.y + tor.vy * coast, WORLD_SIZE);
+      tor.wakePhase = (latest.tick + coast * 60) * 0.27 + tor.id;
+      return tor;
+    });
     const smokeClouds: SmokeCloud[] = latest.smoke.map(smokeFromTuple);
 
     const world = this.ensureBase();
@@ -614,6 +623,7 @@ function torpedoFromTuple(t: TorpedoTuple): Torpedo {
     life: t[7] / 10,
     maxLife: Math.max(0.5, t[7] / 10),
     wakePhase: 0,
+    ...(t[8] ? { homing: true, targetId: t[8] > HOMING_SEARCHING ? t[8] - 2 : null } : {}),
   };
 }
 

@@ -53,7 +53,11 @@ export type ShipTuple = [
 
 export type RosterTuple = [shipId: number, sid: string, name: string, isBot: number, colorSeed: number];
 export type CannonTuple = [id: number, ownerId: number, x: number, y: number, vx: number, vy: number, z: number, lifeTenths: number, flags: number];
-export type TorpedoTuple = [id: number, ownerId: number, x: number, y: number, vx: number, vy: number, angle: number, lifeTenths: number];
+/** homing (optional): absent = plain torpedo, 1 = god-mode heat seeker still searching, n >= 2 = locked on ship id n - 2. */
+export type TorpedoTuple = [id: number, ownerId: number, x: number, y: number, vx: number, vy: number, angle: number, lifeTenths: number, homing?: number];
+
+/** Homing code for a heat seeker that has not locked anything yet. */
+export const HOMING_SEARCHING = 1;
 export type LootTuple = [id: number, x: number, y: number, kind: number, value: number];
 export type SmokeTuple = [id: number, ownerId: number, x: number, y: number, radius: number, lifeTenths: number];
 export type IslandTuple = [id: number, x: number, y: number, radius: number, seed: number];
@@ -267,7 +271,10 @@ export function cannonTuple(c: Cannonball): CannonTuple {
 }
 
 export function torpedoTuple(t: Torpedo): TorpedoTuple {
-  return [t.id, t.ownerId, q1(t.x), q1(t.y), q1(t.vx), q1(t.vy), q2(t.angle), tenths(t.life)];
+  const base: TorpedoTuple = [t.id, t.ownerId, q1(t.x), q1(t.y), q1(t.vx), q1(t.vy), q2(t.angle), tenths(t.life)];
+  // Only god-mode heat seekers carry the extra field, so plain torpedoes stay the same size on the wire.
+  if (t.homing) base.push(t.targetId != null ? t.targetId + 2 : HOMING_SEARCHING);
+  return base;
 }
 
 export function lootTuple(l: LootItem): LootTuple {
