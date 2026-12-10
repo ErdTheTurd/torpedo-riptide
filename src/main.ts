@@ -18,6 +18,7 @@ import type { QualitySetting } from './render/quality';
 import { Renderer } from './render/renderer';
 import { Hud } from './ui/hud';
 import { Menu } from './ui/menu';
+import { CommandBar, parseGodModeArgs } from './ui/commandBar';
 import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
 
@@ -30,6 +31,7 @@ const sfx = new Sfx();
 const menu = new Menu(uiRoot);
 const hud = new Hud(uiRoot);
 const shop = new ShipwrightShop(uiRoot);
+const commandBar = new CommandBar(uiRoot);
 
 let world: WorldState | null = null;
 let playing = false;
@@ -43,6 +45,8 @@ let ambience: WorldState = createWorld('Harbor', 42, { applyShopMeta: false });
 let runCashedOut = false;
 let online: OnlineGame | null = null;
 let onlineActive = false;
+/** /god-mode toggle for this tab. Applies to the local ship offline and online (sent in input flags). */
+let godMode = false;
 
 function resize(): void {
   renderer.resize();
@@ -108,6 +112,57 @@ hud.setPathHandler((path) => {
 hud.setSettingsHandler(() => {
   if (playing) togglePause(!paused);
 });
+function setGodMode(on: boolean): void {
+  godMode = on;
+  online?.setGodMode(on);
+  applyLocalGodMode();
+  hud.setGodBadge(on && playing);
+}
+
+/** Offline: flag the local ship. Online host/client flagging happens in OnlineGame. */
+function applyLocalGodMode(): void {
+  if (!world || onlineActive) return;
+  const me = world.ships.find((s) => s.id === world!.playerId);
+  if (me) me.godMode = godMode;
+}
+
+commandBar.onCommand = (cmd, args) => {
+  if (cmd === 'god-mode' || cmd === 'godmode' || cmd === 'god') {
+    const next = parseGodModeArgs(args, godMode);
+    if (next === null) return { ok: false, message: 'Use /god-mode, /god-mode on, or /god-mode off' };
+    setGodMode(next);
+    return { ok: true, message: next ? 'God mode on' : 'God mode off' };
+  }
+  return { ok: false, message: 'Unknown command' };
+};
+commandBar.onNotice = (msg) => hud.showToast(msg);
+commandBar.onOpenChange = (open) => {
+  input.suspended = open;
+  input.clearHeld();
+};
+
+function canOpenCommandBar(): boolean {
+  return playing && !paused && !!world && !shop.isOpen();
+}
+
+function openCommandBar(): void {
+  if (canOpenCommandBar()) commandBar.open('/');
+}
+
+hud.setCommandHandler(() => {
+  if (commandBar.isOpen()) commandBar.close();
+  else openCommandBar();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || commandBar.isOpen()) return;
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (!canOpenCommandBar()) return;
+  e.preventDefault();
+  openCommandBar();
+});
+
 input.onPauseToggle = () => {
   if (shop.isOpen()) {
     shop.close();
@@ -117,6 +172,8 @@ input.onPauseToggle = () => {
 };
 
 function setTouchVisible(show: boolean): void {
+  document.body.classList.toggle('touch-ui', show);
+  if (!show) commandBar.close();
   const tc = document.getElementById('touch-controls');
   tc?.classList.toggle('hidden', !show);
   tc?.setAttribute('aria-hidden', show ? 'false' : 'true');
@@ -135,6 +192,7 @@ function togglePause(nextPaused: boolean): void {
   if (!playing) return;
   if (nextPaused && pickerBlocksPause()) return;
   paused = nextPaused;
+  if (paused) commandBar.close();
   if (paused) {
     setTouchVisible(false);
     menu.showPause(
@@ -158,6 +216,8 @@ function startRun(name: string): void {
   hud.setOnlineTag(null);
   world = createWorld(name);
   playing = true;
+  applyLocalGodMode();
+  hud.setGodBadge(godMode);
   paused = false;
   deathDelay = 0;
   accum = 0;
@@ -178,6 +238,7 @@ async function beginOnline(name: string): Promise<void> {
       if (view) menu.showLobby(view);
     },
     onPlaying: () => {
+      hud.setGodBadge(godMode);
       playing = true;
       paused = false;
       deathDelay = 0;
@@ -199,6 +260,7 @@ async function beginOnline(name: string): Promise<void> {
     onToast: (msg) => hud.showToast(msg),
   });
   online = game;
+  game.setGodMode(godMode);
   // Tests can force a high room index so parallel clients share a quiet pool slot.
   try {
     await game.start(name);
@@ -426,6 +488,7 @@ function frame(now: number): void {
     if (!paused) {
       accum += rawDt;
       let steps = 0;
+      if (godMode) applyLocalGodMode();
       while (accum >= DT && steps < 5) {
         latestInput = input.sample();
         stepSim(world, latestInput);
@@ -487,6 +550,9 @@ declare global {
         stats: { snapsSent: number; snapsRecv: number; inputsSent: number; inputsRecv: number } | null;
       } | null;
       leaveOnline: () => Promise<void>;
+      setGodMode: (on: boolean) => void;
+      godMode: () => boolean;
+      runCommand: (text: string) => string;
       shortenLobby: (ms?: number) => void;
       version: string;
     };
@@ -555,6 +621,14 @@ window.__TR = {
   },
   shortenLobby: (ms = 100) => {
     online?.session?.shortenLobby(ms);
+  },
+  setGodMode: (on) => setGodMode(on),
+  godMode: () => godMode,
+  runCommand: (text) => {
+    const parts = text.trim().replace(/^\/+/, '').toLowerCase().split(/\s+/);
+    const res = commandBar.onCommand?.(parts[0] ?? '', parts.slice(1));
+    if (res) hud.showToast(res.message);
+    return res?.message ?? '';
   },
   version: GAME_TITLE_VERSIONED,
 };

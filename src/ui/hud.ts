@@ -65,6 +65,19 @@ export class Hud {
   private metaEl!: HTMLElement;
   private buffRow!: HTMLElement;
   private onlineChip: HTMLElement;
+  private godChip: HTMLElement;
+  private cmdBtn: HTMLButtonElement;
+  private onCommandOpen: (() => void) | null = null;
+
+  /** Last values written to the DOM, so unchanged frames cost no style/layout work. */
+  private domCache = new WeakMap<Element, Map<string, string>>();
+  private compactScreen = false;
+  private lastFpsTextAt = 0;
+  private lastLbHtml = '';
+  private torpBtn: HTMLElement | null = null;
+  private abilBtn: HTMLElement | null = null;
+  private portBtn: HTMLElement | null = null;
+  private starBtn: HTMLElement | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -125,7 +138,17 @@ export class Hud {
     this.onlineChip = document.createElement('div');
     this.onlineChip.className = 'online-chip chart-panel hidden';
     this.onlineChip.setAttribute('aria-live', 'polite');
-    this.fpsRow.append(this.settingsBtn, this.onlineChip, this.fpsText);
+    this.cmdBtn = document.createElement('button');
+    this.cmdBtn.type = 'button';
+    this.cmdBtn.className = 'hud-cmd-btn';
+    this.cmdBtn.textContent = '/';
+    this.cmdBtn.title = 'Commands (/)';
+    this.cmdBtn.setAttribute('aria-label', 'Open command bar');
+    this.cmdBtn.addEventListener('click', () => this.onCommandOpen?.());
+    this.godChip = document.createElement('div');
+    this.godChip.className = 'god-chip hidden';
+    this.godChip.textContent = 'God mode';
+    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.godChip, this.onlineChip, this.fpsText);
 
     this.feedEl = document.createElement('div');
     this.feedEl.className = 'sink-feed';
@@ -138,6 +161,10 @@ export class Hud {
 
     this.tutEl = document.createElement('div');
     this.tutEl.className = 'tutorial-tip chart-panel hidden';
+
+    this.refreshCompact();
+    window.addEventListener('resize', this.refreshCompact);
+    window.matchMedia('(pointer: coarse)').addEventListener?.('change', this.refreshCompact);
 
     root.append(
       this.lb,
@@ -153,7 +180,42 @@ export class Hud {
   }
 
   private isCompactScreen(): boolean {
-    return window.innerWidth <= 760 || window.matchMedia('(pointer: coarse)').matches;
+    return this.compactScreen;
+  }
+
+  private refreshCompact = (): void => {
+    this.compactScreen = window.innerWidth <= 760 || window.matchMedia('(pointer: coarse)').matches;
+  };
+
+  /** Write only when the value changed (text, html, style props, CSS vars). */
+  private put(el: Element | null, key: string, value: string): boolean {
+    if (!el) return false;
+    let m = this.domCache.get(el);
+    if (!m) {
+      m = new Map();
+      this.domCache.set(el, m);
+    }
+    if (m.get(key) === value) return false;
+    m.set(key, value);
+    const h = el as HTMLElement;
+    if (key === 'text') h.textContent = value;
+    else if (key === 'html') h.innerHTML = value;
+    else if (key.startsWith('--')) h.style.setProperty(key, value);
+    else (h.style as unknown as Record<string, string>)[key] = value;
+    return true;
+  }
+
+  private toggle(el: Element | null, cls: string, on: boolean): void {
+    if (!el) return;
+    if (this.put(el, `cls:${cls}`, on ? '1' : '0')) el.classList.toggle(cls, on);
+  }
+
+  setCommandHandler(fn: () => void): void {
+    this.onCommandOpen = fn;
+  }
+
+  setGodBadge(on: boolean): void {
+    this.godChip.classList.toggle('hidden', !on);
   }
 
   setUpgradeHandler(fn: (k: UpgradeKind) => void): void {
@@ -176,12 +238,12 @@ export class Hud {
 
   setOnlineTag(players: number | null): void {
     if (players == null || players <= 0) {
-      this.onlineChip.classList.add('hidden');
-      this.onlineChip.textContent = '';
+      this.toggle(this.onlineChip, 'hidden', true);
+      this.put(this.onlineChip, 'text', '');
       return;
     }
-    this.onlineChip.classList.remove('hidden');
-    this.onlineChip.textContent = `Online · ${players} player${players === 1 ? '' : 's'}`;
+    this.toggle(this.onlineChip, 'hidden', false);
+    this.put(this.onlineChip, 'text', `Online · ${players} player${players === 1 ? '' : 's'}`);
   }
 
   startTutorialIfNeeded(): void {
@@ -269,8 +331,8 @@ export class Hud {
       const selfInShown = playerRank >= 0 && playerRank < topN;
       const appendSelf = !selfInShown && playerRank >= 0 ? allRanked[playerRank] : null;
 
-      this.lb.classList.toggle('compact', compact);
-      this.lb.classList.toggle('expanded', compact && this.lbExpanded);
+      this.toggle(this.lb, 'compact', compact);
+      this.toggle(this.lb, 'expanded', compact && this.lbExpanded);
       const toggleHint = compact ? `<span class="lb-toggle">${this.lbExpanded ? '▴' : '▾'}</span>` : '';
 
       let rows = shown.map((s, i) => renderRow(s, i + 1, world.playerId, compact)).join('');
@@ -287,7 +349,11 @@ export class Hud {
         const rank = allRanked.findIndex((s) => s.id === h.id);
         rows += renderRow(h, rank >= 0 ? rank + 1 : 0, world.playerId, compact);
       }
-      this.lb.innerHTML = `<div class="lb-title"><span>Rankings</span>${toggleHint}</div>${rows}`;
+      const lbHtml = `<div class="lb-title"><span>Rankings</span>${toggleHint}</div>${rows}`;
+      if (lbHtml !== this.lastLbHtml) {
+        this.lastLbHtml = lbHtml;
+        this.lb.innerHTML = lbHtml;
+      }
     }
 
     // Player bars, torpedo pips, ability bar & touch button reload indicators
@@ -303,14 +369,14 @@ export class Hud {
           ? player.starCharge
           : Math.max(0, Math.min(1, 1 - player.starReload / Math.max(0.01, player.reloadMax)));
 
-      this.hullFill.style.width = `${(hullPct * 100).toFixed(1)}%`;
-      this.portFill.style.width = `${(portPct * 100).toFixed(1)}%`;
-      this.portFill.classList.toggle('charging', player.portCharge > 0);
-      this.starFill.style.width = `${(starPct * 100).toFixed(1)}%`;
-      this.starFill.classList.toggle('charging', player.starCharge > 0);
+      this.put(this.hullFill, 'width', `${(hullPct * 100).toFixed(1)}%`);
+      this.put(this.portFill, 'width', `${(portPct * 100).toFixed(1)}%`);
+      this.toggle(this.portFill, 'charging', player.portCharge > 0);
+      this.put(this.starFill, 'width', `${(starPct * 100).toFixed(1)}%`);
+      this.toggle(this.starFill, 'charging', player.starCharge > 0);
 
       const cls = shipClassTitle(player.tier, player.path);
-      this.metaEl.textContent = `${cls} · ${Math.floor(player.score)} pts`;
+      this.put(this.metaEl, 'text', `${cls} · ${Math.floor(player.score)} pts`);
 
       // Torpedo pips (filled = ready, partial = regenerating)
       const regenFrac =
@@ -322,36 +388,39 @@ export class Hud {
         if (i < player.torpedoCharges) {
           pipsHtml += '<span class="torp-pip full"></span>';
         } else if (i === player.torpedoCharges) {
-          pipsHtml += `<span class="torp-pip"><i style="width:${(regenFrac * 100).toFixed(0)}%"></i></span>`;
+          pipsHtml += `<span class="torp-pip"><i style="width:${(Math.floor(regenFrac * 20) * 5).toFixed(0)}%"></i></span>`;
         } else {
           pipsHtml += '<span class="torp-pip"></span>';
         }
       }
-      this.torpPipsEl.innerHTML = pipsHtml;
+      this.put(this.torpPipsEl, 'html', pipsHtml);
 
       // Path Ability bar & mobile ABILITY button
-      const abilBtn = document.getElementById('btn-ability');
+      this.abilBtn ??= document.getElementById('btn-ability');
+      const abilBtn = this.abilBtn;
       if (player.path !== 'none') {
         const abilPct = Math.max(0, Math.min(1, 1 - player.abilityCooldown / Math.max(0.1, player.abilityMaxCooldown)));
         const abilName = ABILITY_NAMES[player.path];
-        this.abilityBlock.classList.remove('hidden');
-        this.abilityLabel.textContent =
+        this.toggle(this.abilityBlock, 'hidden', false);
+        this.put(
+          this.abilityLabel,
+          'text',
           player.abilityCooldown <= 0
             ? `[R] ${abilName} READY`
-            : `${abilName} (${Math.ceil(player.abilityCooldown)}s)`;
-        this.abilityFill.style.width = `${(abilPct * 100).toFixed(1)}%`;
-        this.abilityFill.classList.toggle('ready', player.abilityCooldown <= 0);
+            : `${abilName} (${Math.ceil(player.abilityCooldown)}s)`,
+        );
+        this.put(this.abilityFill, 'width', `${(abilPct * 100).toFixed(1)}%`);
+        this.toggle(this.abilityFill, 'ready', player.abilityCooldown <= 0);
 
         if (abilBtn) {
-          abilBtn.classList.remove('hidden');
-          abilBtn.style.setProperty('--ready', abilPct.toFixed(3));
-          abilBtn.classList.toggle('ready', player.abilityCooldown <= 0);
-          const lbl = abilBtn.querySelector('.wpn-label');
-          if (lbl) lbl.textContent = abilName.toUpperCase();
+          this.toggle(abilBtn, 'hidden', false);
+          this.put(abilBtn, '--ready', abilPct.toFixed(2));
+          this.toggle(abilBtn, 'ready', player.abilityCooldown <= 0);
+          this.put(abilBtn.querySelector('.wpn-label'), 'text', abilName.toUpperCase());
         }
       } else {
-        this.abilityBlock.classList.add('hidden');
-        abilBtn?.classList.add('hidden');
+        this.toggle(this.abilityBlock, 'hidden', true);
+        this.toggle(abilBtn, 'hidden', true);
       }
 
       // Active status buffs (powder, riptide, brace, smoke, chain shot, bounty)
@@ -363,18 +432,23 @@ export class Hud {
       if (player.chainShotReady) chips.push('<span class="buff-chip gold">CHAIN SHOT</span>');
       if (player.slowTimer > 0) chips.push('<span class="buff-chip dark">SLOWED</span>');
       if (player.isBounty) chips.push('<span class="buff-chip gold">★ BOUNTY</span>');
-      this.buffRow.innerHTML = chips.join('');
+      if (player.godMode) chips.push('<span class="buff-chip gold">GOD MODE</span>');
+      this.put(this.buffRow, 'html', chips.join(''));
 
       // Sync touch weapon buttons
-      setTouchReady('btn-port', portPct, player.portReload <= 0);
-      setTouchReady('btn-starboard', starPct, player.starReload <= 0);
-      const torpBtn = document.getElementById('btn-torpedo');
+      this.portBtn ??= document.getElementById('btn-port');
+      this.starBtn ??= document.getElementById('btn-starboard');
+      this.torpBtn ??= document.getElementById('btn-torpedo');
+      this.put(this.portBtn, '--ready', portPct.toFixed(2));
+      this.toggle(this.portBtn, 'ready', player.portReload <= 0);
+      this.put(this.starBtn, '--ready', starPct.toFixed(2));
+      this.toggle(this.starBtn, 'ready', player.starReload <= 0);
+      const torpBtn = this.torpBtn;
       if (torpBtn) {
         const tPct = player.torpedoCharges > 0 ? 1 : regenFrac;
-        torpBtn.style.setProperty('--ready', tPct.toFixed(3));
-        torpBtn.classList.toggle('ready', player.torpedoCharges > 0);
-        const lbl = torpBtn.querySelector('.wpn-label');
-        if (lbl) lbl.textContent = `▲ TORP (${player.torpedoCharges})`;
+        this.put(torpBtn, '--ready', tPct.toFixed(2));
+        this.toggle(torpBtn, 'ready', player.torpedoCharges > 0);
+        this.put(torpBtn.querySelector('.wpn-label'), 'text', `▲ TORP (${player.torpedoCharges})`);
       }
     }
 
@@ -403,7 +477,7 @@ export class Hud {
           ${activeCallout.subtitle ? `<div class="callout-sub">${escapeHtml(activeCallout.subtitle)}</div>` : ''}
         `;
       }
-      this.bannerEl.style.opacity = String(Math.min(1, activeCallout.timeLeft / 0.55));
+      this.put(this.bannerEl, 'opacity', Math.min(1, activeCallout.timeLeft / 0.55).toFixed(2));
     } else if (this.lastBannerId !== -1) {
       this.lastBannerId = -1;
       this.bannerEl.classList.add('hidden');
@@ -472,8 +546,12 @@ export class Hud {
       this.lastModalKey = '';
     }
 
-    const qTag = qualityEff === 'high' ? 'High' : 'Low';
-    this.fpsText.textContent = `${fps} fps · ${qTag} · ${GAME_TITLE_VERSIONED}`;
+    // The fps readout only needs a couple of updates a second.
+    if (now - this.lastFpsTextAt > 500) {
+      this.lastFpsTextAt = now;
+      const qTag = qualityEff === 'high' ? 'High' : 'Low';
+      this.put(this.fpsText, 'text', `${fps} fps · ${qTag} · ${GAME_TITLE_VERSIONED}`);
+    }
   }
 }
 
@@ -509,12 +587,6 @@ function humansOutsideBoard(world: WorldState, shownIds: Set<number>, ranked: Sh
     });
 }
 
-function setTouchReady(id: string, pct: number, ready: boolean): void {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.style.setProperty('--ready', pct.toFixed(3));
-  el.classList.toggle('ready', ready);
-}
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);

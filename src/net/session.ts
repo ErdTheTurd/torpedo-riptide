@@ -29,6 +29,7 @@ import {
   type ActionKind,
   type ActionMsg,
   type EventTuple,
+  INPUT_FLAG_GOD,
   type InputMsg,
   type LoadoutClaim,
   type LobbyMsg,
@@ -188,6 +189,10 @@ export class OnlineSession {
   private joining = false;
 
   private remoteInput = new Map<string, RemoteInput>();
+  /** Last /god-mode state each remote player reported (kept past input staleness). */
+  private remoteGod = new Map<string, boolean>();
+  /** This tab's /god-mode toggle, sent in the input flags. */
+  localGodMode = false;
   private actionQueue = new Map<string, ActionKind[]>();
   private pendingEvents: EventTuple[] = [];
   private knownLoot = new Set<number>();
@@ -468,6 +473,7 @@ export class OnlineSession {
       this.mirror.removeBySids(left);
       for (const sid of left) {
         this.remoteInput.delete(sid);
+        this.remoteGod.delete(sid);
         this.actionQueue.delete(sid);
         this.loadoutClaims.delete(sid);
       }
@@ -574,6 +580,7 @@ export class OnlineSession {
       holdStarboard: (msg.fl & 4) !== 0,
       at: performance.now(),
     });
+    this.remoteGod.set(msg.s, (msg.fl & INPUT_FLAG_GOD) !== 0);
   }
 
   private onAction(msg: ActionMsg): void {
@@ -669,6 +676,7 @@ export class OnlineSession {
     if (input.mouseSteer) fl |= 1;
     if (input.holdPort) fl |= 2;
     if (input.holdStarboard) fl |= 4;
+    if (this.localGodMode) fl |= INPUT_FLAG_GOD;
     const elapsed = now - this.lastSent.at;
     const changed =
       Math.abs(th - this.lastSent.th) + Math.abs(tu - this.lastSent.tu) > 0.02 ||
@@ -705,6 +713,11 @@ export class OnlineSession {
 
   sendPathChoice(path: string): void {
     this.sendAction('path', { k: path });
+  }
+
+  /** Host: whether a remote player has /god-mode on. */
+  godModeFor(sid: string): boolean | undefined {
+    return this.remoteGod.get(sid);
   }
 
   /** Host: latest remote intents keyed by ship id. */

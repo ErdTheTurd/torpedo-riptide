@@ -47,6 +47,19 @@ export function shipClassTitle(tier: number, path: ShipPath, isEventGalleon?: bo
   return names[path][Math.min(2, tier - 1)]!;
 }
 
+/** /god-mode tuning: enough to dominate any difficulty, offline or online. */
+export const GOD = {
+  speed: 1.55,
+  accel: 2.2,
+  turn: 1.6,
+  cannonDamage: 8,
+  cannonReload: 0.2,
+  range: 1.35,
+  torpedoDamage: 6,
+  torpedoRegen: 0.4,
+  torpedoFireCd: 0.14,
+} as const;
+
 export function computeStats(ship: ShipState): DerivedShipStats {
   const t = ship.tier;
   const u = ship.upgrades;
@@ -120,6 +133,28 @@ export function computeStats(ship: ShipState): DerivedShipStats {
   const torpedoDamage = (BASE_SHIP.torpedoDamage + t * 14 + u.torpedo * 12) * torpDmgMult;
   const torpedoSpeed = (BASE_SHIP.torpedoSpeed + u.torpedo * 24) * torpSpeedMult;
   const abilityCooldown = Math.max(5.5, abilityBaseCd * Math.pow(0.87, u.ability));
+
+  if (ship.godMode) {
+    return {
+      maxHull,
+      radius,
+      maxSpeed: maxSpeed * GOD.speed,
+      accel: accel * GOD.accel,
+      turnRate: turnRate * GOD.turn,
+      cannonCount: 6,
+      cannonDamage: cannonDamage * GOD.cannonDamage,
+      cannonReload: GOD.cannonReload,
+      cannonSpeed: cannonSpeed * 1.25,
+      cannonRange: cannonRange * GOD.range,
+      torpedoDamage: torpedoDamage * GOD.torpedoDamage,
+      torpedoMaxCharges,
+      torpedoRegen: GOD.torpedoRegen,
+      torpedoSpeed: torpedoSpeed * 1.3,
+      ramDamageMult: ramDamageMult * 4,
+      ramSelfMult: 0,
+      abilityCooldown: Math.min(abilityCooldown, 3),
+    };
+  }
 
   return {
     maxHull,

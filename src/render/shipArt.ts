@@ -2,7 +2,7 @@ import { resolveCosmetics } from '../game/cosmetics';
 import { botDisplayParts } from '../game/names';
 import { computeStats, mastsForTier } from '../game/shipStats';
 import type { Island, LootKind, ShipState } from '../game/types';
-import { boilOffset, drawInkHatching, inkStroke, watercolorWashFill, wobblePolygon } from './handdrawn';
+import { boilOffset, drawInkHatching, inkStroke, wobblePolygon } from './handdrawn';
 import { BOT_HULL_LIVERIES, P } from './palette';
 import { SUN_SHADOW_X, SUN_SHADOW_Y } from './quality';
 import { getHullSprite, getIslandSprite, getLootSprite } from './sprites';
@@ -170,6 +170,25 @@ export function drawShip(
       ctx.moveTo(Math.cos(a) * R * 1.08, Math.sin(a) * R * 1.08);
       ctx.lineTo(Math.cos(a) * R * 1.22, Math.sin(a) * R * 1.22);
     }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // God mode: plain inked gold ring with gaps, so everyone can tell (no glow).
+  if (ship.godMode && sinkT === 0) {
+    const R = ship.radius * 1.95;
+    const spin = reducedMotion ? 0 : time * 0.6;
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    inkStroke(ctx, P.ink, 3.2, 0.45);
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a0 = spin + (i / 4) * Math.PI * 2;
+      ctx.moveTo(Math.cos(a0) * R, Math.sin(a0) * R);
+      ctx.arc(0, 0, R, a0, a0 + Math.PI * 0.36);
+    }
+    ctx.stroke();
+    inkStroke(ctx, P.mustardLight, 1.6, 0.8);
     ctx.stroke();
     ctx.restore();
   }
@@ -413,11 +432,19 @@ export function drawShip(
     }
     ctx.closePath();
 
-    watercolorWashFill(ctx, sailTorn ? P.sailTorn : P.sail, P.sailShade, depth * 0.4, 0, span, 3.8, 0.38);
-
-    // Decorative path/faction sail stripe & lee cross-hatching clipped inside sail
+    // Watercolor wash + stripe + hatching share ONE clip (was two clips and a new gradient per sail per frame).
+    ctx.fillStyle = sailTorn ? P.sailTorn : P.sail;
+    ctx.fill();
     ctx.save();
     ctx.clip();
+    fillUnitWash(ctx, depth * 0.4, 0, span);
+    ctx.strokeStyle = P.sailShade;
+    ctx.lineWidth = 3.8;
+    ctx.globalAlpha = 0.38;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Decorative path/faction sail stripe & lee cross-hatching clipped inside sail
     // Faction stripe / cosmetic sail pattern on main sail
     if (isMain) {
       if (cos.sailPattern === 'stripes') {
@@ -583,6 +610,39 @@ export function drawShip(
   }
 }
 
+/** Same sunlit-to-shade wash as watercolorWashFill, built once in unit space and placed by transform. */
+const unitWash = new WeakMap<CanvasRenderingContext2D, CanvasGradient>();
+function fillUnitWash(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number): void {
+  let grad = unitWash.get(ctx);
+  if (!grad) {
+    grad = ctx.createLinearGradient(-1, -1, 1, 1);
+    grad.addColorStop(0, 'rgba(255, 248, 232, 0.14)');
+    grad.addColorStop(0.55, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, 'rgba(13, 43, 54, 0.16)');
+    unitWash.set(ctx, grad);
+  }
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(radius, radius);
+  ctx.fillStyle = grad;
+  ctx.fillRect(-1.5, -1.5, 3, 3);
+  ctx.restore();
+}
+
+/** measureText is slow-ish and labels repeat every frame; cache widths per font + text. */
+const textWidthCache = new Map<string, number>();
+function measureCached(ctx: CanvasRenderingContext2D, font: string, text: string): number {
+  const key = font + '|' + text;
+  let w = textWidthCache.get(key);
+  if (w === undefined) {
+    ctx.font = font;
+    w = ctx.measureText(text).width;
+    if (textWidthCache.size > 400) textWidthCache.clear();
+    textWidthCache.set(key, w);
+  }
+  return w;
+}
+
 function drawCross(ctx: CanvasRenderingContext2D, s: number): void {
   const inner = s * 0.38;
   ctx.beginPath();
@@ -664,12 +724,10 @@ function drawShipLabel(
   const nameFont = isPlayer || ship.isEventGalleon ? '700 13.5px Fondamento, serif' : '600 12.5px "IM Fell English", serif';
   const tagFont = '600 10px "IM Fell English", serif';
 
-  ctx.font = nameFont;
   const fullName = prefix + base;
-  const baseW = ctx.measureText(fullName).width;
-  ctx.font = tagFont;
+  const baseW = measureCached(ctx, nameFont, fullName);
   const tagText = isBot && !ship.isEventGalleon ? ' [BOT]' : '';
-  const tagW = tagText ? ctx.measureText(tagText).width : 0;
+  const tagW = tagText ? measureCached(ctx, tagFont, tagText) : 0;
   const totalW = baseW + tagW;
   const startX = ship.x - totalW / 2;
 

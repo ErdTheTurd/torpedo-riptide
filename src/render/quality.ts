@@ -17,6 +17,12 @@ export class QualityController {
   effective: ResolvedQuality = 'high';
   private lowFpsSeconds = 0;
   private autoDropped = false;
+  /**
+   * Dynamic resolution (1 = full budget). Steps down before Auto drops to Low,
+   * so the art keeps all its detail and only the backing-store size shrinks.
+   */
+  resScale = 1;
+  private slowSeconds = 0;
   onAutoDrop: ((msg: string) => void) | null = null;
   onChange: (() => void) | null = null;
 
@@ -43,6 +49,8 @@ export class QualityController {
     this.effective = cores <= 2 || mem <= 2 ? 'low' : 'high';
     this.autoDropped = false;
     this.lowFpsSeconds = 0;
+    this.resScale = 1;
+    this.slowSeconds = 0;
   }
 
   setSetting(next: QualitySetting): void {
@@ -60,8 +68,29 @@ export class QualityController {
     return this.isHigh ? 2 : 1.5;
   }
 
+  /**
+   * Max canvas backing-store pixels. Retina/4K screens at full DPR are 6-8M pixels,
+   * and every full-screen layer (sea wash, cloud shadows, paper grain) is paid per pixel.
+   */
+  get pixelBudget(): number {
+    return this.isHigh ? 3_000_000 : 1_600_000;
+  }
+
   /** Called during active gameplay; drops Auto from High -> Low if FPS < 55 for ~3.5s. */
   sampleFrame(fps: number, dt: number, activeGameplay: boolean): void {
+    // Dynamic resolution first (any setting): fewer pixels, same drawing.
+    if (activeGameplay && fps > 0 && fps < 50 && this.resScale > 0.71) {
+      this.slowSeconds += dt;
+      if (this.slowSeconds >= 2) {
+        this.slowSeconds = 0;
+        this.lowFpsSeconds = 0;
+        this.resScale = Math.max(0.7, this.resScale - 0.15);
+        this.onChange?.();
+        return;
+      }
+    } else {
+      this.slowSeconds = Math.max(0, this.slowSeconds - dt);
+    }
     if (this.setting !== 'auto' || this.effective !== 'high' || this.autoDropped || !activeGameplay) {
       this.lowFpsSeconds = 0;
       return;
