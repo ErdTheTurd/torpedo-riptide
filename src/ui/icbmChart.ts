@@ -1,0 +1,388 @@
+/**
+ * God-mode ICBM sea chart: a map of the whole arena plus a list of every living enemy ship.
+ * Picking a ship, on the map or in the list, fires an ICBM at it. Local UI only; nothing here is chat.
+ */
+import { WORLD_SIZE } from '../game/constants';
+import { botDisplayParts } from '../game/names';
+import { wrapDelta } from '../game/math';
+import type { ShipState, WorldState } from '../game/types';
+import { hash2, inkStroke } from '../render/handdrawn';
+import { P } from '../render/palette';
+
+interface Target {
+  id: number;
+  name: string;
+  isBot: boolean;
+  score: number;
+  dist: number;
+  x: number;
+  y: number;
+}
+
+const MARKER_HIT = 20;
+/** World coordinates run from -HALF to +HALF; the chart runs from 0 to its pixel size. */
+const HALF = WORLD_SIZE / 2;
+
+export class IcbmChart {
+  readonly el: HTMLElement;
+  private mapCanvas: HTMLCanvasElement;
+  private listEl: HTMLElement;
+  private countEl: HTMLElement;
+  private tipEl: HTMLElement;
+  private openState = false;
+  private getWorld: () => WorldState | null = () => null;
+  private raf = 0;
+  private lastDraw = 0;
+  private lastListHtml = '';
+  private targets: Target[] = [];
+  private hoverId: number | null = null;
+  private mapSize = 0;
+  private markers: Array<{ id: number; px: number; py: number }> = [];
+
+  onLaunch: ((targetId: number, name: string) => void) | null = null;
+  onOpenChange: ((open: boolean) => void) | null = null;
+
+  constructor(root: HTMLElement) {
+    this.el = document.createElement('div');
+    this.el.className = 'icbm-overlay hidden';
+    this.el.setAttribute('role', 'dialog');
+    this.el.setAttribute('aria-label', 'ICBM target chart');
+    this.el.innerHTML = `
+      <div class="icbm-sheet chart-panel" tabindex="-1">
+        <div class="icbm-head">
+          <div class="icbm-title">ICBM</div>
+          <div class="icbm-sub">Pick a ship on the chart or in the list to fire at it.</div>
+          <button type="button" class="icbm-close" aria-label="Close ICBM chart">Close</button>
+        </div>
+        <div class="icbm-body">
+          <div class="icbm-map-wrap">
+            <canvas class="icbm-map" aria-label="Sea chart of every living ship"></canvas>
+            <div class="icbm-tip hidden"></div>
+          </div>
+          <div class="icbm-list-wrap">
+            <div class="icbm-list-head"><span>Ships</span><span class="icbm-count"></span></div>
+            <div class="icbm-list" role="list"></div>
+          </div>
+        </div>
+      </div>
+    `;
+    this.mapCanvas = this.el.querySelector('.icbm-map') as HTMLCanvasElement;
+    this.listEl = this.el.querySelector('.icbm-list') as HTMLElement;
+    this.countEl = this.el.querySelector('.icbm-count') as HTMLElement;
+    this.tipEl = this.el.querySelector('.icbm-tip') as HTMLElement;
+    root.append(this.el);
+
+    this.el.querySelector('.icbm-close')!.addEventListener('click', () => this.close());
+    // A click on the dim backdrop (outside the sheet) closes the chart.
+    this.el.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      if (e.target === this.el) this.close();
+    });
+    this.listEl.addEventListener('click', (e) => {
+      const row = (e.target as Element).closest('[data-ship]') as HTMLElement | null;
+      if (row) this.fire(Number(row.dataset.ship));
+    });
+    this.listEl.addEventListener('pointerover', (e) => {
+      const row = (e.target as Element).closest('[data-ship]') as HTMLElement | null;
+      this.hoverId = row ? Number(row.dataset.ship) : null;
+    });
+    this.listEl.addEventListener('pointerleave', () => {
+      this.hoverId = null;
+    });
+    this.mapCanvas.addEventListener('pointermove', (e) => {
+      const hit = this.markerAt(e);
+      this.hoverId = hit;
+      this.mapCanvas.style.cursor = hit != null ? 'pointer' : 'default';
+      this.updateTip(hit, e);
+    });
+    this.mapCanvas.addEventListener('pointerleave', () => {
+      this.hoverId = null;
+      this.tipEl.classList.add('hidden');
+    });
+    this.mapCanvas.addEventListener('click', (e) => {
+      const hit = this.markerAt(e);
+      if (hit != null) this.fire(hit);
+    });
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (!this.openState) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          this.close();
+        }
+      },
+      true,
+    );
+  }
+
+  isOpen(): boolean {
+    return this.openState;
+  }
+
+  open(getWorld: () => WorldState | null): void {
+    if (this.openState) return;
+    this.getWorld = getWorld;
+    this.openState = true;
+    this.lastListHtml = '';
+    this.el.classList.remove('hidden');
+    this.onOpenChange?.(true);
+    this.tick(true);
+    // Move focus onto the dialog so Space and Enter cannot trigger the game's keys underneath.
+    (this.el.querySelector('.icbm-sheet') as HTMLElement).focus({ preventScroll: true });
+  }
+
+  close(): void {
+    if (!this.openState) return;
+    this.openState = false;
+    window.cancelAnimationFrame(this.raf);
+    this.el.classList.add('hidden');
+    this.tipEl.classList.add('hidden');
+    this.hoverId = null;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    this.onOpenChange?.(false);
+  }
+
+  private fire(id: number): void {
+    const t = this.targets.find((x) => x.id === id);
+    if (!t) return;
+    this.close();
+    this.onLaunch?.(t.id, t.name);
+  }
+
+  private collect(world: WorldState): Target[] {
+    const me = world.ships.find((s) => s.id === world.playerId);
+    const out: Target[] = [];
+    for (const s of world.ships) {
+      if (s.id === world.playerId || !s.alive || s.sinking > 0 || s.isEventGalleon) continue;
+      out.push(toTarget(s, me));
+    }
+    // Human players first, then bots; nearest first within each group.
+    out.sort((a, b) => Number(a.isBot) - Number(b.isBot) || a.dist - b.dist);
+    return out;
+  }
+
+  private tick = (force = false): void => {
+    if (!this.openState) return;
+    this.raf = window.requestAnimationFrame(() => this.tick());
+    const now = performance.now();
+    if (!force && now - this.lastDraw < 80) return;
+    this.lastDraw = now;
+    const world = this.getWorld();
+    if (!world) return;
+    this.targets = this.collect(world);
+    this.renderList();
+    this.drawMap(world);
+  };
+
+  private renderList(): void {
+    const rows = this.targets
+      .map((t) => {
+        const tag = t.isBot ? '<span class="bot-tag">[BOT]</span>' : '';
+        const cls = `icbm-row ${t.isBot ? 'bot' : 'human'}`;
+        return `<button type="button" class="${cls}" role="listitem" data-ship="${t.id}"><span class="icbm-pip"></span><span class="icbm-name">${escapeHtml(t.name)}${tag}</span><span class="icbm-score">${Math.floor(t.score)}</span><span class="icbm-dist">${formatDist(t.dist)}</span></button>`;
+      })
+      .join('');
+    const html = rows || '<div class="icbm-empty">No other ships afloat.</div>';
+    this.countEl.textContent = String(this.targets.length);
+    // Only touch the DOM when it changed, so a click is never lost to a rebuild.
+    if (html !== this.lastListHtml) {
+      this.lastListHtml = html;
+      this.listEl.innerHTML = html;
+    }
+    for (const row of this.listEl.querySelectorAll<HTMLElement>('[data-ship]')) {
+      row.classList.toggle('hover', Number(row.dataset.ship) === this.hoverId);
+    }
+  }
+
+  private fitCanvas(): number {
+    const rect = this.mapCanvas.getBoundingClientRect();
+    const size = Math.max(120, Math.floor(Math.min(rect.width, rect.height || rect.width)));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const px = Math.floor(size * dpr);
+    if (this.mapCanvas.width !== px) {
+      this.mapCanvas.width = px;
+      this.mapCanvas.height = px;
+    }
+    this.mapSize = size;
+    return dpr;
+  }
+
+  private drawMap(world: WorldState): void {
+    const dpr = this.fitCanvas();
+    const size = this.mapSize;
+    const ctx = this.mapCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const k = size / WORLD_SIZE;
+    ctx.globalAlpha = 1;
+
+    // Parchment sea chart
+    ctx.fillStyle = P.paperWarm;
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = P.shoal;
+    ctx.globalAlpha = 0.28;
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalAlpha = 1;
+
+    // Grid: sixteen squares, hand-ruled and slightly uneven
+    inkStroke(ctx, P.inkSoft, 1, 0.28);
+    ctx.beginPath();
+    const cells = 8;
+    for (let i = 1; i < cells; i++) {
+      const o = (i / cells) * size;
+      const j = (hash2(i, 3, 77) - 0.5) * 1.6;
+      ctx.moveTo(o + j, 0);
+      ctx.lineTo(o - j, size);
+      ctx.moveTo(0, o + j);
+      ctx.lineTo(size, o - j);
+    }
+    ctx.stroke();
+
+    // Islands: inked sand blobs
+    for (const isl of world.islands) {
+      const cx = (isl.x + HALF) * k;
+      const cy = (isl.y + HALF) * k;
+      const r = Math.max(3, isl.radius * k);
+      ctx.beginPath();
+      const steps = 14;
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const wob = 0.78 + hash2(isl.id, i % steps, 5) * 0.4;
+        const px = cx + Math.cos(a) * r * wob;
+        const py = cy + Math.sin(a) * r * wob;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = P.sand;
+      ctx.fill();
+      inkStroke(ctx, P.ink, 1.4, 0.85);
+      ctx.stroke();
+    }
+
+    // Frame
+    inkStroke(ctx, P.ink, 3, 0.95);
+    ctx.strokeRect(1.5, 1.5, size - 3, size - 3);
+
+    // Enemy ships
+    this.markers = [];
+    for (const t of this.targets) {
+      const px = (t.x + HALF) * k;
+      const py = (t.y + HALF) * k;
+      this.markers.push({ id: t.id, px, py });
+      const hover = t.id === this.hoverId;
+      if (t.isBot) drawBotMarker(ctx, px, py, hover);
+      else drawHumanMarker(ctx, px, py, hover);
+    }
+
+    // Your own ship: inked triangle pointing along your heading
+    const me = world.ships.find((s) => s.id === world.playerId);
+    if (me) {
+      ctx.save();
+      ctx.translate((me.x + HALF) * k, (me.y + HALF) * k);
+      ctx.rotate(me.angle);
+      ctx.fillStyle = P.paper;
+      ctx.beginPath();
+      ctx.moveTo(9, 0);
+      ctx.lineTo(-6, 6);
+      ctx.lineTo(-3, 0);
+      ctx.lineTo(-6, -6);
+      ctx.closePath();
+      ctx.fill();
+      inkStroke(ctx, P.ink, 2, 1);
+      ctx.stroke();
+      ctx.restore();
+      ctx.font = `700 11px Fondamento, serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = P.ink;
+      ctx.globalAlpha = 0.9;
+      ctx.fillText('You', (me.x + HALF) * k, (me.y + HALF) * k - 12);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private markerAt(e: PointerEvent | MouseEvent): number | null {
+    const rect = this.mapCanvas.getBoundingClientRect();
+    const sx = this.mapSize / Math.max(1, rect.width);
+    const x = (e.clientX - rect.left) * sx;
+    const y = (e.clientY - rect.top) * sx;
+    let best: number | null = null;
+    let bestD = MARKER_HIT * MARKER_HIT;
+    for (const m of this.markers) {
+      const d = (m.px - x) * (m.px - x) + (m.py - y) * (m.py - y);
+      if (d <= bestD) {
+        bestD = d;
+        best = m.id;
+      }
+    }
+    return best;
+  }
+
+  private updateTip(id: number | null, e: PointerEvent): void {
+    const t = id == null ? undefined : this.targets.find((x) => x.id === id);
+    if (!t) {
+      this.tipEl.classList.add('hidden');
+      return;
+    }
+    const wrap = this.mapCanvas.parentElement!.getBoundingClientRect();
+    this.tipEl.textContent = `${t.name}${t.isBot ? ' [BOT]' : ''}`;
+    this.tipEl.classList.remove('hidden');
+    const x = Math.min(wrap.width - 8, Math.max(8, e.clientX - wrap.left));
+    this.tipEl.style.left = `${x}px`;
+    this.tipEl.style.top = `${Math.max(4, e.clientY - wrap.top - 26)}px`;
+  }
+}
+
+function toTarget(s: ShipState, me: ShipState | undefined): Target {
+  const { base, isBot } = botDisplayParts(s.name);
+  const dist = me ? Math.hypot(wrapDelta(s.x - me.x, WORLD_SIZE), wrapDelta(s.y - me.y, WORLD_SIZE)) : 0;
+  return { id: s.id, name: base, isBot: isBot || s.isBot, score: s.score, dist, x: s.x, y: s.y };
+}
+
+function formatDist(d: number): string {
+  return `${Math.round(d / 10) * 10} yd`;
+}
+
+function drawHumanMarker(ctx: CanvasRenderingContext2D, x: number, y: number, hover: boolean): void {
+  const r = hover ? 9 : 7;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = P.humanPointer;
+  ctx.globalAlpha = 1;
+  ctx.fill();
+  inkStroke(ctx, P.ink, hover ? 2.6 : 2, 1);
+  ctx.stroke();
+  if (hover) {
+    ctx.beginPath();
+    ctx.arc(x, y, r + 5, 0, Math.PI * 2);
+    inkStroke(ctx, P.rust, 2, 1);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawBotMarker(ctx: CanvasRenderingContext2D, x: number, y: number, hover: boolean): void {
+  const r = hover ? 7 : 5.5;
+  ctx.beginPath();
+  ctx.moveTo(x - r, y - r);
+  ctx.lineTo(x + r, y + r);
+  ctx.moveTo(x + r, y - r);
+  ctx.lineTo(x - r, y + r);
+  inkStroke(ctx, P.paper, 6, 0.85);
+  ctx.stroke();
+  inkStroke(ctx, hover ? P.rust : P.rustDark, hover ? 3.2 : 2.6, 1);
+  ctx.stroke();
+  if (hover) {
+    ctx.beginPath();
+    ctx.arc(x, y, r + 5, 0, Math.PI * 2);
+    inkStroke(ctx, P.rust, 2, 1);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}

@@ -83,6 +83,8 @@ export const EVENT_KIND = {
   ram: 8,
   event_start: 9,
   bounty: 10,
+  nuke_launch: 11,
+  nuke_blast: 12,
 } as const;
 
 export interface SnapshotMsg {
@@ -126,7 +128,8 @@ export type ActionKind =
   | 'start'
   | 'loadout'
   | 'upgrade'
-  | 'path';
+  | 'path'
+  | 'nuke';
 
 export interface ActionMsg {
   s: string;
@@ -135,7 +138,7 @@ export interface ActionMsg {
   l?: (string | null)[];
   u?: number[];
   b?: number[];
-  /** upgrade/path choice payload */
+  /** upgrade/path choice payload; for 'nuke' it is the target ship id */
   k?: string;
 }
 
@@ -329,6 +332,8 @@ const EVENT_TYPES: SimEvent['type'][] = [
   'ram',
   'event_start',
   'bounty',
+  'nuke_launch',
+  'nuke_blast',
 ];
 
 export function simEventsFromTuples(tuples: EventTuple[]): SimEvent[] {

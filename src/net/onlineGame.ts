@@ -12,6 +12,7 @@ import { META_UPGRADES } from '../game/metaProgress';
 import {
   addHumanShip,
   createOnlineArena,
+  launchNuke,
   packLoadoutClaim,
   removeHumanBySid,
   retargetOnlineBots,
@@ -159,6 +160,22 @@ export class OnlineGame {
   setGodMode(on: boolean): void {
     this.godMode = on;
     if (this.session) this.session.localGodMode = on;
+  }
+
+  /**
+   * God-mode ICBM from this tab. The host fires it straight into its world; a client asks the host,
+   * which re-checks that the shooter has god mode. Returns false when there is nothing to send it to.
+   */
+  launchNuke(targetId: number): boolean {
+    const s = this.session;
+    if (!s || !this.godMode || this.phase !== 'playing') return false;
+    if (this.hosting && this.world) {
+      const me = this.world.ships.find((sh) => sh.sid === s.sid);
+      return !!me && launchNuke(this.world, me.id, targetId);
+    }
+    if (!s.isConnected) return false;
+    s.sendNuke(targetId);
+    return true;
   }
 
   tick(dt: number, sampleInput: () => InputState, paused: boolean): WorldState | null {
@@ -465,15 +482,23 @@ export class OnlineGame {
     }
     this.accum += Math.min(dt, NET.maxCatchUpSec);
     let snapshotDue = false;
+    // stepSim clears world.events each tick; collect them all so the host's own renderer sees every one.
+    const frameEvents: WorldState['events'] = [];
     while (this.accum >= DT) {
       const intents = this.hostIntents(s, world, sampleInput, paused);
+      for (const req of s.drainNukeRequests()) {
+        const shooter = world.ships.find((sh) => sh.sid === req.sid);
+        if (shooter) launchNuke(world, shooter.id, req.targetId);
+      }
       stepSim(world, intents);
       this.hostTicks++;
+      frameEvents.push(...world.events);
       s.recordEvents(world.events);
       if (this.hostTicks % NET.ticksPerSnapshot === 0) snapshotDue = true;
       this.accum -= DT;
       this.trackLocalDeath(world);
     }
+    world.events = frameEvents;
     if (snapshotDue) s.broadcastSnapshot(world, performance.now());
   }
 
