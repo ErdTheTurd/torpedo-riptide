@@ -1057,8 +1057,8 @@ function sinkShip(
   }
 }
 
-/** Seconds between an ICBM launch and its impact. */
-export const NUKE_FLIGHT = 0.7;
+/** Seconds between an ICBM launch and its impact: the full dive the player watches before the blast. */
+export const NUKE_FLIGHT = 1.4;
 const NUKE_MAX_IN_FLIGHT = 12;
 
 /**

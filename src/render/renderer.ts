@@ -192,12 +192,13 @@ export class Renderer {
           });
         }
       } else if (ev.type === 'nuke_launch') {
-        if (ev.shipId != null) this.nukeFx.launch(ev.x, ev.y, ev.shipId);
+        if (ev.shipId != null) this.nukeFx.launch(ev.x, ev.y, ev.shipId, ev.attackerId ?? -1);
       } else if (ev.type === 'nuke_blast') {
         this.nukeFx.blast(ev.x, ev.y);
         const mine = ev.shipId === world.playerId || ev.attackerId === world.playerId;
-        if (mine) bumpShake(this.cam, 11, this.reducedMotion);
-        else if (this.inView(ev.x, ev.y, 420)) bumpShake(this.cam, 8, this.reducedMotion);
+        // Strong first jolt, then aftershocks from NukeFx; the nuke may push shake past the usual cap.
+        if (mine) bumpShake(this.cam, 16, this.reducedMotion, undefined, 16);
+        else if (this.inView(ev.x, ev.y, 480)) bumpShake(this.cam, 11, this.reducedMotion, undefined, 13);
       } else if (ev.type === 'loot' && (ev.shipId === world.playerId || this.inView(ev.x, ev.y, 65))) {
         this.pops.push({
           x: ev.x,
@@ -297,7 +298,11 @@ export class Renderer {
       pop.vy *= 0.94;
     }
     this.pops = this.pops.filter((p) => p.life > 0);
-    if (this.nukeFx.active) this.nukeFx.update(dt, simWorld.ships);
+    if (this.nukeFx.active) {
+      for (const sh of this.nukeFx.update(dt, simWorld.ships)) {
+        if (this.inView(sh.x, sh.y, 480)) bumpShake(this.cam, sh.amount, this.reducedMotion, undefined, 14);
+      }
+    }
     // Keep floating hit/loot labels from stacking on top of each other
     for (let i = 0; i < this.pops.length; i++) {
       const a = this.pops[i]!;
