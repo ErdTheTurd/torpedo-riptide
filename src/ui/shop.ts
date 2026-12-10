@@ -16,7 +16,7 @@ import {
   type CosmeticsSave,
   type ShopTabId,
 } from '../game/cosmetics';
-import { BOOST_CATALOG, META_UPGRADES, formatCoinsShort, getBoost, getMetaUpgrade, type BoostId, type MetaUpgradeId } from '../game/metaProgress';
+import { BOOST_CATALOG, shopUpgradeList, formatCoinsShort, getBoost, getMetaUpgrade, type BoostId, type MetaUpgradeId } from '../game/metaProgress';
 import type { ShipPath } from '../game/types';
 import { P } from '../render/palette';
 import { drawShip } from '../render/shipArt';
@@ -82,7 +82,7 @@ export class ShipwrightShop {
   }
 
   private defaultSelectionForTab(tab: ShopTabId): string | null {
-    if (tab === 'upgrades') return META_UPGRADES[0]?.id ?? null;
+    if (tab === 'upgrades') return shopUpgradeList()[0]?.id ?? null;
     if (tab === 'boosts') return BOOST_CATALOG[0]?.id ?? null;
     const list = cosmeticsBySlot(tab);
     const equippedId = this.state.equipped[tab] ?? defaultIdForSlot(tab);
@@ -90,7 +90,7 @@ export class ShipwrightShop {
   }
 
   private listIds(): string[] {
-    if (this.tab === 'upgrades') return META_UPGRADES.map((u) => u.id);
+    if (this.tab === 'upgrades') return shopUpgradeList().map((u) => u.id);
     if (this.tab === 'boosts') return BOOST_CATALOG.map((b) => b.id);
     return cosmeticsBySlot(this.tab).map((i) => i.id);
   }
@@ -199,7 +199,7 @@ export class ShipwrightShop {
 
   private renderList(): string {
     if (this.tab === 'upgrades') {
-      return META_UPGRADES.map((u) => {
+      return shopUpgradeList().map((u) => {
         const lv = this.state.upgrades[u.id] ?? 0;
         const maxed = lv >= u.maxLevel;
         const cost = maxed ? 0 : u.costForLevel(lv + 1);

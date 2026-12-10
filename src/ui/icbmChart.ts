@@ -17,6 +17,15 @@ interface Target {
   dist: number;
   x: number;
   y: number;
+  angle: number;
+}
+
+interface ListRow {
+  el: HTMLButtonElement;
+  scoreEl: HTMLElement;
+  distEl: HTMLElement;
+  score: string;
+  dist: string;
 }
 
 const MARKER_HIT = 20;
@@ -31,9 +40,13 @@ export class IcbmChart {
   private tipEl: HTMLElement;
   private openState = false;
   private getWorld: () => WorldState | null = () => null;
-  private raf = 0;
-  private lastDraw = 0;
-  private lastListHtml = '';
+  /** Ship list rows by ship id, kept and updated in place so a click is never lost to a rebuild. */
+  private rows = new Map<number, ListRow>();
+  private order: number[] = [];
+  private lastOrderCheck = 0;
+  private emptyEl: HTMLElement | null = null;
+  /** True between pointerdown and pointerup on the list: no row reordering meanwhile, so the click lands. */
+  private listPointerDown = false;
   private targets: Target[] = [];
   private hoverId: number | null = null;
   private mapSize = 0;
@@ -77,6 +90,15 @@ export class IcbmChart {
     this.el.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       if (e.target === this.el) this.close();
+    });
+    this.listEl.addEventListener('pointerdown', () => {
+      this.listPointerDown = true;
+    });
+    window.addEventListener('pointerup', () => {
+      this.listPointerDown = false;
+    });
+    window.addEventListener('pointercancel', () => {
+      this.listPointerDown = false;
     });
     this.listEl.addEventListener('click', (e) => {
       const row = (e.target as Element).closest('[data-ship]') as HTMLElement | null;
@@ -125,10 +147,10 @@ export class IcbmChart {
     if (this.openState) return;
     this.getWorld = getWorld;
     this.openState = true;
-    this.lastListHtml = '';
+    this.resetList();
     this.el.classList.remove('hidden');
     this.onOpenChange?.(true);
-    this.tick(true);
+    this.update();
     // Move focus onto the dialog so Space and Enter cannot trigger the game's keys underneath.
     (this.el.querySelector('.icbm-sheet') as HTMLElement).focus({ preventScroll: true });
   }
@@ -136,7 +158,6 @@ export class IcbmChart {
   close(): void {
     if (!this.openState) return;
     this.openState = false;
-    window.cancelAnimationFrame(this.raf);
     this.el.classList.add('hidden');
     this.tipEl.classList.add('hidden');
     this.hoverId = null;
@@ -163,36 +184,95 @@ export class IcbmChart {
     return out;
   }
 
-  private tick = (force = false): void => {
+  /** Called once per animation frame by the game loop, after the world has been stepped and drawn. */
+  update(): void {
     if (!this.openState) return;
-    this.raf = window.requestAnimationFrame(() => this.tick());
-    const now = performance.now();
-    if (!force && now - this.lastDraw < 80) return;
-    this.lastDraw = now;
     const world = this.getWorld();
     if (!world) return;
     this.targets = this.collect(world);
-    this.renderList();
+    this.syncList();
     this.drawMap(world);
-  };
+  }
 
-  private renderList(): void {
-    const rows = this.targets
-      .map((t) => {
-        const tag = t.isBot ? '<span class="bot-tag">[BOT]</span>' : '';
-        const cls = `icbm-row ${t.isBot ? 'bot' : 'human'}`;
-        return `<button type="button" class="${cls}" role="listitem" data-ship="${t.id}"><span class="icbm-pip"></span><span class="icbm-name">${escapeHtml(t.name)}${tag}</span><span class="icbm-score">${Math.floor(t.score)}</span><span class="icbm-dist">${formatDist(t.dist)}</span></button>`;
-      })
-      .join('');
-    const html = rows || '<div class="icbm-empty">No other ships afloat.</div>';
-    this.countEl.textContent = String(this.targets.length);
-    // Only touch the DOM when it changed, so a click is never lost to a rebuild.
-    if (html !== this.lastListHtml) {
-      this.lastListHtml = html;
-      this.listEl.innerHTML = html;
+  private resetList(): void {
+    this.rows.clear();
+    this.order = [];
+    this.emptyEl = null;
+    this.listEl.replaceChildren();
+    this.lastOrderCheck = 0;
+  }
+
+  /**
+   * Keep one row element per ship and update its score/distance text in place.
+   * Row order (humans first, then nearest) is only re-checked a few times a second, and rows are
+   * moved rather than recreated, so clicking a row is never dropped.
+   */
+  private syncList(): void {
+    const byId = new Map(this.targets.map((t) => [t.id, t]));
+    for (const [id, row] of this.rows) {
+      if (!byId.has(id)) {
+        row.el.remove();
+        this.rows.delete(id);
+      }
     }
-    for (const row of this.listEl.querySelectorAll<HTMLElement>('[data-ship]')) {
-      row.classList.toggle('hover', Number(row.dataset.ship) === this.hoverId);
+    this.order = this.order.filter((id) => byId.has(id));
+    for (const t of this.targets) {
+      if (this.rows.has(t.id)) continue;
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'icbm-row ' + (t.isBot ? 'bot' : 'human');
+      el.setAttribute('role', 'listitem');
+      el.dataset.ship = String(t.id);
+      const tag = t.isBot ? '<span class="bot-tag">[BOT]</span>' : '';
+      el.innerHTML = '<span class="icbm-pip"></span><span class="icbm-name">' + escapeHtml(t.name) + tag + '</span><span class="icbm-score"></span><span class="icbm-dist"></span>';
+      this.rows.set(t.id, {
+        el,
+        scoreEl: el.querySelector('.icbm-score') as HTMLElement,
+        distEl: el.querySelector('.icbm-dist') as HTMLElement,
+        score: '',
+        dist: '',
+      });
+      this.order.push(t.id);
+      this.listEl.append(el);
+    }
+
+    const now = performance.now();
+    if (now - this.lastOrderCheck > 400 && !this.listPointerDown) {
+      this.lastOrderCheck = now;
+      const wanted = this.targets.map((t) => t.id);
+      if (wanted.join(',') !== this.order.join(',')) {
+        this.order = wanted;
+        for (const id of this.order) this.listEl.append(this.rows.get(id)!.el);
+      }
+    }
+
+    for (const t of this.targets) {
+      const row = this.rows.get(t.id)!;
+      const score = String(Math.floor(t.score));
+      const dist = formatDist(t.dist);
+      if (row.score !== score) {
+        row.score = score;
+        row.scoreEl.textContent = score;
+      }
+      if (row.dist !== dist) {
+        row.dist = dist;
+        row.distEl.textContent = dist;
+      }
+      row.el.classList.toggle('hover', t.id === this.hoverId);
+    }
+
+    const count = String(this.targets.length);
+    if (this.countEl.textContent !== count) this.countEl.textContent = count;
+    if (this.targets.length === 0) {
+      if (!this.emptyEl) {
+        this.emptyEl = document.createElement('div');
+        this.emptyEl.className = 'icbm-empty';
+        this.emptyEl.textContent = 'No other ships afloat.';
+        this.listEl.append(this.emptyEl);
+      }
+    } else if (this.emptyEl) {
+      this.emptyEl.remove();
+      this.emptyEl = null;
     }
   }
 
@@ -273,6 +353,7 @@ export class IcbmChart {
       const py = (t.y + HALF) * k;
       this.markers.push({ id: t.id, px, py });
       const hover = t.id === this.hoverId;
+      drawHeadingTick(ctx, px, py, t.angle, t.isBot);
       if (t.isBot) drawBotMarker(ctx, px, py, hover);
       else drawHumanMarker(ctx, px, py, hover);
     }
@@ -338,11 +419,24 @@ export class IcbmChart {
 function toTarget(s: ShipState, me: ShipState | undefined): Target {
   const { base, isBot } = botDisplayParts(s.name);
   const dist = me ? Math.hypot(wrapDelta(s.x - me.x, WORLD_SIZE), wrapDelta(s.y - me.y, WORLD_SIZE)) : 0;
-  return { id: s.id, name: base, isBot: isBot || s.isBot, score: s.score, dist, x: s.x, y: s.y };
+  return { id: s.id, name: base, isBot: isBot || s.isBot, score: s.score, dist, x: s.x, y: s.y, angle: s.angle };
 }
 
 function formatDist(d: number): string {
   return `${Math.round(d / 10) * 10} yd`;
+}
+
+/** Short inked dash ahead of a marker showing which way that ship is sailing. */
+function drawHeadingTick(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, isBot: boolean): void {
+  const c = Math.cos(angle);
+  const sn = Math.sin(angle);
+  const from = isBot ? 8 : 9;
+  ctx.beginPath();
+  ctx.moveTo(x + c * from, y + sn * from);
+  ctx.lineTo(x + c * (from + 7), y + sn * (from + 7));
+  inkStroke(ctx, P.ink, 2, 0.8);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
 }
 
 function drawHumanMarker(ctx: CanvasRenderingContext2D, x: number, y: number, hover: boolean): void {

@@ -129,6 +129,19 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
   },
 ];
 
+/**
+ * Order the Shipwright shows Upgrades in. Display only: META_UPGRADES order is the online
+ * loadout wire order, so it must not change. Heat-Seeking Torpedoes goes first so it is visible without scrolling.
+ */
+export const SHOP_UPGRADE_ORDER: MetaUpgradeId[] = [
+  'homing_torpedoes',
+  ...META_UPGRADES.map((u) => u.id).filter((id) => id !== 'homing_torpedoes'),
+];
+
+export function shopUpgradeList(): MetaUpgradeDef[] {
+  return SHOP_UPGRADE_ORDER.map((id) => META_UPGRADES.find((u) => u.id === id)!);
+}
+
 export const BOOST_CATALOG: BoostDef[] = [
   {
     id: 'double_coins',

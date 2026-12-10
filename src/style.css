@@ -1703,6 +1703,8 @@ body {
 
 .shop-row {
   display: grid;
+  /* Never squash rows below their text: on narrow screens the list is short and flex would shrink them. */
+  flex-shrink: 0;
   grid-template-columns: 22px 1fr auto;
   gap: 8px;
   align-items: center;
