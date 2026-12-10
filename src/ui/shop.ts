@@ -16,7 +16,7 @@ import {
   type CosmeticsSave,
   type ShopTabId,
 } from '../game/cosmetics';
-import { BOOST_CATALOG, META_UPGRADES, getBoost, getMetaUpgrade, type BoostId, type MetaUpgradeId } from '../game/metaProgress';
+import { BOOST_CATALOG, shopUpgradeList, formatCoinsShort, getBoost, getMetaUpgrade, type BoostId, type MetaUpgradeId } from '../game/metaProgress';
 import type { ShipPath } from '../game/types';
 import { P } from '../render/palette';
 import { drawShip } from '../render/shipArt';
@@ -82,7 +82,7 @@ export class ShipwrightShop {
   }
 
   private defaultSelectionForTab(tab: ShopTabId): string | null {
-    if (tab === 'upgrades') return META_UPGRADES[0]?.id ?? null;
+    if (tab === 'upgrades') return shopUpgradeList()[0]?.id ?? null;
     if (tab === 'boosts') return BOOST_CATALOG[0]?.id ?? null;
     const list = cosmeticsBySlot(tab);
     const equippedId = this.state.equipped[tab] ?? defaultIdForSlot(tab);
@@ -90,7 +90,7 @@ export class ShipwrightShop {
   }
 
   private listIds(): string[] {
-    if (this.tab === 'upgrades') return META_UPGRADES.map((u) => u.id);
+    if (this.tab === 'upgrades') return shopUpgradeList().map((u) => u.id);
     if (this.tab === 'boosts') return BOOST_CATALOG.map((b) => b.id);
     return cosmeticsBySlot(this.tab).map((i) => i.id);
   }
@@ -121,7 +121,7 @@ export class ShipwrightShop {
               <h2 class="shop-title">Shipwright</h2>
               <p class="shop-tag">${shopTag}</p>
             </div>
-            <div class="shop-coins" title="Coins"><span class="coin-mark" aria-hidden="true"></span><strong id="shop-coin-count">${this.state.coins}</strong> coins</div>
+            <div class="shop-coins" title="Coins"><span class="coin-mark" aria-hidden="true"></span><strong id="shop-coin-count">${formatCoinsShort(this.state.coins)}</strong> coins</div>
           </div>
           <div class="shop-body">
             <div class="shop-preview-wrap${this.tab === 'upgrades' || this.tab === 'boosts' ? ' shop-preview-dim' : ''}">
@@ -199,14 +199,14 @@ export class ShipwrightShop {
 
   private renderList(): string {
     if (this.tab === 'upgrades') {
-      return META_UPGRADES.map((u) => {
+      return shopUpgradeList().map((u) => {
         const lv = this.state.upgrades[u.id] ?? 0;
         const maxed = lv >= u.maxLevel;
         const cost = maxed ? 0 : u.costForLevel(lv + 1);
-        const badge = maxed ? `Lv ${lv}/${u.maxLevel}` : `Lv ${lv}/${u.maxLevel} · ${cost} coins`;
+        const badge = maxed ? `Lv ${lv}/${u.maxLevel}` : `Lv ${lv}/${u.maxLevel} · ${formatCoinsShort(cost)}`;
         const sel = this.selectedId === u.id ? ' selected' : '';
         return `<button type="button" class="shop-row${sel}" data-id="${u.id}" role="option" aria-selected="${this.selectedId === u.id}">
-          <span class="shop-swatch" style="background:${P.mustard}"></span>
+          ${upgradeSwatch(u.id)}
           <span class="shop-row-text"><strong>${escapeHtml(u.name)}</strong><em>${escapeHtml(u.blurb)}</em></span>
           <span class="shop-row-badge">${badge}</span>
         </button>`;
@@ -245,7 +245,7 @@ export class ShipwrightShop {
         ${next ? `<div class="shop-item-blurb">Next: ${escapeHtml(next)}</div>` : '<div class="shop-item-blurb">Max level.</div>'}
         <div class="shop-actions">
           <button type="button" class="primary-btn" id="shop-buy" ${maxed || this.state.coins < cost ? 'disabled' : ''}>
-            ${maxed ? 'Maxed' : `Buy level ${lv + 1} — ${cost} coins`}
+            ${maxed ? 'Maxed' : `Buy level ${lv + 1} — ${formatCoinsShort(cost)} coins`}
           </button>
         </div>`;
     }
@@ -574,6 +574,23 @@ function swatchStyle(item: CosmeticItem): string {
     item.figureheadTint ||
     (item.figurehead && item.figurehead !== 'none' ? P.mustard : P.paper);
   return `background:${c}`;
+}
+
+/** Hand-inked torpedo with brass fins and a dashed lock arc, for the Heat-Seeking Torpedoes row. */
+const HOMING_ICON_SVG = `<svg class="shop-swatch-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+  <path d="M2.5 21c4.5.2 8.5-1.8 11-5" fill="none" stroke="${P.bronze}" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2.4 2"/>
+  <g transform="rotate(-38 13 11)">
+    <path d="M6.5 8.2 3.2 5.2 4 9.4Z" fill="${P.mustard}" stroke="${P.ink}" stroke-width="1" stroke-linejoin="round"/>
+    <path d="M6.5 13.8 3.2 16.8 4 12.6Z" fill="${P.mustard}" stroke="${P.ink}" stroke-width="1" stroke-linejoin="round"/>
+    <path d="M4.5 8h12.5c3 0 5.2 1.3 6.3 3-1.1 1.7-3.3 3-6.3 3H4.5Z" fill="${P.ironDark}" stroke="${P.ink}" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M19.2 8.5c1.8.4 3.1 1.3 4.1 2.5-1 1.2-2.3 2.1-4.1 2.5Z" fill="${P.rust}" stroke="${P.ink}" stroke-width="1" stroke-linejoin="round"/>
+    <path d="M5 11h12" stroke="${P.mustardLight}" stroke-width="1" stroke-linecap="round" opacity="0.85"/>
+  </g>
+</svg>`;
+
+function upgradeSwatch(id: MetaUpgradeId): string {
+  if (id === 'homing_torpedoes') return `<span class="shop-swatch shop-swatch-drawn">${HOMING_ICON_SVG}</span>`;
+  return `<span class="shop-swatch" style="background:${P.mustard}"></span>`;
 }
 
 function escapeHtml(s: string): string {

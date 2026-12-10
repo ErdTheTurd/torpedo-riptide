@@ -1,5 +1,8 @@
 /** Permanent shop upgrades + one-run boosts (coin economy). */
 
+/** Shop Heat-Seeking Torpedoes: 8 levels, 1M coins doubling each level (1M … 128M). */
+export const HOMING_SHOP_MAX_LEVEL = 8;
+
 export type MetaUpgradeId =
   | 'start_hull'
   | 'faster_reload'
@@ -8,7 +11,8 @@ export type MetaUpgradeId =
   | 'loot_magnet'
   | 'coin_bonus'
   | 'head_start'
-  | 'spawn_shield';
+  | 'spawn_shield'
+  | 'homing_torpedoes';
 
 export type BoostId = 'double_coins' | 'extra_life' | 'powder_start' | 'spare_torps';
 
@@ -114,7 +118,29 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
     nextEffect: (cur) => `+${((cur + 1) * 0.9).toFixed(1)}s spawn shield`,
     currentEffect: (lv) => (lv > 0 ? `+${(lv * 0.9).toFixed(1)}s spawn shield` : null),
   },
+  {
+    id: 'homing_torpedoes',
+    name: 'Heat-Seeking Torpedoes',
+    blurb: 'Your torpedoes lock onto nearby ships and curve toward them.',
+    maxLevel: HOMING_SHOP_MAX_LEVEL,
+    costForLevel: (lv) => 1_000_000 * 2 ** (lv - 1),
+    nextEffect: (cur) => homingCurveText(cur + 1),
+    currentEffect: (lv) => (lv > 0 ? homingCurveText(lv) : null),
+  },
 ];
+
+/**
+ * Order the Shipwright shows Upgrades in. Display only: META_UPGRADES order is the online
+ * loadout wire order, so it must not change. Heat-Seeking Torpedoes goes first so it is visible without scrolling.
+ */
+export const SHOP_UPGRADE_ORDER: MetaUpgradeId[] = [
+  'homing_torpedoes',
+  ...META_UPGRADES.map((u) => u.id).filter((id) => id !== 'homing_torpedoes'),
+];
+
+export function shopUpgradeList(): MetaUpgradeDef[] {
+  return SHOP_UPGRADE_ORDER.map((id) => META_UPGRADES.find((u) => u.id === id)!);
+}
 
 export const BOOST_CATALOG: BoostDef[] = [
   {
@@ -147,6 +173,44 @@ export const BOOST_CATALOG: BoostDef[] = [
   },
 ];
 
+/**
+ * Turn rate (rad/s) of a shop heat seeker at each level. Level 0 = straight.
+ * Level 8 matches /god-mode (GOD.homingTurn = 6.5), which always uses full strength.
+ */
+const HOMING_SHOP_TURN = [0, 1.2, 1.7, 2.3, 3.0, 3.8, 4.6, 5.5, 6.5] as const;
+/** Lock range for shop heat seekers, growing a little each level. */
+const HOMING_SHOP_RANGE = [0, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500] as const;
+
+export function clampHomingLevel(level: number | undefined): number {
+  const n = Math.floor(Number(level ?? 0));
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(HOMING_SHOP_MAX_LEVEL, n));
+}
+
+export function homingTurnForLevel(level: number): number {
+  return HOMING_SHOP_TURN[clampHomingLevel(level)]!;
+}
+
+export function homingRangeForLevel(level: number): number {
+  return HOMING_SHOP_RANGE[clampHomingLevel(level)]!;
+}
+
+function homingCurveText(level: number): string {
+  const t = homingTurnForLevel(level);
+  const feel = level <= 2 ? 'gentle curve' : level <= 5 ? 'medium curve' : level <= 7 ? 'sharp curve' : 'tightest curve';
+  return feel + ', turns ' + t.toFixed(1) + ' rad/s';
+}
+
+/** Compact coin text: 950 -> "950", 15_000 -> "15K", 1_000_000 -> "1M", 128_000_000 -> "128M". */
+export function formatCoinsShort(n: number): string {
+  const v = Math.max(0, Math.floor(n));
+  const trim = (x: number) => (Math.round(x * 10) / 10).toString();
+  if (v >= 1_000_000_000) return trim(v / 1_000_000_000) + 'B';
+  if (v >= 1_000_000) return trim(v / 1_000_000) + 'M';
+  if (v >= 10_000) return trim(v / 1_000) + 'K';
+  return v.toLocaleString('en-US');
+}
+
 const upgradeById = new Map(META_UPGRADES.map((u) => [u.id, u]));
 const boostById = new Map(BOOST_CATALOG.map((b) => [b.id, b]));
 
@@ -168,6 +232,7 @@ export function emptyUpgradeLevels(): Record<MetaUpgradeId, number> {
     coin_bonus: 0,
     head_start: 0,
     spawn_shield: 0,
+    homing_torpedoes: 0,
   };
 }
 
@@ -202,6 +267,8 @@ export interface RunMetaMods {
   spareTorps: boolean;
   botSkillBoost: number;
   botScoreBoost: number;
+  /** Shop Heat-Seeking Torpedoes level (0 = straight torpedoes). */
+  homingLevel: number;
 }
 
 export function resolveRunMeta(
@@ -234,5 +301,6 @@ export function resolveRunMeta(
     spareTorps: armed.includes('spare_torps'),
     botSkillBoost: Math.min(0.22, total * 0.012),
     botScoreBoost: Math.min(160, total * 8),
+    homingLevel: clampHomingLevel(levels.homing_torpedoes),
   };
 }

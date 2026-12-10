@@ -157,6 +157,8 @@ export interface ShipState {
   shopLootMagnet?: number;
   /** Per-ship extra lives remaining (online humans). */
   extraLives?: number;
+  /** Shop Heat-Seeking Torpedoes level (0/undefined = straight). Humans only. */
+  shopHomingLevel?: number;
 }
 
 export interface Cannonball {
@@ -187,9 +189,13 @@ export interface Torpedo {
   life: number;
   maxLife: number;
   wakePhase: number;
-  /** God-mode heat seeker: steers onto the nearest living enemy ship. */
+  /** Heat seeker (god mode or shop Heat-Seeking Torpedoes): steers onto the nearest living enemy ship. */
   homing?: boolean;
   /** Ship id this missile is locked on (null/undefined = searching). */
+  /** Max turn rate in rad/s (absent = god-mode strength). */
+  homingTurn?: number;
+  /** Lock range in world units (absent = god-mode range). */
+  homingRange?: number;
   targetId?: number | null;
 }
 

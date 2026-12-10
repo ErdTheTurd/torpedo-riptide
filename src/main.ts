@@ -495,7 +495,8 @@ function frame(now: number): void {
     onlineFrame(now, true);
   } else if (playing && world) {
     if (icbm.isOpen() && world.gameOver) icbm.close();
-    if (!paused && !icbm.isOpen()) {
+    // The ICBM chart is a live overlay: the offline sim keeps running underneath it.
+    if (!paused) {
       accum += rawDt;
       let steps = 0;
       if (godMode) applyLocalGodMode();
@@ -526,6 +527,9 @@ function frame(now: number): void {
     }
     renderer.render(ambience, rawDt, false);
   }
+
+  // Live ICBM chart: redraw the mini-map and refresh the ship list every frame from the latest world.
+  if (icbm.isOpen()) icbm.update();
 
   requestAnimationFrame(frame);
 }

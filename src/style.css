@@ -1703,6 +1703,8 @@ body {
 
 .shop-row {
   display: grid;
+  /* Never squash rows below their text: on narrow screens the list is short and flex would shrink them. */
+  flex-shrink: 0;
   grid-template-columns: 22px 1fr auto;
   gap: 8px;
   align-items: center;
@@ -1746,6 +1748,20 @@ body {
   height: 16px;
   border: 1.5px solid var(--ink);
   border-radius: 2px;
+}
+.shop-row .shop-swatch.shop-swatch-drawn {
+  width: 22px;
+  height: 22px;
+  background: var(--paper-warm, #f0e6d0);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+}
+.shop-swatch-icon {
+  width: 20px;
+  height: 20px;
+  display: block;
 }
 
 .shop-row-text {
