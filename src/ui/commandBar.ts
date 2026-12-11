@@ -1,15 +1,33 @@
 /**
  * Local slash-command bar. Nothing typed here is sent to other players or kept in a log:
- * it only runs local commands like /god-mode and /give coins.
+ * it only runs local commands like /god-mode, /ghost, /speed, /size and /give coins.
  */
+import { CMD_SIZE_MAX, CMD_SIZE_MIN, CMD_SPEED_MAX, CMD_SPEED_MIN, clampCmdSize, clampCmdSpeed } from '../game/constants';
 export type CommandResult = {
   ok: boolean;
   message: string;
-  /** Ask the bar to stay open and switch to the "Deposit coins" amount prompt, or to show /help. */
-  prompt?: 'deposit' | 'help';
+  /** Ask the bar to stay open and switch to a parchment prompt (Deposit coins, Speed or Size multiplier), or to show /help. */
+  prompt?: 'deposit' | 'speed' | 'size' | 'help';
 };
 
-type BarMode = 'command' | 'deposit';
+type BarMode = 'command' | 'deposit' | 'speed' | 'size';
+
+/** Label, hint, button text and input mode for each prompt the bar can switch to. */
+const PROMPTS: Record<Exclude<BarMode, 'command'>, { label: string; hint: string; aria: string; go: string }> = {
+  deposit: { label: 'Deposit coins', hint: 'Amount (e.g. 1000000 or 10m)', aria: 'Amount of coins to deposit', go: 'Deposit' },
+  speed: {
+    label: 'Speed multiplier',
+    hint: `Multiplier (${CMD_SPEED_MIN} to ${CMD_SPEED_MAX}, default 1)`,
+    aria: 'Speed multiplier',
+    go: 'Set',
+  },
+  size: {
+    label: 'Size multiplier',
+    hint: `Multiplier (${CMD_SIZE_MIN} to ${CMD_SIZE_MAX}, default 1)`,
+    aria: 'Size multiplier',
+    go: 'Set',
+  },
+};
 
 export class CommandBar {
   readonly el: HTMLFormElement;
@@ -22,6 +40,8 @@ export class CommandBar {
   onCommand: ((cmd: string, args: string[]) => CommandResult) | null = null;
   /** Called when the Deposit prompt is submitted. Return ok=false to keep the prompt open with an error. */
   onDeposit: ((amountText: string) => CommandResult) | null = null;
+  /** Called when the Speed or Size multiplier prompt is submitted. Return ok=false to keep the prompt open with an error. */
+  onMultiplier: ((kind: 'speed' | 'size', text: string) => CommandResult) | null = null;
   onOpenChange: ((open: boolean) => void) | null = null;
   onNotice: ((msg: string) => void) | null = null;
   /** Called when /help (or /?) is run and the bar has closed. */
@@ -80,6 +100,11 @@ export class CommandBar {
     return this.openState && this.mode === 'deposit';
   }
 
+  /** True while any parchment prompt (Deposit, Speed, Size) is showing instead of the plain command box. */
+  isPrompt(): boolean {
+    return this.openState && this.mode !== 'command';
+  }
+
   open(prefill = '/'): void {
     if (this.openState) return;
     this.openState = true;
@@ -108,13 +133,14 @@ export class CommandBar {
 
   private setMode(mode: BarMode): void {
     this.mode = mode;
-    const deposit = mode === 'deposit';
-    this.el.classList.toggle('deposit-mode', deposit);
-    this.label.textContent = deposit ? 'Deposit coins' : 'Command';
-    this.input.placeholder = deposit ? 'Amount (e.g. 1000000 or 10m)' : '';
-    this.input.setAttribute('aria-label', deposit ? 'Amount of coins to deposit' : 'Command');
-    this.input.inputMode = deposit ? 'decimal' : 'text';
-    this.go.textContent = deposit ? 'Deposit' : 'Run';
+    const p = mode === 'command' ? null : PROMPTS[mode];
+    // The prompts share the Deposit layout; the plain command box always goes back to an empty placeholder.
+    this.el.classList.toggle('deposit-mode', !!p);
+    this.label.textContent = p ? p.label : 'Command';
+    this.input.placeholder = p ? p.hint : '';
+    this.input.setAttribute('aria-label', p ? p.aria : 'Command');
+    this.input.inputMode = p ? 'decimal' : 'text';
+    this.go.textContent = p ? p.go : 'Run';
     this.setError('');
   }
 
@@ -123,17 +149,22 @@ export class CommandBar {
     this.error.classList.toggle('hidden', !msg);
   }
 
-  private enterDepositPrompt(): void {
-    this.setMode('deposit');
+  private enterPrompt(mode: Exclude<BarMode, 'command'>): void {
+    this.setMode(mode);
     this.input.value = '';
     window.setTimeout(() => {
-      if (this.isDepositPrompt()) this.input.focus({ preventScroll: true });
+      if (this.isPrompt()) this.input.focus({ preventScroll: true });
     }, 0);
   }
 
   private run(raw: string): void {
-    if (this.mode === 'deposit') {
-      const res = this.onDeposit?.(raw) ?? { ok: false, message: 'Unknown command' };
+    if (this.mode !== 'command') {
+      const mode = this.mode;
+      const res =
+        (mode === 'deposit' ? this.onDeposit?.(raw) : this.onMultiplier?.(mode, raw)) ?? {
+          ok: false,
+          message: 'Unknown command',
+        };
       if (!res.ok) {
         this.setError(res.message);
         this.input.select();
@@ -150,8 +181,8 @@ export class CommandBar {
     }
     const [cmd = '', ...args] = text.toLowerCase().split(/\s+/);
     const res = this.onCommand?.(cmd, args) ?? { ok: false, message: 'Unknown command' };
-    if (res.prompt === 'deposit') {
-      this.enterDepositPrompt();
+    if (res.prompt === 'deposit' || res.prompt === 'speed' || res.prompt === 'size') {
+      this.enterPrompt(res.prompt);
       return;
     }
     if (res.prompt === 'help') {
@@ -181,6 +212,40 @@ export function parseFriendlyArgs(args: string[], current: boolean): boolean | n
 /** Parses /autodrive [on|off]. Same rules as /god-mode. */
 export function parseAutoDriveArgs(args: string[], current: boolean): boolean | null {
   return parseGodModeArgs(args, current);
+}
+
+/** Parses /ghost [on|off]. Same rules as /god-mode. */
+export function parseGhostArgs(args: string[], current: boolean): boolean | null {
+  return parseGodModeArgs(args, current);
+}
+
+export type MultiplierParse = { kind: 'prompt' } | { kind: 'value'; value: number } | { kind: 'invalid' };
+
+/**
+ * Parses the argument of /speed or /size: nothing opens the prompt; a number ("2.5", "2.5x", ".5") sets it
+ * (clamped to the command's range and snapped to 0.05); "reset" / "default" / "normal" / "off" return to 1x.
+ */
+export function parseMultiplier(args: string[], kind: 'speed' | 'size'): MultiplierParse {
+  const raw = args.join(' ').trim().toLowerCase();
+  if (!raw) return { kind: 'prompt' };
+  return parseMultiplierText(raw, kind);
+}
+
+/** The text typed into the Speed or Size prompt. An empty line takes the default, 1x, as the hint says. */
+export function parseMultiplierText(text: string, kind: 'speed' | 'size'): MultiplierParse {
+  const raw = text.trim().toLowerCase();
+  if (!raw) return { kind: 'value', value: 1 };
+  if (raw === 'reset' || raw === 'default' || raw === 'normal' || raw === 'off') return { kind: 'value', value: 1 };
+  const m = /^(\d+(?:\.\d+)?|\.\d+)\s*x?$/.exec(raw);
+  if (!m) return { kind: 'invalid' };
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return { kind: 'invalid' };
+  return { kind: 'value', value: kind === 'speed' ? clampCmdSpeed(n) : clampCmdSize(n) };
+}
+
+/** "2.5x" / "2x" / "1x" for toasts and chips. */
+export function formatMultiplier(v: number): string {
+  return String(Number(v.toFixed(2))) + 'x';
 }
 
 /** Largest coin balance/deposit we allow, so nothing ever turns into Infinity. */

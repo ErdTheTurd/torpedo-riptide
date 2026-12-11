@@ -1,4 +1,4 @@
-import { BASE_SHIP, TIER_THRESHOLDS } from './constants';
+import { BASE_SHIP, clampCmdSize, clampCmdSpeed, TIER_THRESHOLDS } from './constants';
 import type { ShipPath, ShipState, UpgradeKind } from './types';
 
 export interface DerivedShipStats {
@@ -139,7 +139,7 @@ export function computeStats(ship: ShipState): DerivedShipStats {
   const abilityCooldown = Math.max(5.5, abilityBaseCd * Math.pow(0.87, u.ability));
 
   if (ship.godMode) {
-    return {
+    return withCommandMods(ship, {
       maxHull,
       radius,
       maxSpeed: maxSpeed * GOD.speed,
@@ -157,10 +157,10 @@ export function computeStats(ship: ShipState): DerivedShipStats {
       ramDamageMult: ramDamageMult * 4,
       ramSelfMult: 0,
       abilityCooldown: Math.min(abilityCooldown, 3),
-    };
+    });
   }
 
-  return {
+  return withCommandMods(ship, {
     maxHull,
     radius,
     maxSpeed,
@@ -178,6 +178,33 @@ export function computeStats(ship: ShipState): DerivedShipStats {
     ramDamageMult,
     ramSelfMult,
     abilityCooldown,
+  });
+}
+
+/** Top-speed multiplier /god-mode already bakes in, so /speed can be capped on the combined total. */
+const GOD_SPEED_TOTAL = GOD.speed;
+
+/** Combined speed beyond this multiple of a stock ship is softened so the helm stays playable. */
+const SPEED_SOFT_CAP = 5;
+
+/**
+ * /speed and /size: scale top speed, acceleration and (gently) turning, and the hull radius.
+ * With /god-mode the combined multiplier is soft-capped, so 5x never turns into an unplayable 7.7x.
+ */
+function withCommandMods(ship: ShipState, st: DerivedShipStats): DerivedShipStats {
+  const sizeM = ship.cmdSize === undefined ? 1 : clampCmdSize(ship.cmdSize);
+  const speedM = ship.cmdSpeed === undefined ? 1 : clampCmdSpeed(ship.cmdSpeed);
+  if (sizeM === 1 && speedM === 1) return st;
+  const g = ship.godMode ? GOD_SPEED_TOTAL : 1;
+  const raw = speedM * g;
+  const total = raw <= SPEED_SOFT_CAP ? raw : SPEED_SOFT_CAP + (raw - SPEED_SOFT_CAP) * 0.3;
+  const f = total / g;
+  return {
+    ...st,
+    radius: st.radius * sizeM,
+    maxSpeed: st.maxSpeed * f,
+    accel: st.accel * f,
+    turnRate: st.turnRate * Math.pow(Math.max(1, f), 0.4),
   };
 }
 

@@ -25,7 +25,7 @@ npm run build
 - **Space / F** — torpedo
 - Optional mouse steer (ship heads toward cursor)
 - Touch: virtual stick + PORT / STARBOARD / TORPEDO
-- **/** (or the **/** button on touch): local command bar. `/god-mode` toggles God mode (also `/god-mode on` / `off`). Commands stay on your device; there is no chat. While God mode is on, the **Auto Drive** button (or `/autodrive`, `/autodrive on`, `/autodrive off`) lets the ship hunt and sink enemies on its own, around islands, until you switch it off. It honors `/friendly`.
+- **/** (or the **/** button on touch): local command bar. `/god-mode` toggles God mode (also `/god-mode on` / `off`). Commands stay on your device; there is no chat. While God mode is on, the **Auto Drive** button (or `/autodrive`, `/autodrive on`, `/autodrive off`) lets the ship hunt and sink enemies on its own, around islands, until you switch it off. It honors `/friendly`. `/ghost [on|off]` makes your hull a phantom: it sails straight through islands and other ships, and bots and heat seekers cannot see it. `/speed [multiplier]` (0.5 to 5) and `/size [multiplier]` (0.4 to 3) work like `/give coins`: bare, they open a parchment prompt; with a number they apply at once; `reset` returns to 1x. `/help` lists every command. In the God-mode ICBM chart, the chart stays open after a launch until you close it, and a locked ship shows a rust ICBM reticle (and an `ICBM LOCK` tag) to everyone, online included.
 
 ## License
 

@@ -62,6 +62,8 @@ export class IcbmChart {
   private scrollToLock = false;
 
   onLaunch: ((targetId: number, name: string) => void) | null = null;
+  /** The lock changed (a ship id, or null when released, launched, sunk, or the chart closed). */
+  onLockChange: ((targetId: number | null) => void) | null = null;
   /** True while /friendly is on, which makes teammates immune to the strike. */
   isFriendly: () => boolean = () => false;
   onProtected: ((name: string) => void) | null = null;
@@ -76,7 +78,7 @@ export class IcbmChart {
       <div class="icbm-sheet chart-panel" tabindex="-1">
         <div class="icbm-head">
           <div class="icbm-title">ICBM</div>
-          <div class="icbm-sub">Pick a ship on the chart or in the list to lock on, then launch.</div>
+          <div class="icbm-sub">Pick a ship on the chart or in the list to lock on, then launch. The chart stays open until you close it.</div>
           <button type="button" class="icbm-close" aria-label="Close ICBM chart">Close</button>
         </div>
         <div class="icbm-body">
@@ -185,6 +187,7 @@ export class IcbmChart {
   close(): void {
     if (!this.openState) return;
     this.openState = false;
+    this.setLockedId(null);
     this.el.classList.add('hidden');
     this.tipEl.classList.add('hidden');
     this.hoverId = null;
@@ -200,12 +203,19 @@ export class IcbmChart {
       this.onProtected?.(t.name);
       return;
     }
-    this.lockedId = id;
+    this.setLockedId(id);
     this.scrollToLock = fromMap;
     this.syncLock();
   }
 
-  /** Fire at the locked ship, close the chart, and clear the lock. */
+  /** Single place the lock changes, so the live reticle (and the online lock) always follows it. */
+  private setLockedId(id: number | null): void {
+    if (this.lockedId === id) return;
+    this.lockedId = id;
+    this.onLockChange?.(id);
+  }
+
+  /** Fire at the locked ship and clear the lock. The chart stays open until the player closes it. */
   private launch(): void {
     const t = this.lockedId == null ? undefined : this.targets.find((x) => x.id === this.lockedId);
     if (!t) return;
@@ -213,14 +223,14 @@ export class IcbmChart {
       this.onProtected?.(t.name);
       return;
     }
-    this.lockedId = null;
-    this.close();
+    this.setLockedId(null);
+    this.syncLock();
     this.onLaunch?.(t.id, t.name);
   }
 
   /** Mark the locked row, and keep the footer text and Launch button in step with the lock. */
   private syncLock(): void {
-    if (this.lockedId != null && !this.targets.some((x) => x.id === this.lockedId)) this.lockedId = null;
+    if (this.lockedId != null && !this.targets.some((x) => x.id === this.lockedId)) this.setLockedId(null);
     for (const [id, row] of this.rows) row.el.classList.toggle('locked', id === this.lockedId);
     if (this.scrollToLock && this.lockedId != null) {
       this.rows.get(this.lockedId)?.el.scrollIntoView({ block: 'nearest' });
@@ -263,7 +273,7 @@ export class IcbmChart {
     this.rows.clear();
     this.order = [];
     this.emptyEl = null;
-    this.lockedId = null;
+    this.setLockedId(null);
     this.lockLabel = '';
     this.listEl.replaceChildren();
     this.lastOrderCheck = 0;

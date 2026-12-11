@@ -63,6 +63,7 @@ export class Hud {
   private onlineChip: HTMLElement;
   private godChip: HTMLElement;
   private friendlyChip: HTMLElement;
+  private ghostChip: HTMLElement;
   private cmdBtn: HTMLButtonElement;
   private icbmBtn: HTMLButtonElement;
   private autoBtn: HTMLButtonElement;
@@ -165,7 +166,11 @@ export class Hud {
     this.friendlyChip.className = 'friendly-chip hidden';
     this.friendlyChip.textContent = 'Friendly';
     this.friendlyChip.title = 'You cannot hurt your teammates (/friendly)';
-    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.autoBtn, this.godChip, this.friendlyChip, this.onlineChip, this.fpsText);
+    this.ghostChip = document.createElement('div');
+    this.ghostChip.className = 'ghost-chip hidden';
+    this.ghostChip.textContent = 'Ghost';
+    this.ghostChip.title = 'You sail through islands and ships (/ghost)';
+    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.autoBtn, this.godChip, this.friendlyChip, this.ghostChip, this.onlineChip, this.fpsText);
 
     this.feedEl = document.createElement('div');
     this.feedEl.className = 'sink-feed';
@@ -250,6 +255,10 @@ export class Hud {
 
   setFriendlyBadge(on: boolean): void {
     this.friendlyChip.classList.toggle('hidden', !on);
+  }
+
+  setGhostBadge(on: boolean): void {
+    this.ghostChip.classList.toggle('hidden', !on);
   }
 
   setIcbmHandler(fn: () => void): void {
@@ -469,6 +478,13 @@ export class Hud {
       if (player.slowTimer > 0) chips.push('<span class="buff-chip dark">SLOWED</span>');
       if (player.isBounty) chips.push('<span class="buff-chip gold">★ BOUNTY</span>');
       if (player.godMode) chips.push('<span class="buff-chip gold">GOD MODE</span>');
+      if (player.ghost) chips.push('<span class="buff-chip teal">GHOST</span>');
+      if (player.cmdSpeed !== undefined && player.cmdSpeed !== 1) {
+        chips.push(`<span class="buff-chip dark">SPEED ${Number(player.cmdSpeed.toFixed(2))}x</span>`);
+      }
+      if (player.cmdSize !== undefined && player.cmdSize !== 1) {
+        chips.push(`<span class="buff-chip dark">SIZE ${Number(player.cmdSize.toFixed(2))}x</span>`);
+      }
       this.put(this.buffRow, 'html', chips.join(''));
 
       // Sync touch weapon buttons
