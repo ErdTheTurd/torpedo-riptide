@@ -1,4 +1,5 @@
 import { resolveCosmetics } from '../game/cosmetics';
+import { drawEscort, drawFrozenRing, drawStormOverlay, drawTeleportRing, drawWhirlpool } from './commandFx';
 import { WORLD_SIZE } from '../game/constants';
 import { wrapDelta } from '../game/math';
 import type { Particle, ShipState, WorldState } from '../game/types';
@@ -48,6 +49,8 @@ export class Renderer {
   quality: QualityController = new QualityController();
   wakes: WakeTrail[] = [];
   pops: FloatingPop[] = [];
+  /** /tp foam rings: world position, age 0..1, arrival or departure. */
+  private tpRings: Array<{ x: number; y: number; t: number; arrive: boolean }> = [];
   private nukeFx = new NukeFx();
   reducedMotion = false;
   dpr = 1;
@@ -192,7 +195,10 @@ export class Renderer {
             scale: 1.35,
           });
         }
-      } else if (ev.type === 'nuke_launch') {
+      } else if (ev.type === 'teleport') {
+      this.tpRings.push({ x: ev.x, y: ev.y, t: 0, arrive: !!ev.heavy || ev.value === 1 });
+      if (this.tpRings.length > 8) this.tpRings.shift();
+    } else if (ev.type === 'nuke_launch') {
         if (ev.shipId != null) this.nukeFx.launch(ev.x, ev.y, ev.shipId, ev.attackerId ?? -1);
       } else if (ev.type === 'nuke_blast') {
         this.nukeFx.blast(ev.x, ev.y);
@@ -358,6 +364,10 @@ export class Renderer {
 
     // 3. Whirlpool map event under ships
     drawMapEventUnder(ctx, world.activeEvent, world.time, this.reducedMotion);
+    for (const wp of simWorld.whirlpools ?? []) {
+      if (!this.inView(wp.x, wp.y, wp.radius + 20)) continue;
+      drawWhirlpool(ctx, { ...wp, x: this.unwrapX(wp.x), y: this.unwrapY(wp.y) }, world.time, this.reducedMotion);
+    }
 
     // 4. Hand-illustrated Islands + animated surf rings
     for (const isl of world.islands) {
@@ -509,7 +519,15 @@ export class Renderer {
     const ships = world.ships.filter((s) => s.alive || s.sinking > 0).sort((a, b) => a.y - b.y);
     const labelLift = resolveShipLabelLifts(ships);
     const localShip = world.online ? world.ships.find((s) => s.id === world.playerId) : undefined;
+    const escorts = simWorld.escorts ?? [];
+    for (const e of escorts) {
+      if (!this.inView(e.x, e.y, 80)) continue;
+      const owner = simWorld.ships.find((s) => s.id === e.ownerId);
+      if (!owner) continue;
+      drawEscort(ctx, { ...e, x: this.unwrapX(e.x), y: this.unwrapY(e.y) }, owner, world.time, world.wind.angle, this.reducedMotion, isHigh);
+    }
     for (const ship of ships) {
+      if ((ship.freezeTimer ?? 0) > 0 && ship.sinking === 0) drawFrozenRing(ctx, ship, world.time, this.reducedMotion);
       drawShip(
         ctx,
         ship,
@@ -543,6 +561,13 @@ export class Renderer {
       drawParticle(ctx, p, isHigh, this.reducedMotion);
       drawnParticles++;
     }
+
+    // 10a. /tp foam rings
+    for (const ring of this.tpRings) {
+      ring.t = Math.min(1, ring.t + dt / 0.75);
+      if (this.inView(ring.x, ring.y, 120)) drawTeleportRing(ctx, this.unwrapX(ring.x), this.unwrapY(ring.y), ring.t, ring.arrive);
+    }
+    this.tpRings = this.tpRings.filter((r) => r.t < 1);
 
     // 10b. ICBM reticles, warheads and blasts
     if (this.nukeFx.active) {
@@ -584,6 +609,11 @@ export class Renderer {
     drawGulls(ctx, world.time, this.cam.x, this.cam.y, this.reducedMotion, isHigh);
 
     ctx.restore();
+
+    // 13b. /weather storm: rain and the odd lightning wash
+    if (simWorld.weather === 'storm') {
+      drawStormOverlay(ctx, this.w, this.h, world.time, world.wind.angle, this.reducedMotion, isHigh);
+    }
 
     // 14. Screen-space aged paper grain & chart vignette
     drawPaperGrainOverlay(ctx, this.w, this.h, isHigh);

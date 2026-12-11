@@ -175,6 +175,39 @@ export interface ShipState {
   shopHomingLevel?: number;
   /** Shop Island-Dodging Torpedoes owned: this ship's torpedoes steer around islands. */
   shopIslandDodge?: boolean;
+  /** /freeze: seconds left frozen in place (no throttle, turning or firing). */
+  freezeTimer?: number;
+  /** /magnet: pull nearby loot into the hull. */
+  cmdMagnet?: boolean;
+  /** /fleet: three mini escort ships sail in formation and fire with this ship. */
+  fleetOn?: boolean;
+  /** /cannon: cannonballs per broadside (1..20); undefined = ship default. */
+  cannonOverride?: number;
+}
+
+export type WeatherKind = 'calm' | 'storm' | 'whirlpool';
+
+/** /weather whirlpool: a swirling vortex that slings ships and curves shots. */
+export interface Whirlpool {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  /** +1 clockwise on screen, -1 the other way. */
+  spin: number;
+}
+
+/** /fleet escort: a mini ally ship holding a wing slot beside its owner. */
+export interface Escort {
+  id: number;
+  ownerId: number;
+  slot: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  bob: number;
 }
 
 export interface Cannonball {
@@ -340,7 +373,8 @@ export interface SimEvent {
     | 'event_start'
     | 'bounty'
     | 'nuke_launch'
-    | 'nuke_blast';
+    | 'nuke_blast'
+    | 'teleport';
   x: number;
   y: number;
   shipId?: number;
@@ -402,6 +436,11 @@ export interface WorldState {
   events: SimEvent[];
   /** God-mode ICBMs in flight (host / offline sim only). */
   nukes?: Nuke[];
+  /** /weather state (absent = calm). */
+  weather?: WeatherKind;
+  whirlpools?: Whirlpool[];
+  /** /fleet escort ships. */
+  escorts?: Escort[];
   pendingUpgradeFor: number | null;
   pendingUpgrades: UpgradeKind[];
   pendingUpgradeOwed: number;

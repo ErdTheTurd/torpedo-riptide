@@ -49,6 +49,36 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Deposit coins into your Shipwright balance.',
   },
   {
+    label: '/tp [bounty]',
+    fill: '/tp',
+    desc: 'Open the sea chart and tap any water to teleport there, or warp near the Bounty leader.',
+  },
+  {
+    label: '/magnet [on|off]',
+    fill: '/magnet',
+    desc: 'Pull nearby gold, repair crates, powder and torpedo crates into your hull.',
+  },
+  {
+    label: '/freeze',
+    fill: '/freeze',
+    desc: 'Freeze bots and enemy ships in place for 10 seconds. Spares /friendly teammates.',
+  },
+  {
+    label: '/fleet [on|off]',
+    fill: '/fleet',
+    desc: 'Three mini escort ships sail in formation and fire when you fire. Also /clone.',
+  },
+  {
+    label: '/weather [calm|storm|whirlpool]',
+    fill: '/weather',
+    desc: 'Clear seas, a rolling storm with gusting wind, or whirlpools that sling ships and curve shots.',
+  },
+  {
+    label: '/cannon [1-20]',
+    fill: '/cannon',
+    desc: 'Cannonballs per broadside, from 1 to 20. /cannon reset for your ship default.',
+  },
+  {
     label: '/help',
     fill: '/help',
     desc: 'Show this command list.',

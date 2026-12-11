@@ -110,6 +110,8 @@ export function drawShip(
   labelLift = 0,
   /** Team id when this ship is a teammate of the local player (0 = not an ally). */
   allyTeam = 0,
+  /** /fleet escorts draw without a name plate or hull bar. */
+  noLabel = false,
 ): void {
   const stats = computeStats(ship);
   const sinkT = ship.sinking;
@@ -630,7 +632,7 @@ export function drawShip(
   }
 
   // 8. Upright Cream-with-Dark-Ink-Outline Nameplate & Hull Bar
-  if (sinkT < 0.25) {
+  if (sinkT < 0.25 && !noLabel) {
     drawShipLabel(ctx, ship, L, isPlayer, labelLift, allyTeam);
   }
 }

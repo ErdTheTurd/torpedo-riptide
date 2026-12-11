@@ -6,27 +6,19 @@ import { CMD_SIZE_MAX, CMD_SIZE_MIN, CMD_SPEED_MAX, CMD_SPEED_MIN, clampCmdSize,
 export type CommandResult = {
   ok: boolean;
   message: string;
-  /** Ask the bar to stay open and switch to a parchment prompt (Deposit coins, Speed or Size multiplier), or to show /help. */
-  prompt?: 'deposit' | 'speed' | 'size' | 'help';
+  /** Ask the bar to stay open and switch to a parchment prompt (Deposit coins, Speed, Size, Cannons or Weather), or to show /help. */
+  prompt?: 'deposit' | 'speed' | 'size' | 'help' | 'cannon' | 'weather';
 };
 
-type BarMode = 'command' | 'deposit' | 'speed' | 'size';
+type BarMode = 'command' | 'deposit' | 'speed' | 'size' | 'cannon' | 'weather';
 
-/** Label, hint, button text and input mode for each prompt the bar can switch to. */
-const PROMPTS: Record<Exclude<BarMode, 'command'>, { label: string; hint: string; aria: string; go: string }> = {
-  deposit: { label: 'Deposit coins', hint: 'Amount (e.g. 1000000 or 10m)', aria: 'Amount of coins to deposit', go: 'Deposit' },
-  speed: {
-    label: 'Speed multiplier',
-    hint: `Multiplier (${CMD_SPEED_MIN} to ${CMD_SPEED_MAX}, default 1)`,
-    aria: 'Speed multiplier',
-    go: 'Set',
-  },
-  size: {
-    label: 'Size multiplier',
-    hint: `Multiplier (${CMD_SIZE_MIN} to ${CMD_SIZE_MAX}, default 1)`,
-    aria: 'Size multiplier',
-    go: 'Set',
-  },
+/** Label, placeholder and button text for each prompt the bar can switch to. */
+const PROMPTS: Record<Exclude<BarMode, 'command'>, { label: string; hint: string; go: string; aria: string; numeric: boolean }> = {
+  deposit: { label: 'Deposit coins', hint: 'Amount (e.g. 1000000 or 10m)', go: 'Deposit', aria: 'Amount of coins to deposit', numeric: true },
+  speed: { label: 'Speed multiplier', hint: 'Multiplier (' + CMD_SPEED_MIN + ' to ' + CMD_SPEED_MAX + ', default 1)', go: 'Set', aria: 'Speed multiplier', numeric: true },
+  size: { label: 'Size multiplier', hint: 'Multiplier (' + CMD_SIZE_MIN + ' to ' + CMD_SIZE_MAX + ', default 1)', go: 'Set', aria: 'Size multiplier', numeric: true },
+  cannon: { label: 'Cannons per broadside', hint: 'Number (1 to 20, or reset)', go: 'Set', aria: 'Cannons per broadside', numeric: false },
+  weather: { label: 'Weather', hint: 'calm, storm, or whirlpool', go: 'Set', aria: 'Weather: calm, storm, or whirlpool', numeric: false },
 };
 
 export class CommandBar {
@@ -42,6 +34,8 @@ export class CommandBar {
   onDeposit: ((amountText: string) => CommandResult) | null = null;
   /** Called when the Speed or Size multiplier prompt is submitted. Return ok=false to keep the prompt open with an error. */
   onMultiplier: ((kind: 'speed' | 'size', text: string) => CommandResult) | null = null;
+  /** Called when the /cannon or /weather prompt is submitted. */
+  onPromptSubmit: ((mode: 'cannon' | 'weather', text: string) => CommandResult) | null = null;
   onOpenChange: ((open: boolean) => void) | null = null;
   onNotice: ((msg: string) => void) | null = null;
   /** Called when /help (or /?) is run and the bar has closed. */
@@ -100,7 +94,7 @@ export class CommandBar {
     return this.openState && this.mode === 'deposit';
   }
 
-  /** True while any parchment prompt (Deposit, Speed, Size) is showing instead of the plain command box. */
+  /** True while any parchment prompt (Deposit, Speed, Size, Cannons, Weather) is showing instead of the plain command box. */
   isPrompt(): boolean {
     return this.openState && this.mode !== 'command';
   }
@@ -139,7 +133,7 @@ export class CommandBar {
     this.label.textContent = p ? p.label : 'Command';
     this.input.placeholder = p ? p.hint : '';
     this.input.setAttribute('aria-label', p ? p.aria : 'Command');
-    this.input.inputMode = p ? 'decimal' : 'text';
+    this.input.inputMode = p?.numeric ? 'decimal' : 'text';
     this.go.textContent = p ? p.go : 'Run';
     this.setError('');
   }
@@ -161,10 +155,11 @@ export class CommandBar {
     if (this.mode !== 'command') {
       const mode = this.mode;
       const res =
-        (mode === 'deposit' ? this.onDeposit?.(raw) : this.onMultiplier?.(mode, raw)) ?? {
-          ok: false,
-          message: 'Unknown command',
-        };
+        (mode === 'deposit'
+          ? this.onDeposit?.(raw)
+          : mode === 'speed' || mode === 'size'
+            ? this.onMultiplier?.(mode, raw)
+            : this.onPromptSubmit?.(mode, raw.trim().toLowerCase())) ?? { ok: false, message: 'Unknown command' };
       if (!res.ok) {
         this.setError(res.message);
         this.input.select();
@@ -181,7 +176,7 @@ export class CommandBar {
     }
     const [cmd = '', ...args] = text.toLowerCase().split(/\s+/);
     const res = this.onCommand?.(cmd, args) ?? { ok: false, message: 'Unknown command' };
-    if (res.prompt === 'deposit' || res.prompt === 'speed' || res.prompt === 'size') {
+    if (res.prompt && res.prompt !== 'help') {
       this.enterPrompt(res.prompt);
       return;
     }
@@ -295,4 +290,28 @@ export function parseCoinAmount(raw: string): number | null {
   const whole = Math.floor(value + 1e-6);
   if (whole <= 0) return null;
   return Math.min(whole, MAX_COIN_AMOUNT);
+}
+
+/** Parses /magnet, /fleet [on|off]. Same rules as /god-mode. */
+export function parseToggleArgs(args: string[], current: boolean): boolean | null {
+  return parseGodModeArgs(args, current);
+}
+
+/** /cannon value: 1..20, or reset/default/0 for the ship default (0). null when not understood. */
+export function parseCannonCount(raw: string): number | null {
+  const s = raw.trim().toLowerCase();
+  if (s === 'reset' || s === 'default' || s === 'off' || s === '0') return 0;
+  if (!/^\d{1,3}$/.test(s)) return null;
+  const n = Number(s);
+  if (n < 1) return null;
+  return Math.min(20, n);
+}
+
+/** /weather value. null when not understood. */
+export function parseWeather(raw: string): 'calm' | 'storm' | 'whirlpool' | null {
+  const s = raw.trim().toLowerCase();
+  if (s === 'calm' || s === 'clear') return 'calm';
+  if (s === 'storm' || s === 'rain') return 'storm';
+  if (s === 'whirlpool' || s === 'whirlpools') return 'whirlpool';
+  return null;
 }

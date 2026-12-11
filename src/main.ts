@@ -31,10 +31,15 @@ import {
   parseGodModeArgs,
   parseMultiplier,
   parseMultiplierText,
+  parseCannonCount,
+  parseToggleArgs,
+  parseWeather,
 } from './ui/commandBar';
 import { formatCoinsShort } from './game/metaProgress';
 import { IcbmChart } from './ui/icbmChart';
 import { HelpModal } from './ui/helpModal';
+import { TpChart } from './ui/tpChart';
+import { applyShipCommand, type CommandOutcome, type ShipCommand } from './game/commands';
 import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
 
@@ -50,6 +55,7 @@ const shop = new ShipwrightShop(uiRoot);
 const commandBar = new CommandBar(uiRoot);
 const icbm = new IcbmChart(uiRoot);
 const helpModal = new HelpModal(uiRoot);
+const tpChart = new TpChart(uiRoot);
 
 let world: WorldState | null = null;
 let playing = false;
@@ -78,6 +84,76 @@ let sizeMult = 1;
 let icbmLockId: number | null = null;
 let wasLockedOnMe = false;
 const autoDrive = new AutoDrive();
+/** /magnet, /fleet and /cannon for the current run (they reset when a new run starts). */
+let magnetOn = false;
+let fleetOn = false;
+let cannonCount = 0;
+
+function resetRunCommands(): void {
+  magnetOn = false;
+  fleetOn = false;
+  cannonCount = 0;
+  tpChart.close();
+  hud.setCommandChips(false, false, 0);
+}
+
+/** Text shown on a client, where the host applies the command a moment later. */
+function describeCommand(cmd: ShipCommand): string {
+  switch (cmd.k) {
+    case 'tp':
+      return 'Teleported';
+    case 'tpBounty':
+      return 'Teleporting near the Bounty leader';
+    case 'magnet':
+      return cmd.on ? 'Magnet on' : 'Magnet off';
+    case 'freeze':
+      return 'Froze enemies for 10s';
+    case 'fleet':
+      return cmd.on ? 'Fleet on: 3 escorts' : 'Fleet dismissed';
+    case 'weather':
+      return cmd.kind === 'calm' ? 'Seas calm' : cmd.kind === 'storm' ? 'Storm rolling in' : 'Whirlpools spinning up';
+    case 'cannon':
+      return cmd.n > 0 ? cmd.n + ' cannons per broadside' : 'Cannons reset';
+  }
+}
+
+/** Runs /tp, /magnet, /freeze, /fleet, /weather or /cannon on your ship, offline or online. */
+function runShipCommand(cmd: ShipCommand): CommandOutcome {
+  if (!playing || !world) return { ok: false, message: 'Works during a match' };
+  let res: CommandOutcome;
+  if (onlineActive && online) {
+    res = online.runCommand(cmd);
+    if (res.ok && !res.message) res = { ok: true, message: describeCommand(cmd) };
+  } else {
+    res = applyShipCommand(world, world.playerId, cmd);
+  }
+  if (res.ok) {
+    if (cmd.k === 'magnet') magnetOn = cmd.on;
+    if (cmd.k === 'fleet') fleetOn = cmd.on;
+    if (cmd.k === 'cannon') cannonCount = cmd.n;
+    hud.setCommandChips(magnetOn, fleetOn, cannonCount);
+  }
+  return res;
+}
+
+tpChart.onOpenChange = (open) => {
+  input.suspended = open || commandBar.isOpen() || helpModal.isOpen();
+  input.clearHeld();
+};
+tpChart.onTeleport = (x, y) => {
+  const res = runShipCommand({ k: 'tp', x, y });
+  hud.showToast(res.message);
+};
+tpChart.onBounty = () => {
+  const res = runShipCommand({ k: 'tpBounty' });
+  hud.showToast(res.message);
+};
+
+function openTpChart(): void {
+  if (!playing || paused || !world) return;
+  icbm.close();
+  tpChart.open(() => world);
+}
 
 function resize(): void {
   renderer.resize();
@@ -331,6 +407,45 @@ commandBar.onCommand = (cmd, args) => {
     if (parsed.kind === 'invalid') return { ok: false, message: MULT_HELP[cmd] };
     return { ok: true, message: applyMultiplier(cmd, parsed.value) };
   }
+  if (cmd === 'tp' || cmd === 'teleport') {
+    if (!playing || !world) return { ok: false, message: 'Teleport works during a match' };
+    if (args[0] === 'bounty' || args[0] === 'b') return runShipCommand({ k: 'tpBounty' });
+    if (args.length) return { ok: false, message: 'Use /tp or /tp bounty' };
+    // Open after the command bar has closed so it does not undo the input pause.
+    window.setTimeout(openTpChart, 0);
+    return { ok: true, message: '' };
+  }
+  if (cmd === 'magnet') {
+    const next = parseToggleArgs(args, magnetOn);
+    if (next === null) return { ok: false, message: 'Use /magnet, /magnet on, or /magnet off' };
+    return runShipCommand({ k: 'magnet', on: next });
+  }
+  if (cmd === 'freeze') {
+    return runShipCommand({ k: 'freeze' });
+  }
+  if (cmd === 'fleet' || cmd === 'clone') {
+    const next = parseToggleArgs(args, fleetOn);
+    if (next === null) return { ok: false, message: 'Use /fleet, /fleet on, or /fleet off' };
+    return runShipCommand({ k: 'fleet', on: next });
+  }
+  if (cmd === 'weather') {
+    if (!args.length) {
+      if (!playing || !world) return { ok: false, message: 'Weather works during a match' };
+      return { ok: true, message: '', prompt: 'weather' };
+    }
+    const kind = parseWeather(args[0]!);
+    if (!kind) return { ok: false, message: 'Use /weather calm, storm, or whirlpool' };
+    return runShipCommand({ k: 'weather', kind });
+  }
+  if (cmd === 'cannon' || cmd === 'cannons') {
+    if (!args.length) {
+      if (!playing || !world) return { ok: false, message: 'Cannons work during a match' };
+      return { ok: true, message: '', prompt: 'cannon' };
+    }
+    const n = parseCannonCount(args[0]!);
+    if (n === null) return { ok: false, message: 'Use a number from 1 to 20, or reset' };
+    return runShipCommand({ k: 'cannon', n });
+  }
   const give = parseGiveCoins([cmd, ...args]);
   if (give.kind === 'prompt') return { ok: true, message: '', prompt: 'deposit' };
   if (give.kind === 'invalid') return { ok: false, message: INVALID_AMOUNT };
@@ -347,7 +462,19 @@ commandBar.onMultiplier = (kind, text) => {
   if (parsed.kind !== 'value') return { ok: false, message: MULT_HELP[kind] };
   return { ok: true, message: applyMultiplier(kind, parsed.value) };
 };
-commandBar.onNotice = (msg) => hud.showToast(msg);
+commandBar.onPromptSubmit = (mode, text) => {
+  if (mode === 'cannon') {
+    const n = parseCannonCount(text);
+    if (n === null) return { ok: false, message: 'Enter 1 to 20, or reset' };
+    return runShipCommand({ k: 'cannon', n });
+  }
+  const kind = parseWeather(text);
+  if (!kind) return { ok: false, message: 'Type calm, storm, or whirlpool' };
+  return runShipCommand({ k: 'weather', kind });
+};
+commandBar.onNotice = (msg) => {
+  if (msg) hud.showToast(msg);
+};
 commandBar.onHelp = () => helpModal.open();
 commandBar.onOpenChange = (open) => {
   input.suspended = open || helpModal.isOpen();
@@ -366,7 +493,7 @@ helpModal.onPick = (fill) => {
 
 /** The local command bar works mid-run, on the main menu, and in the Shipwright shop. */
 function canOpenCommandBar(): boolean {
-  if (icbm.isOpen() || helpModal.isOpen()) return false;
+  if (icbm.isOpen() || helpModal.isOpen() || tpChart.isOpen()) return false;
   if (playing) return !paused && !!world;
   return true;
 }
@@ -426,6 +553,7 @@ function togglePause(nextPaused: boolean): void {
     commandBar.close();
     icbm.close();
     helpModal.close();
+    tpChart.close();
   }
   if (paused) {
     setTouchVisible(false);
@@ -451,6 +579,7 @@ function startRun(name: string): void {
   world = createWorld(name);
   playing = true;
   setAutoDrive(false);
+  resetRunCommands();
   applyLocalGodMode();
   applyLocalFriendly();
   applyLocalCommandState();
@@ -478,6 +607,7 @@ async function beginOnline(name: string): Promise<void> {
     },
     onPlaying: () => {
       setAutoDrive(false);
+      resetRunCommands();
       hud.setGodBadge(godMode);
       hud.setGhostBadge(ghostMode);
       wasLockedOnMe = false;
@@ -779,6 +909,10 @@ function frame(now: number): void {
 
   // Live ICBM chart: redraw the mini-map and refresh the ship list every frame from the latest world.
   if (icbm.isOpen()) icbm.update();
+  if (tpChart.isOpen()) {
+    if (!playing || !world || world.gameOver) tpChart.close();
+    else tpChart.update();
+  }
 
   requestAnimationFrame(frame);
 }
