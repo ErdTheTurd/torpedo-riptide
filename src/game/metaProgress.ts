@@ -1,5 +1,18 @@
 /** Permanent shop upgrades + one-run boosts (coin economy). */
 
+/** Shop ICBM Strikes: a repeatable 1M coin pack that adds 5 /icbm launches (used up one per launch outside /god-mode). */
+export const ICBM_PACK_COST = 1_000_000;
+export const ICBM_PACK_USES = 5;
+/** Most ICBM uses a save can hold, so a bad value never runs away. */
+export const ICBM_USES_MAX = 99_999;
+
+/** Whole, non-negative ICBM use count (missing or bad values read as 0). */
+export function clampIcbmUses(n: unknown): number {
+  const v = Math.floor(Number(n ?? 0));
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(ICBM_USES_MAX, v));
+}
+
 /** Shop Island-Dodging Torpedoes: one level, 100M coins. */
 export const ISLAND_DODGE_COST = 100_000_000;
 

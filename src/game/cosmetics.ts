@@ -3,7 +3,10 @@ import type { Rng } from './rng';
 import type { GameStats } from './types';
 import {
   BOOST_CATALOG,
+  ICBM_PACK_COST,
+  ICBM_PACK_USES,
   META_UPGRADES,
+  clampIcbmUses,
   emptyBoostCounts,
   emptyUpgradeLevels,
   getBoost,
@@ -51,6 +54,8 @@ export interface CosmeticsSave {
   boosts: Record<BoostId, number>;
   /** Boosts armed for the next run (consumed on start). */
   armedBoosts: BoostId[];
+  /** Bought /icbm launches left (1M pack = +5). Older saves without it read as 0. */
+  icbmUses: number;
 }
 
 export interface ResolvedCosmetics {
@@ -620,6 +625,7 @@ export function defaultSave(): CosmeticsSave {
     upgrades: emptyUpgradeLevels(),
     boosts: emptyBoostCounts(),
     armedBoosts: [],
+    icbmUses: 0,
   };
 }
 
@@ -686,7 +692,8 @@ function migrateCosmeticsSave(parsed: Partial<CosmeticsSave>): CosmeticsSave {
   const upgrades = normalizeUpgrades(parsed.upgrades);
   const boosts = normalizeBoosts(parsed.boosts);
   const armedBoosts = normalizeArmed(parsed.armedBoosts, boosts);
-  return { v: 3, coins, owned, equipped, upgrades, boosts, armedBoosts };
+  const icbmUses = clampIcbmUses(parsed.icbmUses);
+  return { v: 3, coins, owned, equipped, upgrades, boosts, armedBoosts, icbmUses };
 }
 
 export function loadCosmetics(): CosmeticsSave {
@@ -720,6 +727,7 @@ export function saveCosmetics(state: CosmeticsSave): void {
         upgrades: normalizeUpgrades(state.upgrades),
         boosts,
         armedBoosts: normalizeArmed(state.armedBoosts, boosts),
+        icbmUses: clampIcbmUses(state.icbmUses),
       } satisfies CosmeticsSave),
     );
   } catch {
@@ -872,6 +880,33 @@ export function buyMetaUpgrade(
   const next: CosmeticsSave = { ...state, v: 3, coins: state.coins - cost, upgrades };
   saveCosmetics(next);
   return { ok: true, state: next };
+}
+
+/** ICBM uses left in the saved purse. */
+export function icbmUsesLeft(state: CosmeticsSave = loadCosmetics()): number {
+  return clampIcbmUses(state.icbmUses);
+}
+
+/** Buy one 1M ICBM pack: +5 /icbm launches. Repeatable. */
+export function buyIcbmPack(state: CosmeticsSave): { ok: boolean; reason?: string; state: CosmeticsSave } {
+  const cur = clampIcbmUses(state.icbmUses);
+  if (state.coins < ICBM_PACK_COST) return { ok: false, reason: 'Not enough coins', state };
+  const next: CosmeticsSave = { ...state, v: 3, coins: state.coins - ICBM_PACK_COST, icbmUses: clampIcbmUses(cur + ICBM_PACK_USES) };
+  saveCosmetics(next);
+  return { ok: true, state: next };
+}
+
+/**
+ * Spend one bought ICBM use. Re-reads storage first so a purchase made elsewhere is not lost,
+ * and saves at once. Returns the uses left, or null when there were none.
+ */
+export function spendIcbmUse(): number | null {
+  const state = loadCosmetics();
+  const cur = clampIcbmUses(state.icbmUses);
+  if (cur <= 0) return null;
+  const left = cur - 1;
+  saveCosmetics({ ...state, icbmUses: left });
+  return left;
 }
 
 export function buyBoost(

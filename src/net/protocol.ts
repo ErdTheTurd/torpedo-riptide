@@ -76,6 +76,8 @@ export type EventTuple =
 export const INPUT_FLAG_GOD = 8;
 export const INPUT_FLAG_FRIENDLY = 16;
 export const INPUT_FLAG_GHOST = 32;
+/** Bought ICBM uses: this player may launch ICBMs and hold an ICBM lock without /god-mode. */
+export const INPUT_FLAG_ICBM = 64;
 export const SHIP_FLAG_GOD = 64;
 export const SHIP_FLAG_FRIENDLY = 128;
 /** /ghost phantom hull (bits 8..10 are the team). */
@@ -138,13 +140,13 @@ export interface InputMsg {
   tu: number;
   ax: number;
   ay: number;
-  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar, bit3 godMode (local /god-mode toggle), bit4 friendly (/friendly), bit5 ghost (/ghost) */
+  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar, bit3 godMode (local /god-mode toggle), bit4 friendly (/friendly), bit5 ghost (/ghost), bit6 icbmPermit (bought ICBM uses) */
   fl: number;
   /** /size multiplier x20 (absent = 1x). The host clamps it. */
   sz?: number;
   /** /speed multiplier x20 (absent = 1x). The host clamps it. */
   sp?: number;
-  /** Ship id this player has locked in the ICBM chart (absent = no lock). The host only honors it while god mode is on. */
+  /** Ship id this player has locked in the ICBM chart (absent = no lock). The host only honors it while god mode is on or the player has bought ICBM uses. */
   lk?: number;
 }
 

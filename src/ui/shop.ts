@@ -3,7 +3,9 @@ import {
   armBoost,
   buyBoost,
   buyCosmetic,
+  buyIcbmPack,
   buyMetaUpgrade,
+  icbmUsesLeft,
   cosmeticsBySlot,
   defaultIdForSlot,
   disarmBoost,
@@ -16,7 +18,7 @@ import {
   type CosmeticsSave,
   type ShopTabId,
 } from '../game/cosmetics';
-import { BOOST_CATALOG, shopUpgradeList, formatCoinsShort, getBoost, getMetaUpgrade, type BoostId, type MetaUpgradeId } from '../game/metaProgress';
+import { BOOST_CATALOG, ICBM_PACK_COST, ICBM_PACK_USES, shopUpgradeList, formatCoinsShort, getBoost, getMetaUpgrade, type BoostId, type MetaUpgradeId } from '../game/metaProgress';
 import type { ShipPath } from '../game/types';
 import { P } from '../render/palette';
 import { drawShip } from '../render/shipArt';
@@ -96,7 +98,7 @@ export class ShipwrightShop {
   }
 
   private listIds(): string[] {
-    if (this.tab === 'upgrades') return shopUpgradeList().map((u) => u.id);
+    if (this.tab === 'upgrades') return shopUpgradeIds();
     if (this.tab === 'boosts') return BOOST_CATALOG.map((b) => b.id);
     return cosmeticsBySlot(this.tab).map((i) => i.id);
   }
@@ -205,7 +207,7 @@ export class ShipwrightShop {
 
   private renderList(): string {
     if (this.tab === 'upgrades') {
-      return shopUpgradeList().map((u) => {
+      const upgrades = shopUpgradeList().map((u) => {
         const lv = this.state.upgrades[u.id] ?? 0;
         const maxed = lv >= u.maxLevel;
         const cost = maxed ? 0 : u.costForLevel(lv + 1);
@@ -216,7 +218,11 @@ export class ShipwrightShop {
           <span class="shop-row-text"><strong>${escapeHtml(u.name)}</strong><em>${escapeHtml(u.blurb)}</em></span>
           <span class="shop-row-badge">${badge}</span>
         </button>`;
-      }).join('');
+      });
+      // ICBM Strikes sits right under Island-Dodging Torpedoes.
+      const at = upgrades.findIndex((h) => h.includes('data-id="island_dodging_torpedoes"'));
+      upgrades.splice(at + 1, 0, this.renderIcbmRow());
+      return upgrades.join('');
     }
     if (this.tab === 'boosts') {
       return BOOST_CATALOG.map((b) => {
@@ -234,8 +240,34 @@ export class ShipwrightShop {
     return cosmeticsBySlot(this.tab).map((item) => this.renderCosmeticRow(item)).join('');
   }
 
+  private renderIcbmRow(): string {
+    const uses = icbmUsesLeft(this.state);
+    const sel = this.selectedId === ICBM_PACK_ID ? ' selected' : '';
+    return `<button type="button" class="shop-row${sel}" data-id="${ICBM_PACK_ID}" role="option" aria-selected="${this.selectedId === ICBM_PACK_ID}">
+          <span class="shop-swatch shop-swatch-drawn">${ICBM_ICON_SVG}</span>
+          <span class="shop-row-text"><strong>ICBM Strikes</strong><em>${ICBM_PACK_USES} /icbm launches per purchase.</em></span>
+          <span class="shop-row-badge">${uses} left · ${formatCoinsShort(ICBM_PACK_COST)}</span>
+        </button>`;
+  }
+
+  private renderIcbmDetail(): string {
+    const uses = icbmUsesLeft(this.state);
+    const afford = this.state.coins >= ICBM_PACK_COST;
+    return `<div class="shop-item-name">ICBM Strikes</div>
+        <div class="shop-item-blurb">Type /icbm in a match to open the ICBM chart, lock on to a ship and launch a strike that sinks it.</div>
+        <div class="shop-item-price">${uses} ${uses === 1 ? 'use' : 'uses'} left — +${ICBM_PACK_USES} uses per purchase</div>
+        <div class="shop-item-blurb">Each launch outside /god-mode uses one. /god-mode launches are unlimited and never use these.</div>
+        <div class="shop-actions">
+          <button type="button" class="primary-btn" id="shop-buy" ${afford ? '' : 'disabled'}>
+            Buy ${ICBM_PACK_USES} uses — ${formatCoinsShort(ICBM_PACK_COST)} coins
+          </button>
+        </div>`;
+  }
+
   private renderDetail(): string {
     if (!this.selectedId) return '<div class="shop-item-blurb">Pick an item.</div>';
+
+    if (this.tab === 'upgrades' && this.selectedId === ICBM_PACK_ID) return this.renderIcbmDetail();
 
     if (this.tab === 'upgrades') {
       const u = getMetaUpgrade(this.selectedId);
@@ -301,7 +333,10 @@ export class ShipwrightShop {
     if (!this.selectedId) return;
     this.refreshFromStorage();
     let nextFocus = '#shop-buy';
-    if (this.tab === 'upgrades') {
+    if (this.tab === 'upgrades' && this.selectedId === ICBM_PACK_ID) {
+      const res = buyIcbmPack(this.state);
+      this.state = res.state;
+    } else if (this.tab === 'upgrades') {
       const res = buyMetaUpgrade(this.state, this.selectedId as MetaUpgradeId);
       this.state = res.state;
     } else if (this.tab === 'boosts') {
@@ -603,6 +638,29 @@ const ISLAND_DODGE_ICON_SVG = `<svg class="shop-swatch-icon" viewBox="0 0 24 24"
     <path d="M-5.2-1.9-7.8-4.2-7.2-.8Z M-5.2 1.9-7.8 4.2-7.2.8Z" fill="${P.mustard}" stroke="${P.ink}" stroke-width=".9" stroke-linejoin="round"/>
     <path d="M-5.8-1.8h7.6c1.8 0 3.1.8 3.8 1.8-.7 1-2 1.8-3.8 1.8h-7.6Z" fill="${P.ironDark}" stroke="${P.ink}" stroke-width="1" stroke-linejoin="round"/>
     <path d="M2.6-1.3c1 .2 1.7.7 2.3 1.3-.6.6-1.3 1.1-2.3 1.3Z" fill="${P.rust}" stroke="${P.ink}" stroke-width=".8" stroke-linejoin="round"/>
+  </g>
+</svg>`;
+
+/** Shop row id for the repeatable ICBM Strikes pack (not a MetaUpgradeId: it is a stock of uses, not a level). */
+const ICBM_PACK_ID = 'icbm_strikes';
+
+function shopUpgradeIds(): string[] {
+  const ids: string[] = shopUpgradeList().map((u) => u.id);
+  const at = ids.indexOf('island_dodging_torpedoes');
+  ids.splice(at + 1, 0, ICBM_PACK_ID);
+  return ids;
+}
+
+/** Hand-inked rocket diving onto a small inked target ring, for the ICBM Strikes row. */
+const ICBM_ICON_SVG = `<svg class="shop-swatch-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+  <ellipse cx="16.6" cy="18.2" rx="5.2" ry="2.6" fill="none" stroke="${P.rust}" stroke-width="1.3" stroke-dasharray="2.2 1.6"/>
+  <path d="M16.6 16.6v3.2M13.6 18.2h6" stroke="${P.rustDark}" stroke-width="1" stroke-linecap="round"/>
+  <path d="M3 6.5c2.2.4 3.8 1.2 5 2.4M2.2 10.4c1.8.1 3.2.6 4.4 1.5" fill="none" stroke="${P.bronze}" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="2 1.8"/>
+  <g transform="rotate(42 11 10)">
+    <path d="M8.4 6.2 6 3.4l-.4 4.2Z M13.6 6.2 16 3.4l.4 4.2Z" fill="${P.mustard}" stroke="${P.ink}" stroke-width=".9" stroke-linejoin="round"/>
+    <path d="M8.6 15.2V7.4c0-2.6 1-4.6 2.4-5.8 1.4 1.2 2.4 3.2 2.4 5.8v7.8Z" fill="${P.ironDark}" stroke="${P.ink}" stroke-width="1.1" stroke-linejoin="round"/>
+    <path d="M8.6 7.2c.6-2.4 1.5-4.2 2.4-5.6.9 1.4 1.8 3.2 2.4 5.6Z" fill="${P.rust}" stroke="${P.ink}" stroke-width=".9" stroke-linejoin="round"/>
+    <path d="M9.4 15.2h3.2l-.6 2.2h-2Z" fill="${P.mustard}" stroke="${P.ink}" stroke-width=".8" stroke-linejoin="round"/>
   </g>
 </svg>`;
 
