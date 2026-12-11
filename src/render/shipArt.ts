@@ -3,7 +3,7 @@ import { botDisplayParts } from '../game/names';
 import { computeStats, mastsForTier } from '../game/shipStats';
 import { teamColor } from '../game/teams';
 import type { Island, LootKind, ShipState } from '../game/types';
-import { boilOffset, drawInkHatching, inkStroke, wobblePolygon } from './handdrawn';
+import { boilOffset, drawInkHatching, hash2, inkStroke, wobblePolygon } from './handdrawn';
 import { BOT_HULL_LIVERIES, P } from './palette';
 import { SUN_SHADOW_X, SUN_SHADOW_Y } from './quality';
 import { getHullSprite, getIslandSprite, getLootSprite } from './sprites';
@@ -115,7 +115,9 @@ export function drawShip(
 ): void {
   const stats = computeStats(ship);
   const sinkT = ship.sinking;
-  const alpha = sinkT > 0 ? Math.max(0, 1 - sinkT * 1.1) : ship.stealthTimer > 0 ? (isPlayer ? 0.58 : 0.24) : 1;
+  const ghostMul = ship.ghost && sinkT === 0 ? (isPlayer ? 0.56 : 0.46) : 1;
+  const alpha =
+    (sinkT > 0 ? Math.max(0, 1 - sinkT * 1.1) : ship.stealthTimer > 0 ? (isPlayer ? 0.58 : 0.24) : 1) * ghostMul;
   if (alpha <= 0.02) return;
 
   const L = ship.radius * 1.44;
@@ -214,6 +216,9 @@ export function drawShip(
     ctx.stroke();
     ctx.restore();
   }
+
+  // /ghost: a hand-inked parchment outline and a few drifting wisps, so a phantom hull reads at a glance (no glow).
+  if (ship.ghost && sinkT === 0) drawGhostMarks(ctx, ship, L, W, time, reducedMotion);
 
   // 3. Consistent NW->SE cast water shadow of hull & sails (world space)
   ctx.save();
@@ -725,6 +730,115 @@ function drawChargeAimArc(
 
   drawSide('port', ship.portCharge);
   drawSide('starboard', ship.starCharge);
+}
+
+/** Dashed parchment outline around a /ghost hull plus short ink wisps trailing astern. */
+function drawGhostMarks(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  L: number,
+  W: number,
+  time: number,
+  reducedMotion: boolean,
+): void {
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+  ctx.rotate(ship.angle);
+  const drift = reducedMotion ? 0 : time * 14;
+  ctx.setLineDash([11, 8]);
+  ctx.lineDashOffset = -drift;
+  inkStroke(ctx, P.ink, 3.4, 0.4);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, L * 1.16, W * 1.46, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  inkStroke(ctx, P.paperWarm, 1.7, 0.92);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Wisps: three wavering strokes behind the stern.
+  for (let i = 0; i < 3; i++) {
+    const y0 = (i - 1) * W * 0.72;
+    const sway = reducedMotion ? 0 : Math.sin(time * 2.1 + i * 1.9 + ship.id) * 4;
+    const len = L * (0.52 + hash2(ship.id, i, 5) * 0.34);
+    inkStroke(ctx, P.paperWarm, 1.6, 0.55);
+    ctx.beginPath();
+    ctx.moveTo(-L * 1.12, y0);
+    ctx.bezierCurveTo(-L * 1.12 - len * 0.3, y0 + sway, -L * 1.12 - len * 0.65, y0 - sway, -L * 1.12 - len, y0 + sway * 0.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Hand-inked ICBM lock: a wobbly rust ring with four turning brackets and a small parchment "ICBM LOCK" tag under the hull.
+ * Drawn over whichever ship has a lock on it, so the player being targeted sees it on their own hull. `withRing` is false
+ * while the diving warhead's own reticle is already on the ship.
+ */
+export function drawIcbmLock(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  time: number,
+  reducedMotion: boolean,
+  withRing: boolean,
+): void {
+  const R = ship.radius * 1.75 + 16;
+  const spin = reducedMotion ? 0 : time * 1.15;
+  const pulse = reducedMotion ? 1 : 1 + Math.sin(time * 7.5) * 0.035;
+  if (withRing) {
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    ctx.scale(pulse, pulse);
+    ctx.rotate(spin);
+    for (let pass = 0; pass < 2; pass++) {
+      if (pass === 0) inkStroke(ctx, P.paper, 6.4, 0.55);
+      else inkStroke(ctx, P.rust, 2.8, 0.97);
+      // Wobbly ring with two small gaps
+      for (let seg = 0; seg < 2; seg++) {
+        ctx.beginPath();
+        const a0 = seg * Math.PI + 0.14;
+        const a1 = seg * Math.PI + Math.PI - 0.14;
+        const steps = 18;
+        for (let i = 0; i <= steps; i++) {
+          const a = a0 + ((a1 - a0) * i) / steps;
+          const wob = 1 + (hash2(ship.id, i + seg * 19, 7) - 0.5) * 0.06;
+          const px = Math.cos(a) * R * wob;
+          const py = Math.sin(a) * R * wob;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      // Four brackets reaching in from the ring
+      ctx.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + 0.78;
+        ctx.moveTo(Math.cos(a) * (R + 9), Math.sin(a) * (R + 9));
+        ctx.lineTo(Math.cos(a) * (R - 11), Math.sin(a) * (R - 11));
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Parchment tag with a rust border, centred under the ring.
+  const text = 'ICBM LOCK';
+  const ty = ship.y + R + 17;
+  ctx.save();
+  ctx.font = '700 12.5px Fondamento, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const w = ctx.measureText(text).width + 18;
+  const blink = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(time * 6);
+  ctx.globalAlpha = 0.95;
+  ctx.fillStyle = P.paperWarm;
+  ctx.beginPath();
+  ctx.roundRect(ship.x - w / 2, ty - 10, w, 20, 3);
+  ctx.fill();
+  inkStroke(ctx, P.rust, 1.9, blink);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = P.rustDark;
+  ctx.fillText(text, ship.x, ty + 0.5);
+  ctx.restore();
 }
 
 function drawShipLabel(

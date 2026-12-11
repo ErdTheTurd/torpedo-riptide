@@ -29,6 +29,21 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Stop your weapons and rams from hurting online teammates.',
   },
   {
+    label: '/ghost [on|off]',
+    fill: '/ghost',
+    desc: 'Phantom hull: sail straight through islands and ships; bots and heat seekers cannot see you.',
+  },
+  {
+    label: '/speed [multiplier]',
+    fill: '/speed',
+    desc: 'Set your ship speed from 0.5x to 5x. Try /speed 2.5, or /speed reset.',
+  },
+  {
+    label: '/size [multiplier]',
+    fill: '/size',
+    desc: 'Scale your ship from 0.4x to 3x, hull and hitbox. Try /size 2, or /size reset.',
+  },
+  {
     label: '/give coins [amount]',
     fill: '/give coins',
     desc: 'Deposit coins into your Shipwright balance.',

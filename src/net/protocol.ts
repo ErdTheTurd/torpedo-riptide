@@ -49,7 +49,11 @@ export type ShipTuple = [
   cosFlag: number,
   cosTrail: number,
   cosFigure: number,
-  flags: number, // bit0 bounty, bit1 inCurrent, bit2 stealth, bit3 brace, bit4 powder, bit5 eventGalleon, bit6 godMode, bit7 friendly, bits8-10 team
+  flags: number, // bit0 bounty, bit1 inCurrent, bit2 stealth, bit3 brace, bit4 powder, bit5 eventGalleon, bit6 godMode, bit7 friendly, bits8-10 team, bit11 ghost, bit12 icbmLocked
+  /** /size multiplier x20 (absent = 1x). Only sent when it is not 1x, so stock ships stay the same size on the wire. */
+  sizeX20?: number,
+  /** /speed multiplier x20 (absent = 1x). Only sent when it is not 1x. */
+  speedX20?: number,
 ];
 
 export type RosterTuple = [shipId: number, sid: string, name: string, isBot: number, colorSeed: number];
@@ -71,8 +75,13 @@ export type EventTuple =
 
 export const INPUT_FLAG_GOD = 8;
 export const INPUT_FLAG_FRIENDLY = 16;
+export const INPUT_FLAG_GHOST = 32;
 export const SHIP_FLAG_GOD = 64;
 export const SHIP_FLAG_FRIENDLY = 128;
+/** /ghost phantom hull (bits 8..10 are the team). */
+export const SHIP_FLAG_GHOST = 2048;
+/** Some ship holds an ICBM lock on this one, or a missile is already flying at it. */
+export const SHIP_FLAG_ICBM_LOCKED = 4096;
 /** Lobby team (0..4) rides in ship flag bits 8..10. */
 export const SHIP_TEAM_SHIFT = 8;
 /** /freeze, /fleet and /magnet ride in high ship flag bits; /cannon count (0 = default) in bits 23..27. */
@@ -129,8 +138,14 @@ export interface InputMsg {
   tu: number;
   ax: number;
   ay: number;
-  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar, bit3 godMode (local /god-mode toggle), bit4 friendly (/friendly) */
+  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar, bit3 godMode (local /god-mode toggle), bit4 friendly (/friendly), bit5 ghost (/ghost) */
   fl: number;
+  /** /size multiplier x20 (absent = 1x). The host clamps it. */
+  sz?: number;
+  /** /speed multiplier x20 (absent = 1x). The host clamps it. */
+  sp?: number;
+  /** Ship id this player has locked in the ICBM chart (absent = no lock). The host only honors it while god mode is on. */
+  lk?: number;
 }
 
 export type ActionKind =
@@ -246,12 +261,14 @@ export function shipTuple(s: ShipState): ShipTuple {
   if (s.isEventGalleon) flags |= 32;
   if (s.godMode) flags |= SHIP_FLAG_GOD;
   if (s.friendly) flags |= SHIP_FLAG_FRIENDLY;
+  if (s.ghost) flags |= SHIP_FLAG_GHOST;
+  if (s.icbmLocked) flags |= SHIP_FLAG_ICBM_LOCKED;
   flags |= (clampTeam(s.team) & 7) << SHIP_TEAM_SHIFT;
   if ((s.freezeTimer ?? 0) > 0) flags |= SHIP_FLAG_FROZEN;
   if (s.fleetOn) flags |= SHIP_FLAG_FLEET;
   if (s.cmdMagnet) flags |= SHIP_FLAG_MAGNET;
   if (s.cannonOverride) flags |= (Math.min(31, s.cannonOverride | 0) & 31) << SHIP_CANNON_SHIFT;
-  return [
+  const tuple: ShipTuple = [
     s.id,
     q1(s.x),
     q1(s.y),
@@ -282,6 +299,19 @@ export function shipTuple(s: ShipState): ShipTuple {
     cosCode(s.cosmetics.figurehead),
     flags,
   ];
+  const sz = multToWire(s.cmdSize);
+  const sp = multToWire(s.cmdSpeed);
+  if (sz !== 20 || sp !== 20) tuple.push(sz, sp);
+  return tuple;
+}
+
+/** A /size or /speed multiplier on the wire: x20, so the 0.05 steps are whole numbers. 20 = stock. */
+export function multToWire(v: number | undefined): number {
+  return v === undefined || !Number.isFinite(v) ? 20 : Math.max(1, Math.min(127, Math.round(v * 20)));
+}
+
+export function multFromWire(w: number | undefined): number {
+  return w === undefined || !Number.isFinite(w) ? 1 : w / 20;
 }
 
 export function rosterTuple(s: ShipState): RosterTuple {

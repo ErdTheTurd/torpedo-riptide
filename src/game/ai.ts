@@ -115,7 +115,7 @@ export function computeBotInput(
 
   const target =
     bot.aiTargetId !== null
-      ? world.ships.find((s) => s.id === bot.aiTargetId && s.alive && s.sinking === 0)
+      ? world.ships.find((s) => s.id === bot.aiTargetId && s.alive && s.sinking === 0 && !s.ghost)
       : undefined;
 
   let desiredAngle = bot.angle;
@@ -301,7 +301,7 @@ function computeGalleonInput(world: WorldState, galleon: ShipState): InputState 
 
   // Fire defensive broadsides at any attacker within range
   for (const s of world.ships) {
-    if (s.id === galleon.id || !s.alive || s.sinking > 0 || s.invuln > 0) continue;
+    if (s.id === galleon.id || !s.alive || s.sinking > 0 || s.invuln > 0 || s.ghost) continue;
     const { dx, dy, d } = distWrapped(galleon.x, galleon.y, s.x, s.y);
     if (d > 460 || isObscuredByFogOrSmoke(world, s, d)) continue;
     const rel = angleDiff(galleon.angle, Math.atan2(dy, dx));
@@ -398,6 +398,7 @@ function findBestTarget(
 
   for (const s of world.ships) {
     if (s.id === bot.id || !s.alive || s.sinking > 0) continue;
+    if (s.ghost) continue; // /ghost: bots cannot see a phantom hull
     const pressure = preyPressure(world, s);
     if (pressure <= 0) continue; // ignore protected / brand-new ships
     const { d } = distWrapped(bot.x, bot.y, s.x, s.y);

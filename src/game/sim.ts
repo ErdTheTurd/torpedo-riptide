@@ -832,6 +832,7 @@ function acquireHomingTarget(world: WorldState, t: Torpedo): ShipState | null {
   const owner = world.ships.find((o) => o.id === t.ownerId);
   for (const s of world.ships) {
     if (s.id === t.ownerId || !s.alive || s.sinking > 0 || s.invuln > 0) continue;
+    if (s.ghost) continue; // /ghost: heat seekers cannot see a phantom hull
     if (friendlyFireBlocked(owner, s)) continue;
     const d = Math.hypot(wrapDelta(s.x - t.x, WORLD_SIZE), wrapDelta(s.y - t.y, WORLD_SIZE));
     if (d < bestD) {
@@ -850,7 +851,7 @@ function homingGoal(world: WorldState, t: Torpedo): { angle: number; dist: numbe
   let target: ShipState | null = null;
   if (t.targetId != null) {
     const cur = world.ships.find((s) => s.id === t.targetId);
-    if (cur && cur.alive && cur.sinking <= 0) {
+    if (cur && cur.alive && cur.sinking <= 0 && !cur.ghost) {
       const owner = world.ships.find((o) => o.id === t.ownerId);
       // /friendly turned on after launch: let go of a teammate and look for someone else.
       if (!friendlyFireBlocked(owner, cur)) target = cur;
@@ -1289,6 +1290,23 @@ function stepNukes(world: WorldState, rng: Rng): void {
   world.nukes = live;
 }
 
+/**
+ * Mark every ship that has an ICBM on it: a chart lock held by a living god-mode ship, or a missile in flight.
+ * Recomputed each tick, so the flag drops the moment the lock is released, the target sinks, or the strike lands.
+ */
+function updateIcbmLocks(world: WorldState): void {
+  for (const s of world.ships) s.icbmLocked = false;
+  for (const s of world.ships) {
+    if (s.icbmLockId == null || !s.alive || s.sinking > 0 || !s.godMode) continue;
+    const t = world.ships.find((x) => x.id === s.icbmLockId);
+    if (t && t.alive && t.sinking === 0 && t.id !== s.id) t.icbmLocked = true;
+  }
+  for (const n of world.nukes ?? []) {
+    const t = world.ships.find((x) => x.id === n.targetId);
+    if (t && t.alive && t.sinking === 0) t.icbmLocked = true;
+  }
+}
+
 function updateBountyLeader(world: WorldState): void {
   let leader: ShipState | null = null;
   for (const s of world.ships) {
@@ -1467,6 +1485,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
 
   // God-mode ICBMs in flight
   stepNukes(world, rng);
+  updateIcbmLocks(world);
 
   // Step ships
   for (const ship of world.ships) {
@@ -1525,6 +1544,8 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     }
 
     const stats = computeStats(ship);
+    // /size changes the hull on the spot (the Treasure Galleon keeps its fixed hull).
+    if (!ship.isEventGalleon && ship.radius !== stats.radius) ship.radius = stats.radius;
     // Regenerate torpedo charges one at a time
     if (ship.torpedoCharges < ship.torpedoMaxCharges) {
       ship.torpedoRegenTimer += DT;
@@ -1627,8 +1648,8 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
       }
     }
 
-    // Island collisions (slide smoothly along shore)
-    for (const isl of world.islands) {
+    // Island collisions (slide smoothly along shore). A /ghost hull sails straight through.
+    for (const isl of ship.ghost ? [] : world.islands) {
       const dx = wrapDelta(ship.x - isl.x, WORLD_SIZE);
       const dy = wrapDelta(ship.y - isl.y, WORLD_SIZE);
       const d = Math.hypot(dx, dy);
@@ -1684,6 +1705,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     for (let j = i + 1; j < world.ships.length; j++) {
       const b = world.ships[j]!;
       if (!b.alive || b.sinking > 0) continue;
+      if (a.ghost || b.ghost) continue; // /ghost: no pushback, no ramming, either way
       const dx = wrapDelta(b.x - a.x, WORLD_SIZE);
       const dy = wrapDelta(b.y - a.y, WORLD_SIZE);
       const d = Math.hypot(dx, dy);

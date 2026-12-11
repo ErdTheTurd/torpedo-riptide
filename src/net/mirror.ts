@@ -5,6 +5,7 @@ import { SHIP_CANNON_SHIFT, SHIP_FLAG_FLEET, SHIP_FLAG_FROZEN, SHIP_FLAG_MAGNET 
 import { getDifficulty, type DifficultyId } from '../game/difficulty';
 import { sampleCurrent, windSpeedFactor } from '../game/currents';
 import { angleDiff, wrapCoord, wrapDelta } from '../game/math';
+import { clampCmdSize, clampCmdSpeed } from '../game/constants';
 import { computeStats } from '../game/shipStats';
 import { clampTeam } from '../game/teams';
 import type {
@@ -26,8 +27,11 @@ import {
   pathFromCode,
   HOMING_SEARCHING,
   SHIP_FLAG_FRIENDLY,
+  SHIP_FLAG_GHOST,
   SHIP_FLAG_GOD,
+  SHIP_FLAG_ICBM_LOCKED,
   SHIP_TEAM_SHIFT,
+  multFromWire,
   simEventsFromTuples,
   type BeaconTuple,
   type CannonTuple,
@@ -563,13 +567,17 @@ function shipFromTuple(
   angle: number,
 ): ShipState {
   const flags = t[28] ?? 0;
-  return {
+  const ship: ShipState = {
     id: t[0],
     name: roster?.name ?? (t[15] ? 'Bot' : 'Sailor'),
     isBot: t[15] === 1,
     isEventGalleon: (flags & 32) !== 0,
     godMode: (flags & SHIP_FLAG_GOD) !== 0,
     friendly: (flags & SHIP_FLAG_FRIENDLY) !== 0,
+    ghost: (flags & SHIP_FLAG_GHOST) !== 0,
+    icbmLocked: (flags & SHIP_FLAG_ICBM_LOCKED) !== 0,
+    cmdSize: clampCmdSize(multFromWire(t[29])),
+    cmdSpeed: clampCmdSpeed(multFromWire(t[30])),
     team: clampTeam((flags >> SHIP_TEAM_SHIFT) & 7),
     freezeTimer: (flags & SHIP_FLAG_FROZEN) !== 0 ? 1 : 0,
     fleetOn: (flags & SHIP_FLAG_FLEET) !== 0,
@@ -643,6 +651,9 @@ function shipFromTuple(
     shopSpeedMult: 1,
     shopTorpBonus: 0,
   };
+  // Same hull the host steps, including /size, so guests see (and collide with) the real ship.
+  ship.radius = ship.isEventGalleon ? 54 : computeStats(ship).radius;
+  return ship;
 }
 
 function cannonFromTuple(t: CannonTuple): Cannonball {

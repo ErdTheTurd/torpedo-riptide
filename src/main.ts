@@ -24,9 +24,13 @@ import {
   MAX_COIN_AMOUNT,
   parseCoinAmount,
   parseAutoDriveArgs,
+  formatMultiplier,
   parseFriendlyArgs,
+  parseGhostArgs,
   parseGiveCoins,
   parseGodModeArgs,
+  parseMultiplier,
+  parseMultiplierText,
   parseCannonCount,
   parseToggleArgs,
   parseWeather,
@@ -71,6 +75,14 @@ let godMode = false;
 let friendlyMode = false;
 /** /god-mode Auto Drive: the ship hunts hands-free. Always off outside god mode and outside a match. */
 let autoDriveOn = false;
+/** /ghost: a phantom hull that sails through islands and ships and that bots and heat seekers ignore. */
+let ghostMode = false;
+/** /speed and /size multipliers (1 = stock). They persist for this tab, so a value set on the menu applies to the next match. */
+let speedMult = 1;
+let sizeMult = 1;
+/** Ship id locked in the ICBM chart right now (null = none). The chart owns it; this just mirrors it for the sim and the net. */
+let icbmLockId: number | null = null;
+let wasLockedOnMe = false;
 const autoDrive = new AutoDrive();
 /** /magnet, /fleet and /cannon for the current run (they reset when a new run starts). */
 let magnetOn = false;
@@ -235,6 +247,11 @@ function setGodMode(on: boolean): void {
 }
 
 icbm.isFriendly = () => friendlyMode;
+icbm.onLockChange = (id) => {
+  icbmLockId = id;
+  online?.setIcbmLock(id);
+  applyLocalCommandState();
+};
 icbm.onProtected = () => hud.showToast('Teammate protected (/friendly)');
 icbm.onOpenChange = (open) => {
   input.suspended = open;
@@ -263,6 +280,60 @@ function applyLocalFriendly(): void {
   if (!world || onlineActive) return;
   const me = world.ships.find((s) => s.id === world!.playerId);
   if (me) me.friendly = friendlyMode;
+}
+
+/** Offline: put /ghost, /speed, /size and the ICBM lock on the local ship. Online, OnlineGame does this for the host and the wire does it for guests. */
+function applyLocalCommandState(): void {
+  if (!world || onlineActive) return;
+  const me = world.ships.find((s) => s.id === world!.playerId);
+  if (!me) return;
+  me.ghost = ghostMode;
+  me.cmdSpeed = speedMult;
+  me.cmdSize = sizeMult;
+  me.icbmLockId = godMode ? icbmLockId : null;
+}
+
+function setGhostMode(on: boolean): void {
+  ghostMode = on;
+  online?.setGhost(on);
+  applyLocalCommandState();
+  hud.setGhostBadge(on);
+}
+
+function setSpeedMult(v: number): void {
+  speedMult = v;
+  online?.setSpeed(v);
+  applyLocalCommandState();
+}
+
+function setSizeMult(v: number): void {
+  sizeMult = v;
+  online?.setSize(v);
+  applyLocalCommandState();
+}
+
+/** Toast suffix when a command is typed outside a match: the setting is kept and applies once you sail. */
+function nextMatchNote(): string {
+  return playing ? '' : ' (applies next match)';
+}
+
+const MULT_HELP = {
+  speed: 'Enter a number from 0.5 to 5, or reset',
+  size: 'Enter a number from 0.4 to 3, or reset',
+} as const;
+
+function applyMultiplier(kind: 'speed' | 'size', value: number): string {
+  if (kind === 'speed') setSpeedMult(value);
+  else setSizeMult(value);
+  return (kind === 'speed' ? 'Speed' : 'Size') + ' set to ' + formatMultiplier(value) + nextMatchNote();
+}
+
+/** Raise a toast the first time a lock lands on the local ship, so the target knows to run. */
+function noteIncomingLock(w: WorldState): void {
+  const me = w.ships.find((s) => s.id === w.playerId);
+  const locked = !!me && me.alive && !!me.icbmLocked;
+  if (locked && !wasLockedOnMe) hud.showToast('ICBM lock on you!');
+  wasLockedOnMe = locked;
 }
 
 /** Offline: flag the local ship. Online host/client flagging happens in OnlineGame. */
@@ -324,6 +395,18 @@ commandBar.onCommand = (cmd, args) => {
     setAutoDrive(next);
     return { ok: true, message: next ? 'Auto Drive on' : 'Auto Drive off' };
   }
+  if (cmd === 'ghost') {
+    const next = parseGhostArgs(args, ghostMode);
+    if (next === null) return { ok: false, message: 'Use /ghost, /ghost on, or /ghost off' };
+    setGhostMode(next);
+    return { ok: true, message: (next ? 'Ghost mode on' : 'Ghost mode off') + nextMatchNote() };
+  }
+  if (cmd === 'speed' || cmd === 'size') {
+    const parsed = parseMultiplier(args, cmd);
+    if (parsed.kind === 'prompt') return { ok: true, message: '', prompt: cmd };
+    if (parsed.kind === 'invalid') return { ok: false, message: MULT_HELP[cmd] };
+    return { ok: true, message: applyMultiplier(cmd, parsed.value) };
+  }
   if (cmd === 'tp' || cmd === 'teleport') {
     if (!playing || !world) return { ok: false, message: 'Teleport works during a match' };
     if (args[0] === 'bounty' || args[0] === 'b') return runShipCommand({ k: 'tpBounty' });
@@ -373,6 +456,11 @@ commandBar.onDeposit = (amountText) => {
   const amount = parseCoinAmount(amountText);
   if (amount === null) return { ok: false, message: INVALID_AMOUNT };
   return { ok: true, message: depositCoins(amount) };
+};
+commandBar.onMultiplier = (kind, text) => {
+  const parsed = parseMultiplierText(text, kind);
+  if (parsed.kind !== 'value') return { ok: false, message: MULT_HELP[kind] };
+  return { ok: true, message: applyMultiplier(kind, parsed.value) };
 };
 commandBar.onPromptSubmit = (mode, text) => {
   if (mode === 'cannon') {
@@ -494,7 +582,10 @@ function startRun(name: string): void {
   resetRunCommands();
   applyLocalGodMode();
   applyLocalFriendly();
+  applyLocalCommandState();
+  wasLockedOnMe = false;
   hud.setGodBadge(godMode);
+  hud.setGhostBadge(ghostMode);
   paused = false;
   deathDelay = 0;
   accum = 0;
@@ -518,6 +609,8 @@ async function beginOnline(name: string): Promise<void> {
       setAutoDrive(false);
       resetRunCommands();
       hud.setGodBadge(godMode);
+      hud.setGhostBadge(ghostMode);
+      wasLockedOnMe = false;
       playing = true;
       paused = false;
       deathDelay = 0;
@@ -541,6 +634,10 @@ async function beginOnline(name: string): Promise<void> {
   online = game;
   game.setGodMode(godMode);
   game.setFriendly(friendlyMode);
+  game.setGhost(ghostMode);
+  game.setSpeed(speedMult);
+  game.setSize(sizeMult);
+  game.setIcbmLock(icbmLockId);
   // Tests can force a high room index so parallel clients share a quiet pool slot.
   try {
     await game.start(name);
@@ -778,6 +875,7 @@ function frame(now: number): void {
       let steps = 0;
       if (godMode) applyLocalGodMode();
       if (friendlyMode) applyLocalFriendly();
+      applyLocalCommandState();
       while (accum >= DT && steps < 5) {
         latestInput = sampleInput();
         stepSim(world, latestInput);
@@ -805,6 +903,9 @@ function frame(now: number): void {
     }
     renderer.render(ambience, rawDt, false);
   }
+
+  if (playing && world && !world.gameOver) noteIncomingLock(world);
+  else wasLockedOnMe = false;
 
   // Live ICBM chart: redraw the mini-map and refresh the ship list every frame from the latest world.
   if (icbm.isOpen()) icbm.update();
@@ -849,6 +950,7 @@ declare global {
       setGodMode: (on: boolean) => void;
       godMode: () => boolean;
       autoDrive: () => boolean;
+      icbmLock: () => number | null;
       runCommand: (text: string) => string;
       shortenLobby: (ms?: number) => void;
       version: string;
@@ -922,6 +1024,7 @@ window.__TR = {
   setGodMode: (on) => setGodMode(on),
   godMode: () => godMode,
   autoDrive: () => autoDriveOn,
+  icbmLock: () => icbmLockId,
   runCommand: (text) => {
     const parts = text.trim().replace(/^\/+/, '').toLowerCase().split(/\s+/);
     const res = commandBar.onCommand?.(parts[0] ?? '', parts.slice(1));

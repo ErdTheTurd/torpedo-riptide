@@ -65,6 +65,12 @@ export class NukeFx {
     return this.list.length > 0;
   }
 
+  /** True while a diving warhead (with its own big reticle) is still on its way to this ship. */
+  hasIncoming(shipId: number): boolean {
+    for (const f of this.list) if (f.kind === 'incoming' && f.targetId === shipId) return true;
+    return false;
+  }
+
   clear(): void {
     this.list = [];
     this.pendingShakes = [];

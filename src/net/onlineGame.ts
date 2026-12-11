@@ -181,6 +181,33 @@ export class OnlineGame {
     if (this.session) this.session.localGodMode = on;
   }
 
+  /** Local /ghost, /size and /speed. Host applies them to its own ship; clients send them with the input. */
+  ghost = false;
+  sizeMult = 1;
+  speedMult = 1;
+  /** Ship id this tab has locked in the ICBM chart (null = none). Rides with the input so the target sees the reticle. */
+  icbmLock: number | null = null;
+
+  setGhost(on: boolean): void {
+    this.ghost = on;
+    if (this.session) this.session.localGhost = on;
+  }
+
+  setSize(mult: number): void {
+    this.sizeMult = mult;
+    if (this.session) this.session.localSize = mult;
+  }
+
+  setSpeed(mult: number): void {
+    this.speedMult = mult;
+    if (this.session) this.session.localSpeed = mult;
+  }
+
+  setIcbmLock(id: number | null): void {
+    this.icbmLock = id;
+    if (this.session) this.session.localLock = id;
+  }
+
   /**
    * God-mode ICBM from this tab. The host fires it straight into its world; a client asks the host,
    * which re-checks that the shooter has god mode. Returns false when there is nothing to send it to.
@@ -219,6 +246,10 @@ export class OnlineGame {
     if (!s || s.isSuspended) return null;
     s.localGodMode = this.godMode;
     s.localFriendly = this.friendly;
+    s.localGhost = this.ghost;
+    s.localSize = this.sizeMult;
+    s.localSpeed = this.speedMult;
+    s.localLock = this.godMode ? this.icbmLock : null;
     if (s.matchPhase === 'lobby') {
       this.tickLobby(s, dt);
       return this.world;
@@ -557,6 +588,10 @@ export class OnlineGame {
       if (sh.sid === s.sid) {
         sh.godMode = this.godMode;
         sh.friendly = this.friendly;
+        sh.ghost = this.ghost;
+        sh.cmdSize = this.sizeMult;
+        sh.cmdSpeed = this.speedMult;
+        sh.icbmLockId = this.godMode ? this.icbmLock : null;
         continue;
       }
       bySid.set(sh.sid, sh.id);
@@ -564,6 +599,14 @@ export class OnlineGame {
       if (god !== undefined) sh.godMode = god;
       const friendly = s.friendlyFor(sh.sid);
       if (friendly !== undefined) sh.friendly = friendly;
+      const ghost = s.ghostFor(sh.sid);
+      if (ghost !== undefined) sh.ghost = ghost;
+      const size = s.sizeFor(sh.sid);
+      if (size !== undefined) sh.cmdSize = size;
+      const speed = s.speedFor(sh.sid);
+      if (speed !== undefined) sh.cmdSpeed = speed;
+      const lock = s.lockFor(sh.sid);
+      if (lock !== undefined) sh.icbmLockId = lock;
     }
     const intents = s.hostIntents(bySid, performance.now());
     const local = world.ships.find((sh) => sh.sid === s.sid);

@@ -78,6 +78,16 @@ export interface ShipState {
   team?: number;
   /** /friendly: this ship's weapons, rams, homing and ICBMs spare its teammates. */
   friendly?: boolean;
+  /** /ghost: a phantom hull. Bots and heat seekers ignore it; it sails through islands and other ships. */
+  ghost?: boolean;
+  /** /speed multiplier on top speed and acceleration (absent = 1). Clamped to CMD_SPEED_MIN..CMD_SPEED_MAX. */
+  cmdSpeed?: number;
+  /** /size multiplier on the hull radius (absent = 1). Clamped to CMD_SIZE_MIN..CMD_SIZE_MAX. */
+  cmdSize?: number;
+  /** God-mode ICBM chart lock: the ship id this ship currently has locked, or null. Set by the owner's tab. */
+  icbmLockId?: number | null;
+  /** Something has an ICBM lock on this ship (a chart lock or a missile in flight). Recomputed by the sim each tick. */
+  icbmLocked?: boolean;
   personality?: BotPersonality;
   skill?: number; // 0.35..1.0 bot skill weight
   x: number;

@@ -23,7 +23,7 @@ import {
 } from './seaArt';
 import { NukeFx } from './nukeFx';
 import { areTeammates } from '../game/teams';
-import { drawIsland, drawLoot, drawShip } from './shipArt';
+import { drawIcbmLock, drawIsland, drawLoot, drawShip } from './shipArt';
 import { clearIslandSprites, warmStartupSprites } from './sprites';
 
 interface WakeTrail {
@@ -539,6 +539,13 @@ export class Renderer {
         labelLift.get(ship.id) ?? 0,
         areTeammates(localShip, ship) ? (ship.team ?? 0) : 0,
       );
+    }
+
+    // 9b. ICBM lock reticles: on whichever ship has a lock on it (the locker's target, or you when you are the target)
+    for (const ship of ships) {
+      if (!ship.icbmLocked || !ship.alive || ship.sinking > 0) continue;
+      if (!this.inView(ship.x, ship.y, ship.radius * 2 + 90)) continue;
+      drawIcbmLock(ctx, ship, world.time, this.reducedMotion, !this.nukeFx.hasIncoming(ship.id));
     }
 
     // 10. Particles (budgeted; Low thins secondary kinds harder)

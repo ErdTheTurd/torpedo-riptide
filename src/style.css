@@ -715,6 +715,17 @@ body {
   box-shadow: 2px 2px 0 rgba(13, 43, 54, 0.35);
 }
 
+.ghost-chip {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  padding: 3px 8px;
+  border: 1.5px dashed var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  white-space: nowrap;
+  box-shadow: 2px 2px 0 rgba(13, 43, 54, 0.35);
+}
+
 .buff-chip.ally {
   background: var(--paper);
   color: var(--ink);
@@ -1329,7 +1340,8 @@ body {
   }
 
   /* The hull panel already shows a GOD MODE chip; drop this one so the row clears the STBD button. */
-  .hud-top-left:has(.hud-auto-btn:not(.hidden)) .god-chip {
+  .hud-top-left:has(.hud-auto-btn:not(.hidden)) .god-chip,
+  .hud-top-left:has(.hud-auto-btn:not(.hidden)) .ghost-chip {
     display: none;
   }
 

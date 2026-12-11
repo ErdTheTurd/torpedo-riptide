@@ -1,6 +1,6 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { weatherCode } from '../game/commands';
-import { WORLD_SIZE } from '../game/constants';
+import { clampCmdSize, clampCmdSpeed, WORLD_SIZE } from '../game/constants';
 import { META_UPGRADES } from '../game/metaProgress';
 import type { DifficultyId } from '../game/difficulty';
 import { wrapDelta } from '../game/math';
@@ -33,7 +33,10 @@ import {
   type ActionMsg,
   type EventTuple,
   INPUT_FLAG_FRIENDLY,
+  INPUT_FLAG_GHOST,
   INPUT_FLAG_GOD,
+  multFromWire,
+  multToWire,
   type InputMsg,
   type LoadoutClaim,
   type LobbyMsg,
@@ -201,12 +204,22 @@ export class OnlineSession {
   private remoteGod = new Map<string, boolean>();
   /** Last /friendly state each remote player reported. */
   private remoteFriendly = new Map<string, boolean>();
+  /** Last /ghost, /size, /speed and ICBM chart lock each remote player reported. */
+  private remoteGhost = new Map<string, boolean>();
+  private remoteSize = new Map<string, number>();
+  private remoteSpeed = new Map<string, number>();
+  private remoteLock = new Map<string, number | null>();
   /** Team this tab picked in the waiting lobby (0 = Solo). Advertised in presence. */
   private localTeam = 0;
   /** This tab's /friendly toggle, sent in the input flags. */
   localFriendly = false;
   /** This tab's /god-mode toggle, sent in the input flags. */
   localGodMode = false;
+  /** This tab's /ghost, /size and /speed state and ICBM chart lock, sent with the input. */
+  localGhost = false;
+  localSize = 1;
+  localSpeed = 1;
+  localLock: number | null = null;
   private actionQueue = new Map<string, ActionKind[]>();
   /** Host: ICBM requests from god-mode players, as (sid, target ship id). */
   private nukeRequests: Array<{ sid: string; targetId: number }> = [];
@@ -217,7 +230,7 @@ export class OnlineSession {
   private forceFull = true;
   private lastFullAt = 0;
   private snapCount = 0;
-  private lastSent = { th: 0, tu: 0, ax: 0, ay: 0, fl: 0, at: 0 };
+  private lastSent = { th: 0, tu: 0, ax: 0, ay: 0, fl: 0, sz: 20, sp: 20, lk: 0, at: 0 };
   private loadoutClaims = new Map<string, LoadoutClaim>();
   private freshLoadouts: string[] = [];
   private upgradeChoices = new Map<string, string>();
@@ -515,6 +528,10 @@ export class OnlineSession {
         this.remoteInput.delete(sid);
         this.remoteGod.delete(sid);
         this.remoteFriendly.delete(sid);
+        this.remoteGhost.delete(sid);
+        this.remoteSize.delete(sid);
+        this.remoteSpeed.delete(sid);
+        this.remoteLock.delete(sid);
         this.actionQueue.delete(sid);
         this.loadoutClaims.delete(sid);
       }
@@ -623,6 +640,11 @@ export class OnlineSession {
     });
     this.remoteGod.set(msg.s, (msg.fl & INPUT_FLAG_GOD) !== 0);
     this.remoteFriendly.set(msg.s, (msg.fl & INPUT_FLAG_FRIENDLY) !== 0);
+    this.remoteGhost.set(msg.s, (msg.fl & INPUT_FLAG_GHOST) !== 0);
+    // The host never trusts a client's numbers: clamp, and fall back to stock when they are missing.
+    this.remoteSize.set(msg.s, clampCmdSize(multFromWire(msg.sz)));
+    this.remoteSpeed.set(msg.s, clampCmdSpeed(multFromWire(msg.sp)));
+    this.remoteLock.set(msg.s, Number.isInteger(msg.lk) && (msg.lk as number) > 0 ? (msg.lk as number) : null);
   }
 
   private onAction(msg: ActionMsg): void {
@@ -733,17 +755,28 @@ export class OnlineSession {
     if (input.holdStarboard) fl |= 4;
     if (this.localGodMode) fl |= INPUT_FLAG_GOD;
     if (this.localFriendly) fl |= INPUT_FLAG_FRIENDLY;
+    if (this.localGhost) fl |= INPUT_FLAG_GHOST;
+    const sz = multToWire(this.localSize);
+    const sp = multToWire(this.localSpeed);
+    const lk = this.localLock ?? 0;
     const elapsed = now - this.lastSent.at;
     const changed =
       Math.abs(th - this.lastSent.th) + Math.abs(tu - this.lastSent.tu) > 0.02 ||
       Math.abs(ax - this.lastSent.ax) + Math.abs(ay - this.lastSent.ay) > 8 ||
-      fl !== this.lastSent.fl;
+      fl !== this.lastSent.fl ||
+      sz !== this.lastSent.sz ||
+      sp !== this.lastSent.sp ||
+      lk !== this.lastSent.lk;
     const active = Math.abs(th) > 0.02 || Math.abs(tu) > 0.02 || (fl & 6) !== 0;
     if (!((changed && elapsed >= NET.inputMinIntervalMs) || elapsed >= (active ? NET.inputMinIntervalMs : NET.inputHeartbeatMs))) {
       return;
     }
-    this.lastSent = { th, tu, ax, ay, fl, at: now };
+    this.lastSent = { th, tu, ax, ay, fl, sz, sp, lk, at: now };
     const payload: InputMsg = { s: this.sid, th, tu, ax, ay, fl };
+    // Optional fields only ride along when they differ from stock, so older peers see the same message as before.
+    if (sz !== 20) payload.sz = sz;
+    if (sp !== 20) payload.sp = sp;
+    if (lk > 0) payload.lk = lk;
     this.stats.inputsSent += 1;
     void this.channel.send({ type: 'broadcast', event: 'in', payload });
   }
@@ -803,6 +836,20 @@ export class OnlineSession {
   /** Host: whether a remote player has /friendly on. */
   friendlyFor(sid: string): boolean | undefined {
     return this.remoteFriendly.get(sid);
+  }
+
+  /** Host: a remote player's /ghost, /size, /speed and ICBM chart lock (undefined until their first input). */
+  ghostFor(sid: string): boolean | undefined {
+    return this.remoteGhost.get(sid);
+  }
+  sizeFor(sid: string): number | undefined {
+    return this.remoteSize.get(sid);
+  }
+  speedFor(sid: string): number | undefined {
+    return this.remoteSpeed.get(sid);
+  }
+  lockFor(sid: string): number | null | undefined {
+    return this.remoteLock.get(sid);
   }
 
   /** Host: latest remote intents keyed by ship id. */

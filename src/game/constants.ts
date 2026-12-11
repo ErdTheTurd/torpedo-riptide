@@ -27,6 +27,25 @@ export const BASE_SHIP = {
 };
 
 export const CHARGE_TIME = 0.82;
+
+/** /speed and /size multiplier limits (shared by the command bar, the sim, and the wire format). */
+export const CMD_SPEED_MIN = 0.5;
+export const CMD_SPEED_MAX = 5;
+export const CMD_SIZE_MIN = 0.4;
+export const CMD_SIZE_MAX = 3;
+/** Multipliers are kept on a 0.05 grid so the wire stays a small integer and hull sprites stay cacheable. */
+export const CMD_MULT_STEP = 0.05;
+
+function snapMult(v: unknown, lo: number, hi: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 1;
+  const c = Math.min(hi, Math.max(lo, n));
+  return Number((Math.round(c / CMD_MULT_STEP) * CMD_MULT_STEP).toFixed(2));
+}
+/** Clamp + snap a /speed multiplier. Anything unusable becomes 1. */
+export const clampCmdSpeed = (v: unknown): number => snapMult(v, CMD_SPEED_MIN, CMD_SPEED_MAX);
+/** Clamp + snap a /size multiplier. Anything unusable becomes 1. */
+export const clampCmdSize = (v: unknown): number => snapMult(v, CMD_SIZE_MIN, CMD_SIZE_MAX);
 export const BOUNTY_MIN_SCORE = 70;
 export const BOUNTY_BONUS = 150;
 
