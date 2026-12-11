@@ -6,10 +6,17 @@ export type CommandResult = {
   ok: boolean;
   message: string;
   /** Ask the bar to stay open and switch to the "Deposit coins" amount prompt, or to show /help. */
-  prompt?: 'deposit' | 'help';
+  prompt?: 'deposit' | 'help' | 'cannon' | 'weather';
 };
 
-type BarMode = 'command' | 'deposit';
+type BarMode = 'command' | 'deposit' | 'cannon' | 'weather';
+
+/** Label, placeholder and button text for each amount-style prompt. */
+const PROMPTS: Record<Exclude<BarMode, 'command'>, { label: string; hint: string; go: string; aria: string; numeric: boolean }> = {
+  deposit: { label: 'Deposit coins', hint: 'Amount (e.g. 1000000 or 10m)', go: 'Deposit', aria: 'Amount of coins to deposit', numeric: true },
+  cannon: { label: 'Cannons per broadside', hint: 'Number (1 to 20, or reset)', go: 'Set', aria: 'Cannons per broadside', numeric: false },
+  weather: { label: 'Weather', hint: 'calm, storm, or whirlpool', go: 'Set', aria: 'Weather: calm, storm, or whirlpool', numeric: false },
+};
 
 export class CommandBar {
   readonly el: HTMLFormElement;
@@ -22,6 +29,8 @@ export class CommandBar {
   onCommand: ((cmd: string, args: string[]) => CommandResult) | null = null;
   /** Called when the Deposit prompt is submitted. Return ok=false to keep the prompt open with an error. */
   onDeposit: ((amountText: string) => CommandResult) | null = null;
+  /** Called when the /cannon or /weather prompt is submitted. */
+  onPromptSubmit: ((mode: 'cannon' | 'weather', text: string) => CommandResult) | null = null;
   onOpenChange: ((open: boolean) => void) | null = null;
   onNotice: ((msg: string) => void) | null = null;
   /** Called when /help (or /?) is run and the bar has closed. */
@@ -108,14 +117,27 @@ export class CommandBar {
 
   private setMode(mode: BarMode): void {
     this.mode = mode;
-    const deposit = mode === 'deposit';
-    this.el.classList.toggle('deposit-mode', deposit);
-    this.label.textContent = deposit ? 'Deposit coins' : 'Command';
-    this.input.placeholder = deposit ? 'Amount (e.g. 1000000 or 10m)' : '';
-    this.input.setAttribute('aria-label', deposit ? 'Amount of coins to deposit' : 'Command');
-    this.input.inputMode = deposit ? 'decimal' : 'text';
-    this.go.textContent = deposit ? 'Deposit' : 'Run';
+    const p = mode === 'command' ? null : PROMPTS[mode];
+    this.el.classList.toggle('deposit-mode', !!p);
+    this.label.textContent = p ? p.label : 'Command';
+    this.input.placeholder = p ? p.hint : '';
+    this.input.setAttribute('aria-label', p ? p.aria : 'Command');
+    this.input.inputMode = p?.numeric ? 'decimal' : 'text';
+    this.go.textContent = p ? p.go : 'Run';
     this.setError('');
+  }
+
+  /** True while any amount-style prompt (deposit, cannons, weather) is showing. */
+  isPrompt(): boolean {
+    return this.openState && this.mode !== 'command';
+  }
+
+  private enterPrompt(mode: Exclude<BarMode, 'command'>): void {
+    this.setMode(mode);
+    this.input.value = '';
+    window.setTimeout(() => {
+      if (this.openState && this.mode === mode) this.input.focus({ preventScroll: true });
+    }, 0);
   }
 
   private setError(msg: string): void {
@@ -132,8 +154,11 @@ export class CommandBar {
   }
 
   private run(raw: string): void {
-    if (this.mode === 'deposit') {
-      const res = this.onDeposit?.(raw) ?? { ok: false, message: 'Unknown command' };
+    if (this.mode !== 'command') {
+      const mode = this.mode;
+      const res =
+        (mode === 'deposit' ? this.onDeposit?.(raw) : this.onPromptSubmit?.(mode, raw.trim().toLowerCase())) ??
+        { ok: false, message: 'Unknown command' };
       if (!res.ok) {
         this.setError(res.message);
         this.input.select();
@@ -152,6 +177,10 @@ export class CommandBar {
     const res = this.onCommand?.(cmd, args) ?? { ok: false, message: 'Unknown command' };
     if (res.prompt === 'deposit') {
       this.enterDepositPrompt();
+      return;
+    }
+    if (res.prompt === 'cannon' || res.prompt === 'weather') {
+      this.enterPrompt(res.prompt);
       return;
     }
     if (res.prompt === 'help') {
@@ -230,4 +259,28 @@ export function parseCoinAmount(raw: string): number | null {
   const whole = Math.floor(value + 1e-6);
   if (whole <= 0) return null;
   return Math.min(whole, MAX_COIN_AMOUNT);
+}
+
+/** Parses /magnet, /fleet [on|off]. Same rules as /god-mode. */
+export function parseToggleArgs(args: string[], current: boolean): boolean | null {
+  return parseGodModeArgs(args, current);
+}
+
+/** /cannon value: 1..20, or reset/default/0 for the ship default (0). null when not understood. */
+export function parseCannonCount(raw: string): number | null {
+  const s = raw.trim().toLowerCase();
+  if (s === 'reset' || s === 'default' || s === 'off' || s === '0') return 0;
+  if (!/^\d{1,3}$/.test(s)) return null;
+  const n = Number(s);
+  if (n < 1) return null;
+  return Math.min(20, n);
+}
+
+/** /weather value. null when not understood. */
+export function parseWeather(raw: string): 'calm' | 'storm' | 'whirlpool' | null {
+  const s = raw.trim().toLowerCase();
+  if (s === 'calm' || s === 'clear') return 'calm';
+  if (s === 'storm' || s === 'rain') return 'storm';
+  if (s === 'whirlpool' || s === 'whirlpools') return 'whirlpool';
+  return null;
 }

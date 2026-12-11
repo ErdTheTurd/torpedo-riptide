@@ -2879,3 +2879,40 @@ body:not(.in-game) .command-bar {
     margin: 6px 0 6px;
   }
 }
+
+/* /magnet, /fleet, /cannon chips */
+.cmd-chips {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.cmd-chips.hidden {
+  display: none;
+}
+.cmd-chip {
+  font-size: 0.72rem;
+  padding: 2px 6px;
+}
+/* /tp chart: map only, no ship list */
+.tp-sheet {
+  max-width: min(560px, 94vw);
+}
+.tp-map-wrap {
+  position: relative;
+  width: min(480px, 84vw, 62vh);
+  aspect-ratio: 1 / 1;
+  margin: 8px auto;
+}
+.tp-map {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+@media (max-width: 520px) {
+  .cmd-chip {
+    font-size: 0.62rem;
+    padding: 1px 4px;
+  }
+}

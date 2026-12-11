@@ -1,4 +1,5 @@
 import { DT } from '../game/constants';
+import { applyShipCommand, decodeCommand, encodeCommand, type CommandOutcome, type ShipCommand } from '../game/commands';
 import {
   claimFirstSailBonus,
   computeCoinReward,
@@ -194,6 +195,23 @@ export class OnlineGame {
     if (!s.isConnected) return false;
     s.sendNuke(targetId);
     return true;
+  }
+
+  /**
+   * Slash command (/tp, /magnet, /freeze, /fleet, /weather, /cannon) for this tab's ship. The host runs
+   * it in its world; a client asks the host. Returns the host's message, or a short local one for clients.
+   */
+  runCommand(cmd: ShipCommand): CommandOutcome {
+    const s = this.session;
+    if (!s || this.phase !== 'playing') return { ok: false, message: 'Works during a match' };
+    if (this.hosting && this.world) {
+      const me = this.world.ships.find((sh) => sh.sid === s.sid);
+      if (!me) return { ok: false, message: 'No ship' };
+      return applyShipCommand(this.world, me.id, cmd);
+    }
+    if (!s.isConnected) return { ok: false, message: 'Not connected' };
+    s.sendCommand(encodeCommand(cmd));
+    return { ok: true, message: '' };
   }
 
   tick(dt: number, sampleInput: () => InputState, paused: boolean): WorldState | null {
@@ -508,6 +526,11 @@ export class OnlineGame {
       for (const req of s.drainNukeRequests()) {
         const shooter = world.ships.find((sh) => sh.sid === req.sid);
         if (shooter) launchNuke(world, shooter.id, req.targetId);
+      }
+      for (const req of s.drainCommandRequests()) {
+        const cmd = decodeCommand(req.k);
+        const shooter = world.ships.find((sh) => sh.sid === req.sid);
+        if (cmd && shooter) applyShipCommand(world, shooter.id, cmd);
       }
       stepSim(world, intents);
       this.hostTicks++;
