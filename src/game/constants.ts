@@ -66,3 +66,7 @@ export const MOUSE_STEER_KEY = 'tr_mouse_steer_v1';
 export const TUTORIAL_KEY = 'tr_tut_done_v1';
 /** Coins, owned & equipped cosmetics — local only, no accounts. */
 export const COSMETICS_KEY = 'tr_cosmetics_v1';
+/** Backup mirror of the save, used if the primary is missing or unreadable. */
+export const COSMETICS_BACKUP_KEY = 'tr_cosmetics_v1_bak';
+/** Last unreadable save blob, kept so a bad write never destroys it outright. */
+export const COSMETICS_CORRUPT_KEY = 'tr_cosmetics_v1_corrupt';
