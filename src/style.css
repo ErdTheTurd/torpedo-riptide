@@ -1312,6 +1312,27 @@ body {
     display: none;
   }
 
+  /* God mode piles Pause, /, ICBM, Auto Drive and the chip on one bottom row: keep it on-screen. */
+  .hud-top-left:has(.hud-auto-btn:not(.hidden)) {
+    gap: 4px;
+    max-width: calc(100vw - 12px);
+  }
+
+  .hud-top-left:has(.hud-auto-btn:not(.hidden)) .hud-fps {
+    display: none;
+  }
+
+  .hud-icbm-btn,
+  .hud-auto-btn {
+    font-size: 0.74rem;
+    padding: 4px 8px;
+  }
+
+  /* The hull panel already shows a GOD MODE chip; drop this one so the row clears the STBD button. */
+  .hud-top-left:has(.hud-auto-btn:not(.hidden)) .god-chip {
+    display: none;
+  }
+
   .hud-fps {
     font-size: 0.62rem;
     opacity: 0.7;
@@ -2188,7 +2209,8 @@ body.touch-ui .hud-cmd-btn {
 }
 
 #ui-root > .hud-top-left > .hud-cmd-btn,
-#ui-root > .hud-top-left > .hud-icbm-btn {
+#ui-root > .hud-top-left > .hud-icbm-btn,
+#ui-root > .hud-top-left > .hud-auto-btn {
   pointer-events: auto;
 }
 
@@ -2211,6 +2233,35 @@ body.touch-ui .hud-cmd-btn {
 
 .hud-icbm-btn:active {
   transform: translate(1px, 1px);
+}
+
+/* God-mode Auto Drive toggle: same parchment stamp as ICBM; inked rust-red with a gold rule when on. */
+.hud-auto-btn {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  padding: 5px 11px;
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  background: linear-gradient(155deg, rgba(240, 230, 208, 0.96), rgba(214, 196, 158, 0.94));
+  border-radius: 14px 225px 14px 255px / 225px 14px 255px 14px;
+  box-shadow: 2px 2px 0 rgba(13, 43, 54, 0.38);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hud-auto-btn:active {
+  transform: translate(1px, 1px);
+}
+
+.hud-auto-btn.active {
+  color: var(--paper);
+  background: linear-gradient(155deg, var(--rust), #8f3f2a);
+  box-shadow:
+    2px 2px 0 rgba(13, 43, 54, 0.45),
+    inset 0 -3px 0 #d9a441;
 }
 
 /* ICBM target chart */

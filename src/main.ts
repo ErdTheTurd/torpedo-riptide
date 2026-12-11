@@ -7,6 +7,7 @@ import {
   type CoinBreakdown,
 } from './game/cosmetics';
 import { loadDifficulty, saveDifficulty, type DifficultyId } from './game/difficulty';
+import { AutoDrive } from './game/autodrive';
 import { choosePath, chooseUpgrade, createWorld, launchNuke, stepSim } from './game/sim';
 import type { InputState, ShipPath, WorldState } from './game/types';
 import { emptyInput } from './game/types';
@@ -22,6 +23,7 @@ import {
   CommandBar,
   MAX_COIN_AMOUNT,
   parseCoinAmount,
+  parseAutoDriveArgs,
   parseFriendlyArgs,
   parseGiveCoins,
   parseGodModeArgs,
@@ -59,6 +61,9 @@ let onlineActive = false;
 let godMode = false;
 /** /friendly toggle: your shots, rams, homing and ICBMs spare your lobby teammates. */
 let friendlyMode = false;
+/** /god-mode Auto Drive: the ship hunts hands-free. Always off outside god mode and outside a match. */
+let autoDriveOn = false;
+const autoDrive = new AutoDrive();
 
 function resize(): void {
   renderer.resize();
@@ -119,12 +124,36 @@ shop.onChange = () => {
 hud.setSettingsHandler(() => {
   if (playing) togglePause(!paused);
 });
+function setAutoDrive(on: boolean): void {
+  const next = on && godMode && playing;
+  if (next !== autoDriveOn) autoDrive.reset();
+  autoDriveOn = next;
+  hud.setAutoDriveActive(next);
+  if (next) input.clearHeld();
+}
+
+/** The local player's input for one tick: your hands, or Auto Drive's when it is on. */
+function sampleInput(): InputState {
+  const manual = input.sample();
+  if (!autoDriveOn || !godMode || !world || world.gameOver) return manual;
+  return autoDrive.compute(world, manual, performance.now() / 1000);
+}
+
+hud.setAutoDriveHandler(() => {
+  if (!godMode || !playing) return;
+  setAutoDrive(!autoDriveOn);
+  hud.showToast(autoDriveOn ? 'Auto Drive on. Hunting.' : 'Auto Drive off. Helm is yours.');
+});
+
 function setGodMode(on: boolean): void {
   godMode = on;
   online?.setGodMode(on);
   applyLocalGodMode();
   hud.setGodBadge(on && playing);
-  if (!on) icbm.close();
+  if (!on) {
+    icbm.close();
+    setAutoDrive(false);
+  }
 }
 
 icbm.isFriendly = () => friendlyMode;
@@ -200,6 +229,19 @@ commandBar.onCommand = (cmd, args) => {
       ok: true,
       message: onlineActive || online ? 'Friendly mode on' : 'Friendly mode on (applies to online teammates)',
     };
+  }
+  if (cmd === 'autodrive' || cmd === 'auto-drive') {
+    if (!godMode) {
+      setAutoDrive(false);
+      const toast = 'Auto Drive needs /god-mode first';
+      hud.showToast(toast);
+      return { ok: false, message: toast };
+    }
+    const next = parseAutoDriveArgs(args, autoDriveOn);
+    if (next === null) return { ok: false, message: 'Use /autodrive, /autodrive on, or /autodrive off' };
+    if (!playing) return { ok: false, message: 'Auto Drive works during a match' };
+    setAutoDrive(next);
+    return { ok: true, message: next ? 'Auto Drive on' : 'Auto Drive off' };
   }
   const give = parseGiveCoins([cmd, ...args]);
   if (give.kind === 'prompt') return { ok: true, message: '', prompt: 'deposit' };
@@ -303,6 +345,7 @@ function startRun(name: string): void {
   hud.setOnlineTag(null);
   world = createWorld(name);
   playing = true;
+  setAutoDrive(false);
   applyLocalGodMode();
   applyLocalFriendly();
   hud.setGodBadge(godMode);
@@ -326,6 +369,7 @@ async function beginOnline(name: string): Promise<void> {
       if (view) menu.showLobby(view);
     },
     onPlaying: () => {
+      setAutoDrive(false);
       hud.setGodBadge(godMode);
       playing = true;
       paused = false;
@@ -369,6 +413,7 @@ async function cancelOnlineToTitle(): Promise<void> {
   }
   onlineActive = false;
   playing = false;
+  setAutoDrive(false);
   paused = false;
   world = null;
   hud.setOnlineTag(null);
@@ -393,6 +438,7 @@ async function returnToHarbor(): Promise<void> {
   hud.setOnlineTag(null);
   paused = false;
   playing = false;
+  setAutoDrive(false);
   world = null;
   document.body.classList.remove('in-game');
   setTouchVisible(false);
@@ -438,6 +484,7 @@ function bankRunCoins(): CoinBreakdown | null {
 
 async function endRun(): Promise<void> {
   playing = false;
+  setAutoDrive(false);
   paused = false;
   document.body.classList.remove('in-game');
   setTouchVisible(false);
@@ -510,7 +557,7 @@ function onlineFrame(now: number, render: boolean): void {
   if (!game) return;
   const dt = onlineDt(now);
   const sample = () => {
-    latestInput = input.sample();
+    latestInput = sampleInput();
     return latestInput;
   };
   // Online world keeps ticking while Pause overlay is open.
@@ -585,7 +632,7 @@ function frame(now: number): void {
       if (godMode) applyLocalGodMode();
       if (friendlyMode) applyLocalFriendly();
       while (accum >= DT && steps < 5) {
-        latestInput = input.sample();
+        latestInput = sampleInput();
         stepSim(world, latestInput);
         renderer.ingestStepEvents(world);
         sfx.handleEvents(world.events);
@@ -650,6 +697,7 @@ declare global {
       leaveOnline: () => Promise<void>;
       setGodMode: (on: boolean) => void;
       godMode: () => boolean;
+      autoDrive: () => boolean;
       runCommand: (text: string) => string;
       shortenLobby: (ms?: number) => void;
       version: string;
@@ -722,6 +770,7 @@ window.__TR = {
   },
   setGodMode: (on) => setGodMode(on),
   godMode: () => godMode,
+  autoDrive: () => autoDriveOn,
   runCommand: (text) => {
     const parts = text.trim().replace(/^\/+/, '').toLowerCase().split(/\s+/);
     const res = commandBar.onCommand?.(parts[0] ?? '', parts.slice(1));

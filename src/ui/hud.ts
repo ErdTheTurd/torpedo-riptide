@@ -65,6 +65,8 @@ export class Hud {
   private friendlyChip: HTMLElement;
   private cmdBtn: HTMLButtonElement;
   private icbmBtn: HTMLButtonElement;
+  private autoBtn: HTMLButtonElement;
+  private onAutoDrive: (() => void) | null = null;
   private onCommandOpen: (() => void) | null = null;
   private onIcbmOpen: (() => void) | null = null;
 
@@ -148,6 +150,14 @@ export class Hud {
     this.icbmBtn.title = 'Fire an ICBM at any ship';
     this.icbmBtn.setAttribute('aria-label', 'Open ICBM target chart');
     this.icbmBtn.addEventListener('click', () => this.onIcbmOpen?.());
+    this.autoBtn = document.createElement('button');
+    this.autoBtn.type = 'button';
+    this.autoBtn.className = 'hud-auto-btn hidden';
+    this.autoBtn.textContent = 'Auto Drive';
+    this.autoBtn.title = 'Let the ship hunt and sink enemies on its own';
+    this.autoBtn.setAttribute('aria-label', 'Toggle Auto Drive');
+    this.autoBtn.setAttribute('aria-pressed', 'false');
+    this.autoBtn.addEventListener('click', () => this.onAutoDrive?.());
     this.godChip = document.createElement('div');
     this.godChip.className = 'god-chip hidden';
     this.godChip.textContent = 'God mode';
@@ -155,7 +165,7 @@ export class Hud {
     this.friendlyChip.className = 'friendly-chip hidden';
     this.friendlyChip.textContent = 'Friendly';
     this.friendlyChip.title = 'You cannot hurt your teammates (/friendly)';
-    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.godChip, this.friendlyChip, this.onlineChip, this.fpsText);
+    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.autoBtn, this.godChip, this.friendlyChip, this.onlineChip, this.fpsText);
 
     this.feedEl = document.createElement('div');
     this.feedEl.className = 'sink-feed';
@@ -224,6 +234,18 @@ export class Hud {
     this.godChip.classList.toggle('hidden', !on);
     // The ICBM button only exists while god mode is on.
     this.icbmBtn.classList.toggle('hidden', !on);
+    this.autoBtn.classList.toggle('hidden', !on);
+    if (!on) this.setAutoDriveActive(false);
+  }
+
+  setAutoDriveHandler(fn: () => void): void {
+    this.onAutoDrive = fn;
+  }
+
+  setAutoDriveActive(on: boolean): void {
+    this.autoBtn.classList.toggle('active', on);
+    this.autoBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    this.autoBtn.textContent = on ? 'Auto Drive: ON' : 'Auto Drive';
   }
 
   setFriendlyBadge(on: boolean): void {
