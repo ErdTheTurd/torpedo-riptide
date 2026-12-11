@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "build:preview": "tsc && vite build --base ./ --outDir preview",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "esbuild scripts/tp-here-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/tphere.mjs && node /tmp/tphere.mjs && esbuild scripts/more-cmds-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/mc.mjs && node /tmp/mc.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.2",
