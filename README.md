@@ -25,7 +25,7 @@ npm run build
 - **Space / F** — torpedo
 - Optional mouse steer (ship heads toward cursor)
 - Touch: virtual stick + PORT / STARBOARD / TORPEDO
-- **/** (or the **/** button on touch): local command bar. `/god-mode` toggles God mode (also `/god-mode on` / `off`). Commands stay on your device; there is no chat.
+- **/** (or the **/** button on touch): local command bar. `/god-mode` toggles God mode (also `/god-mode on` / `off`). Commands stay on your device; there is no chat. While God mode is on, the **Auto Drive** button (or `/autodrive`, `/autodrive on`, `/autodrive off`) lets the ship hunt and sink enemies on its own, around islands, until you switch it off. It honors `/friendly`.
 
 ## License
 
