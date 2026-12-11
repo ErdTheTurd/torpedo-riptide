@@ -20,7 +20,7 @@ import {
   loadDifficulty,
   pickPersonality,
 } from './difficulty';
-import { angleDiff, clamp, moveTowardAngle, wrapCoord, wrapDelta } from './math';
+import { angleDiff, clamp, moveTowardAngle, normalizeAngle, wrapCoord, wrapDelta } from './math';
 import { makeBotName, sanitizeNickname } from './names';
 import { consumeArmedBoosts, loadCosmetics, randomBotCosmetics, type EquippedCosmetics } from './cosmetics';
 import {
@@ -377,6 +377,7 @@ export function createWorld(
   player.shopSpeedMult = mods.speedMult;
   player.shopTorpBonus = mods.startTorps + (mods.spareTorps ? 1 : 0);
   player.shopHomingLevel = mods.homingLevel;
+  player.shopIslandDodge = mods.islandDodge;
   player.angle = -0.22;
   player.invuln = SPAWN_INVULN + mods.spawnShieldBonus;
   if (mods.headStartScore > 0) {
@@ -700,6 +701,7 @@ function fireTorpedo(world: WorldState, ship: ShipState): void {
     maxLife: ship.godMode ? GOD.homingLife : BASE_SHIP.torpedoLife,
     wakePhase: 0,
     ...homingForShooter(ship),
+    ...(dodgesIslands(ship) ? { avoid: true, baseAngle: ship.angle } : {}),
   });
   spawnParticle(world, 'foam', ox, oy, 0, 0, 11, 0.38, ship.angle);
   world.events.push({ type: 'torpedo_fire', x: ox, y: oy, shipId: ship.id });
@@ -812,6 +814,11 @@ function homingForShooter(ship: ShipState): Partial<Torpedo> {
   return { homing: true, targetId: null, homingTurn: homingTurnForLevel(lv), homingRange: homingRangeForLevel(lv) };
 }
 
+/** /god-mode shooters and owners of the shop Island-Dodging Torpedoes fire torpedoes that skirt islands. */
+function dodgesIslands(ship: ShipState): boolean {
+  return ship.godMode || (!ship.isBot && !!ship.shopIslandDodge);
+}
+
 /** Nearest living enemy within homing range (wrap-aware), or null. */
 function acquireHomingTarget(world: WorldState, t: Torpedo): ShipState | null {
   let best: ShipState | null = null;
@@ -829,8 +836,11 @@ function acquireHomingTarget(world: WorldState, t: Torpedo): ShipState | null {
   return best;
 }
 
-/** God-mode heat seeker: lock the nearest enemy, lead its motion, and turn hard toward it at constant speed. */
-function steerHomingTorpedo(world: WorldState, t: Torpedo): void {
+/**
+ * God-mode heat seeker: lock the nearest enemy and lead its motion. Returns the heading it wants, how far
+ * the aim point is, and its turn rate; the caller turns the torpedo (after island avoidance, when it has it).
+ */
+function homingGoal(world: WorldState, t: Torpedo): { angle: number; dist: number; turn: number } | null {
   let target: ShipState | null = null;
   if (t.targetId != null) {
     const cur = world.ships.find((s) => s.id === t.targetId);
@@ -842,7 +852,7 @@ function steerHomingTorpedo(world: WorldState, t: Torpedo): void {
   }
   if (!target) target = acquireHomingTarget(world, t);
   t.targetId = target ? target.id : null;
-  if (!target) return;
+  if (!target) return null;
 
   const speed = Math.max(60, Math.hypot(t.vx, t.vy));
   const dx = wrapDelta(target.x - t.x, WORLD_SIZE);
@@ -850,12 +860,169 @@ function steerHomingTorpedo(world: WorldState, t: Torpedo): void {
   const lead = Math.min(1.1, Math.hypot(dx, dy) / speed);
   const aimX = dx + target.vx * lead;
   const aimY = dy + target.vy * lead;
-  const want = Math.atan2(aimY, aimX);
-  const heading = Math.atan2(t.vy, t.vx);
-  const next = moveTowardAngle(heading, want, (t.homingTurn ?? GOD.homingTurn) * DT);
+  return { angle: Math.atan2(aimY, aimX), dist: Math.hypot(dx, dy), turn: t.homingTurn ?? GOD.homingTurn };
+}
+
+/** Re-aim a torpedo at constant speed, turning at most `turn` rad/s toward `want`. */
+function turnTorpedo(t: Torpedo, want: number, turn: number): void {
+  const speed = Math.max(60, Math.hypot(t.vx, t.vy));
+  const next = moveTowardAngle(Math.atan2(t.vy, t.vx), want, turn * DT);
   t.vx = Math.cos(next) * speed;
   t.vy = Math.sin(next) * speed;
   t.angle = next;
+}
+
+// --- Island-dodging torpedoes -------------------------------------------------------------
+// The sim blows a torpedo up at 0.94 x island radius, but the drawn shore bulges to ~1.12 x. The
+// keep-clear ring sits outside the bulge so a torpedo skirting an island never touches sand.
+const DODGE_RING_SCALE = 1.12;
+const DODGE_RING_PAD = 28;
+/** Final approach on a ship hugging a shore: only the real collision circle (plus a hair) counts. */
+const DODGE_CLOSE_PAD = 14;
+const DODGE_CLOSE_RANGE = 220;
+/** Right after skirting an island the straight-to-goal line must clear a fatter ring, so the arc never chatters on its edge. */
+const DODGE_STICKY = 1.12;
+/** Candidate headings are tried this far apart, fanning out from the goal heading. */
+const DODGE_STEP = 0.05;
+const DODGE_TURN_MIN = 3.4;
+const DODGE_TURN_MAX = 9;
+const DODGE_UNGUIDED_RETURN_TURN = 2.2;
+/** Stay on the side already chosen unless the other side is this many radians better. */
+const DODGE_SIDE_LOYALTY = 0.7;
+/** A committed heading keeps being flown while it clears the ring minus this much. */
+const DODGE_SLACK = 12;
+
+function islandRing(isl: Island): number {
+  return isl.radius * DODGE_RING_SCALE + DODGE_RING_PAD;
+}
+
+/** Distance along `heading` to the first keep-clear ring it enters within maxDist, or null when the way is clear. */
+function islandBlockDist(
+  islands: Island[],
+  t: Torpedo,
+  heading: number,
+  maxDist: number,
+  ringFor: (isl: Island) => number,
+): number | null {
+  const fx = Math.cos(heading);
+  const fy = Math.sin(heading);
+  let best: number | null = null;
+  for (const isl of islands) {
+    const dx = wrapDelta(isl.x - t.x, WORLD_SIZE);
+    const dy = wrapDelta(isl.y - t.y, WORLD_SIZE);
+    const ring = ringFor(isl);
+    const a = dx * fx + dy * fy;
+    if (a <= 0) continue; // behind us (or already pulling away from it)
+    const l = fx * dy - fy * dx;
+    if (Math.abs(l) >= ring) continue;
+    const entry = Math.hypot(dx, dy) < ring ? 0 : a - Math.sqrt(ring * ring - l * l);
+    if (entry > maxDist) continue;
+    if (best == null || entry < best) best = entry;
+  }
+  return best;
+}
+
+/**
+ * Steer an island-dodging torpedo. `goal` is the heading it would fly with no islands (the lock-on aim, or
+ * its launch heading); null leaves it alone when nothing is in the way (e.g. riding a current).
+ *
+ * Fans candidate headings out from the goal, left and right, and takes the nearest one whose lookahead line
+ * clears every island's keep-clear ring: that bends round the shore on the tangent, never squeezes into a gap
+ * between two islands, and still chases the lock because the goal is always tried first. The side it picks
+ * sticks (loyalty) until the way ahead is clear, so the arc never flips mid-curve.
+ */
+function steerAroundIslands(
+  world: WorldState,
+  t: Torpedo,
+  goal: number | null,
+  goalDist: number,
+  goalTurn: number,
+): void {
+  const islands = world.islands;
+  const speed = Math.max(60, Math.hypot(t.vx, t.vy));
+  const heading = Math.atan2(t.vy, t.vx);
+  const lookahead = speed * 0.95 + 60;
+  const closing = goal != null && goalDist < DODGE_CLOSE_RANGE;
+  const baseRing = (isl: Island) => (closing ? isl.radius * 0.94 + DODGE_CLOSE_PAD : islandRing(isl));
+  const goalRing = (isl: Island) => (t.avoidHold != null && t.avoidHold > 0 && !closing ? baseRing(isl) * DODGE_STICKY : baseRing(isl));
+
+  const hardBlock = islandBlockDist(islands, t, heading, lookahead, baseRing);
+  const aim = goal ?? heading;
+  const goalReach = goal != null ? Math.min(lookahead * 1.6, Math.max(0, goalDist - 20)) : lookahead;
+  const goalBlocked = islandBlockDist(islands, t, aim, goalReach, goalRing) != null;
+
+  if (hardBlock == null && !goalBlocked) {
+    if (t.avoidHold != null && t.avoidHold > 0) {
+      t.avoidHold -= DT;
+      if (t.avoidHold <= 0) {
+        t.avoidSide = undefined;
+        t.avoidWant = undefined;
+      }
+    }
+    if (goal != null) turnTorpedo(t, goal, goalTurn);
+    return;
+  }
+
+  // Nearest clear heading on each side of the aim.
+  const maxK = Math.ceil(Math.PI / DODGE_STEP);
+  const clearOffset = [Infinity, Infinity];
+  for (let s = 0; s < 2; s++) {
+    const sign = s === 0 ? -1 : 1;
+    for (let k = 1; k <= maxK; k++) {
+      if (islandBlockDist(islands, t, aim + sign * k * DODGE_STEP, lookahead, baseRing) == null) {
+        // Bisect between the blocked and the clear step so the wanted heading is the true tangent, not a staircase.
+        let lo = (k - 1) * DODGE_STEP;
+        let hi = k * DODGE_STEP;
+        for (let i = 0; i < 6; i++) {
+          const mid = (lo + hi) / 2;
+          if (islandBlockDist(islands, t, aim + sign * mid, lookahead, baseRing) == null) hi = mid;
+          else lo = mid;
+        }
+        clearOffset[s] = hi + 0.012;
+        break;
+      }
+    }
+  }
+  let sideIdx: number;
+  const keep = t.avoidSide === -1 ? 0 : t.avoidSide === 1 ? 1 : -1;
+  if (keep >= 0 && clearOffset[keep]! < Infinity && clearOffset[keep]! <= clearOffset[1 - keep]! + DODGE_SIDE_LOYALTY) {
+    sideIdx = keep;
+  } else {
+    sideIdx = clearOffset[0]! <= clearOffset[1]! ? 0 : 1;
+  }
+  t.avoidSide = sideIdx === 0 ? -1 : 1;
+  t.avoidHold = 0.9;
+
+  let want: number;
+  if (clearOffset[sideIdx]! < Infinity) {
+    want = normalizeAngle(aim + (sideIdx === 0 ? -1 : 1) * clearOffset[sideIdx]!);
+  } else {
+    // Boxed in on every side: turn toward whichever heading has the most open water ahead.
+    let bestEntry = -1;
+    want = heading;
+    for (let k = 0; k < 2 * maxK; k++) {
+      const h = heading + k * DODGE_STEP * (k % 2 ? 1 : -1);
+      const e = islandBlockDist(islands, t, h, lookahead * 2, baseRing) ?? Infinity;
+      if (e > bestEntry) {
+        bestEntry = e;
+        want = normalizeAngle(h);
+      }
+    }
+  }
+  // Hysteresis: if the heading chosen last tick still clears (with a little slack) and bends less than the
+  // fresh pick, keep it. Stops a marginal gap between two islands from flicking the torpedo left and right.
+  if (t.avoidWant != null) {
+    const prevOff = angleDiff(aim, t.avoidWant);
+    const newOff = angleDiff(aim, want);
+    const slack = (isl: Island) => baseRing(isl) - DODGE_SLACK;
+    if (prevOff * newOff > 0 && Math.abs(prevOff) < Math.abs(newOff) && islandBlockDist(islands, t, t.avoidWant, lookahead, slack) == null) {
+      want = t.avoidWant;
+    }
+  }
+  t.avoidWant = want;
+  const urgency = hardBlock != null ? clamp(1 - hardBlock / lookahead, 0, 1) : 0.3;
+  const turn = Math.max(goalTurn, DODGE_TURN_MIN + (DODGE_TURN_MAX - DODGE_TURN_MIN) * urgency * urgency);
+  turnTorpedo(t, want, turn);
 }
 
 function damageShip(
@@ -1619,11 +1786,19 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     // Riptide current boosts & gently curves torpedoes!
     const cur = sampleCurrent(world.currents, t.x, t.y);
     if (t.homing) {
-      steerHomingTorpedo(world, t);
-    } else if (cur.inCurrent) {
-      t.vx += cur.vx * 1.35 * DT;
-      t.vy += cur.vy * 1.35 * DT;
-      t.angle = Math.atan2(t.vy, t.vx);
+      const goal = homingGoal(world, t);
+      if (t.avoid) steerAroundIslands(world, t, goal ? goal.angle : null, goal ? goal.dist : Infinity, goal ? goal.turn : 0);
+      else if (goal) turnTorpedo(t, goal.angle, goal.turn);
+    } else {
+      if (cur.inCurrent) {
+        t.vx += cur.vx * 1.35 * DT;
+        t.vy += cur.vy * 1.35 * DT;
+        t.angle = Math.atan2(t.vy, t.vx);
+      }
+      // Unguided dodger: skirt islands, then ease back onto its launch line (unless a current has it).
+      if (t.avoid) {
+        steerAroundIslands(world, t, cur.inCurrent ? null : (t.baseAngle ?? null), Infinity, DODGE_UNGUIDED_RETURN_TURN);
+      }
     }
 
     t.x = wrapCoord(t.x + t.vx * DT, WORLD_SIZE);
@@ -1917,6 +2092,7 @@ function applyHumanLoadout(ship: ShipState, opts: HumanSpawnOpts): void {
   ship.shopSpeedMult = mods.speedMult;
   ship.shopTorpBonus = mods.startTorps + (mods.spareTorps ? 1 : 0);
   ship.shopHomingLevel = mods.homingLevel;
+  ship.shopIslandDodge = mods.islandDodge;
   ship.shopLootMagnet = mods.lootMagnet;
   ship.extraLives = mods.extraLives;
   ship.invuln = Math.max(ship.invuln, SPAWN_INVULN + mods.spawnShieldBonus);
