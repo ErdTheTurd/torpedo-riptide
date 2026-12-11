@@ -1,9 +1,10 @@
-import { DT, MUTE_KEY, NICK_KEY } from './game/constants';
+import { COSMETICS_BACKUP_KEY, COSMETICS_KEY, DT, MUTE_KEY, NICK_KEY } from './game/constants';
 import {
   claimFirstSailBonus,
   computeCoinReward,
   grantCoins,
   loadCosmetics,
+  reloadCosmetics,
   type CoinBreakdown,
 } from './game/cosmetics';
 import { loadDifficulty, saveDifficulty, type DifficultyId } from './game/difficulty';
@@ -791,6 +792,22 @@ window.addEventListener('beforeunload', () => {
 });
 document.addEventListener('visibilitychange', () => {
   online?.setHidden(document.visibilityState === 'hidden');
+  if (document.visibilityState === 'visible') syncProgressFromStorage();
+});
+
+/**
+ * Saved coins/upgrades live in localStorage. When this tab comes back (visibility, bfcache pageshow)
+ * or another tab writes the save (storage event), re-read storage so the menu and Shipwright show
+ * the latest purse. Reads never write a default over a real save (see cosmetics.ts).
+ */
+function syncProgressFromStorage(): void {
+  reloadCosmetics();
+  refreshCoinDisplays();
+}
+window.addEventListener('pageshow', () => syncProgressFromStorage());
+window.addEventListener('focus', () => syncProgressFromStorage());
+window.addEventListener('storage', (e) => {
+  if (e.key === null || e.key === COSMETICS_KEY || e.key === COSMETICS_BACKUP_KEY) syncProgressFromStorage();
 });
 
 /** Hidden tabs stop getting rAF. Online play keeps stepping on this timer instead (clamped to ~1 Hz by browsers). */
