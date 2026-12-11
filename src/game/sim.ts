@@ -1,4 +1,5 @@
 import { chooseBotPath, computeBotInput } from './ai';
+import { fireEscortVolley, stepCommandEffects } from './commands';
 import {
   BASE_SHIP,
   BOUNTY_BONUS,
@@ -612,7 +613,8 @@ function fireBroadside(
 
   const c = clamp(charge, 0, 1);
   const sideAngle = ship.angle + (side === 'port' ? -Math.PI / 2 : Math.PI / 2);
-  const count = stats.cannonCount;
+  const count = ship.cannonOverride ?? stats.cannonCount;
+  const big = Math.max(0, count - 6);
   const powderMult = ship.powderTimer > 0 ? 1.3 : 1;
   const isChain = ship.chainShotReady;
   if (isChain) {
@@ -621,7 +623,7 @@ function fireBroadside(
   }
 
   // Charging tightens spread, increases speed/range, and adds damage punch!
-  const spread = (0.28 - c * 0.16) * (isChain ? 0.85 : 1);
+  const spread = (0.28 - c * 0.16) * (isChain ? 0.85 : 1) + big * 0.035;
   const speed = stats.cannonSpeed * (1 + c * 0.34);
   const range = stats.cannonRange * (1 + c * 0.38);
   const botDmg =
@@ -630,11 +632,13 @@ function fireBroadside(
 
   for (let i = 0; i < count; i++) {
     const frac = count === 1 ? 0 : i / (count - 1) - 0.5;
-    const along = frac * ship.radius * 1.15;
+    const along = frac * ship.radius * (1.15 + Math.min(big, 8) * 0.06);
+    // A big /cannon broadside staggers its shots: alternating high and low arcs.
+    const stagger = big > 0 ? (i % 2 === 0 ? 1 : -1) * Math.min(1, big / 6) : 0;
     const ox = ship.x + Math.cos(ship.angle) * along + Math.cos(sideAngle) * (ship.radius * 0.65);
     const oy = ship.y + Math.sin(ship.angle) * along + Math.sin(sideAngle) * (ship.radius * 0.65);
     const ang = sideAngle + frac * spread + rng.range(-0.04, 0.04) * (1 - c * 0.6);
-    const life = range / speed;
+    const life = (range / speed) * (1 + stagger * 0.06);
     world.cannonballs.push({
       id: world.nextId++,
       ownerId: ship.id,
@@ -643,13 +647,14 @@ function fireBroadside(
       vx: Math.cos(ang) * speed + ship.vx * 0.22,
       vy: Math.sin(ang) * speed + ship.vy * 0.22,
       z: 6,
-      vz: 48 + c * 14,
+      vz: 48 + c * 14 + stagger * 9,
       damage: dmg,
       life,
       maxLife: life,
       chainShot: isChain,
       charged: c >= 0.5,
     });
+    if (count > 8 && i % 2 === 1) continue;
     spawnParticle(world, 'muzzle', ox, oy, Math.cos(ang) * 40, Math.sin(ang) * 40, 8 + c * 4, 0.22, ang);
     spawnParticle(
       world,
@@ -663,6 +668,7 @@ function fireBroadside(
       rng.range(0, Math.PI * 2),
     );
   }
+  if (ship.fleetOn) fireEscortVolley(world, ship, side, c);
   breakSpawnProtection(ship);
   // Recoil heel
   ship.heel = clamp(ship.heel + (side === 'port' ? 0.5 : -0.5), -1, 1);
@@ -1531,7 +1537,16 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     }
 
     let inp: InputState;
-    if (ship.isBot) {
+    const frozen = (ship.freezeTimer ?? 0) > 0;
+    if (frozen) {
+      ship.freezeTimer = Math.max(0, ship.freezeTimer! - DT);
+      inp = emptyInput();
+      ship.portCharge = 0;
+      ship.starCharge = 0;
+      ship.angVel *= 0.8;
+      ship.vx *= 0.9;
+      ship.vy *= 0.9;
+    } else if (ship.isBot) {
       inp = computeBotInput(world, ship, DT, rng);
     } else if (playerInput instanceof Map) {
       inp = playerInput.get(ship.id) ?? emptyInput();
@@ -1731,6 +1746,9 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
       }
     }
   }
+
+  // /weather, whirlpools, /fleet escorts and /magnet
+  stepCommandEffects(world);
 
   // Step cannonballs
   for (let i = world.cannonballs.length - 1; i >= 0; i--) {

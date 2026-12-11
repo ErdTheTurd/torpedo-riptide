@@ -75,6 +75,11 @@ export const SHIP_FLAG_GOD = 64;
 export const SHIP_FLAG_FRIENDLY = 128;
 /** Lobby team (0..4) rides in ship flag bits 8..10. */
 export const SHIP_TEAM_SHIFT = 8;
+/** /freeze, /fleet and /magnet ride in high ship flag bits; /cannon count (0 = default) in bits 23..27. */
+export const SHIP_FLAG_FROZEN = 1 << 20;
+export const SHIP_FLAG_FLEET = 1 << 21;
+export const SHIP_FLAG_MAGNET = 1 << 22;
+export const SHIP_CANNON_SHIFT = 23;
 
 export const EVENT_KIND = {
   cannon_fire: 0,
@@ -90,6 +95,7 @@ export const EVENT_KIND = {
   bounty: 10,
   nuke_launch: 11,
   nuke_blast: 12,
+  teleport: 13,
 } as const;
 
 export interface SnapshotMsg {
@@ -108,6 +114,8 @@ export interface SnapshotMsg {
   bounty: number;
   /** Low-rate far-ship centroids for edge arrows. */
   fb?: BeaconTuple[];
+  /** /weather: [weatherCode, then x, y, radius, spin per whirlpool]. Absent = calm. */
+  wx?: number[];
   full?: {
     islands: IslandTuple[];
     currents: CurrentTuple[];
@@ -134,7 +142,8 @@ export type ActionKind =
   | 'loadout'
   | 'upgrade'
   | 'path'
-  | 'nuke';
+  | 'nuke'
+  | 'cmd';
 
 export interface ActionMsg {
   s: string;
@@ -238,6 +247,10 @@ export function shipTuple(s: ShipState): ShipTuple {
   if (s.godMode) flags |= SHIP_FLAG_GOD;
   if (s.friendly) flags |= SHIP_FLAG_FRIENDLY;
   flags |= (clampTeam(s.team) & 7) << SHIP_TEAM_SHIFT;
+  if ((s.freezeTimer ?? 0) > 0) flags |= SHIP_FLAG_FROZEN;
+  if (s.fleetOn) flags |= SHIP_FLAG_FLEET;
+  if (s.cmdMagnet) flags |= SHIP_FLAG_MAGNET;
+  if (s.cannonOverride) flags |= (Math.min(31, s.cannonOverride | 0) & 31) << SHIP_CANNON_SHIFT;
   return [
     s.id,
     q1(s.x),
@@ -343,6 +356,7 @@ const EVENT_TYPES: SimEvent['type'][] = [
   'bounty',
   'nuke_launch',
   'nuke_blast',
+  'teleport',
 ];
 
 export function simEventsFromTuples(tuples: EventTuple[]): SimEvent[] {

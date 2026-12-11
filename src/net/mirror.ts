@@ -1,4 +1,7 @@
 import { WORLD_SIZE } from '../game/constants';
+import { pullLoot, syncEscorts, weatherFromCode } from '../game/commands';
+import type { Escort, WeatherKind, Whirlpool } from '../game/types';
+import { SHIP_CANNON_SHIFT, SHIP_FLAG_FLEET, SHIP_FLAG_FROZEN, SHIP_FLAG_MAGNET } from './protocol';
 import { getDifficulty, type DifficultyId } from '../game/difficulty';
 import { sampleCurrent, windSpeedFactor } from '../game/currents';
 import { angleDiff, wrapCoord, wrapDelta } from '../game/math';
@@ -182,12 +185,37 @@ export class RemoteMirror {
     this.wind = { angle: msg.wind[0], strength: msg.wind[1] };
     this.bountyShipId = msg.bounty >= 0 ? msg.bounty : null;
     if (msg.fb) this.beacons = msg.fb;
+    this.applyWeather(msg.wx);
 
     if (msg.ev.length) {
       this.events.push(...msg.ev);
       if (this.events.length > EVENT_BUFFER) this.events.splice(0, this.events.length - EVENT_BUFFER);
     }
     this.reconcilePrediction(ships);
+  }
+
+  private weather: WeatherKind = 'calm';
+  private whirlpools: Whirlpool[] = [];
+  private escorts: Escort[] = [];
+  private escortIds = -1;
+
+  private applyWeather(wx: number[] | undefined): void {
+    if (!Array.isArray(wx) || wx.length === 0) {
+      this.weather = 'calm';
+      this.whirlpools = [];
+      return;
+    }
+    this.weather = weatherFromCode(Number(wx[0]));
+    const pools: Whirlpool[] = [];
+    for (let i = 1; i + 3 < wx.length + 0 && pools.length < 6; i += 4) {
+      const x = Number(wx[i]);
+      const y = Number(wx[i + 1]);
+      const r = Number(wx[i + 2]);
+      const spin = Number(wx[i + 3]) < 0 ? -1 : 1;
+      if (![x, y, r].every(Number.isFinite)) continue;
+      pools.push({ id: 900000 + i, x, y, radius: Math.min(400, Math.max(40, r)), spin });
+    }
+    this.whirlpools = pools;
   }
 
   private reconcilePrediction(ships: Map<number, ShipTuple>): void {
@@ -314,6 +342,14 @@ export class RemoteMirror {
       shiftTimer: 99,
     };
     world.particles = [];
+    world.weather = this.weather;
+    world.whirlpools = this.whirlpools;
+    // Escorts and the loot magnet are rebuilt locally from ship flags so they move smoothly between snapshots.
+    for (const s of ships) {
+      if (s.cmdMagnet && s.alive && s.sinking === 0) pullLoot(world.loot, s, dt);
+    }
+    this.escorts = syncEscorts(this.escorts, ships, world, dt, () => this.escortIds--);
+    world.escorts = this.escorts;
     world.events = simEventsFromTuples(this.drainEvents());
     for (const e of world.events) {
       // Host auto-grants in-run upgrades/paths; the value carries which one, for the local toast.
@@ -535,6 +571,10 @@ function shipFromTuple(
     godMode: (flags & SHIP_FLAG_GOD) !== 0,
     friendly: (flags & SHIP_FLAG_FRIENDLY) !== 0,
     team: clampTeam((flags >> SHIP_TEAM_SHIFT) & 7),
+    freezeTimer: (flags & SHIP_FLAG_FROZEN) !== 0 ? 1 : 0,
+    fleetOn: (flags & SHIP_FLAG_FLEET) !== 0,
+    cmdMagnet: (flags & SHIP_FLAG_MAGNET) !== 0,
+    cannonOverride: ((flags >> SHIP_CANNON_SHIFT) & 31) || undefined,
     sid: roster?.sid || null,
     skill: 1,
     x,

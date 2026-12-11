@@ -63,6 +63,7 @@ export class Hud {
   private onlineChip: HTMLElement;
   private godChip: HTMLElement;
   private friendlyChip: HTMLElement;
+  private cmdChips!: HTMLElement;
   private cmdBtn: HTMLButtonElement;
   private icbmBtn: HTMLButtonElement;
   private autoBtn: HTMLButtonElement;
@@ -165,7 +166,9 @@ export class Hud {
     this.friendlyChip.className = 'friendly-chip hidden';
     this.friendlyChip.textContent = 'Friendly';
     this.friendlyChip.title = 'You cannot hurt your teammates (/friendly)';
-    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.autoBtn, this.godChip, this.friendlyChip, this.onlineChip, this.fpsText);
+    this.cmdChips = document.createElement('div');
+    this.cmdChips.className = 'cmd-chips hidden';
+    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.autoBtn, this.godChip, this.friendlyChip, this.cmdChips, this.onlineChip, this.fpsText);
 
     this.feedEl = document.createElement('div');
     this.feedEl.className = 'sink-feed';
@@ -246,6 +249,17 @@ export class Hud {
     this.autoBtn.classList.toggle('active', on);
     this.autoBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     this.autoBtn.textContent = on ? 'Auto Drive: ON' : 'Auto Drive';
+  }
+
+  /** Small inked chips for /magnet, /fleet and /cannon while they are on. */
+  setCommandChips(magnet: boolean, fleet: boolean, cannons: number): void {
+    const parts: string[] = [];
+    if (magnet) parts.push('Magnet');
+    if (fleet) parts.push('Fleet');
+    if (cannons > 0) parts.push('Cannons ' + cannons);
+    const html = parts.map((p) => '<span class="friendly-chip cmd-chip">' + p + '</span>').join('');
+    if (this.cmdChips.innerHTML !== html) this.cmdChips.innerHTML = html;
+    this.cmdChips.classList.toggle('hidden', parts.length === 0);
   }
 
   setFriendlyBadge(on: boolean): void {

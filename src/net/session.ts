@@ -1,4 +1,5 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
+import { weatherCode } from '../game/commands';
 import { WORLD_SIZE } from '../game/constants';
 import { META_UPGRADES } from '../game/metaProgress';
 import type { DifficultyId } from '../game/difficulty';
@@ -209,6 +210,8 @@ export class OnlineSession {
   private actionQueue = new Map<string, ActionKind[]>();
   /** Host: ICBM requests from god-mode players, as (sid, target ship id). */
   private nukeRequests: Array<{ sid: string; targetId: number }> = [];
+  /** Host: slash-command requests (/tp, /freeze, ...) as (sid, wire text). */
+  private cmdRequests: Array<{ sid: string; k: string }> = [];
   private pendingEvents: EventTuple[] = [];
   private knownLoot = new Set<number>();
   private forceFull = true;
@@ -649,6 +652,12 @@ export class OnlineSession {
       }
       return;
     }
+    if (msg.a === 'cmd') {
+      if (typeof msg.k === 'string' && this.cmdRequests.length < 16) {
+        this.cmdRequests.push({ sid: msg.s, k: msg.k.slice(0, 40) });
+      }
+      return;
+    }
     if (msg.a !== 'firePort' && msg.a !== 'fireStar' && msg.a !== 'torp' && msg.a !== 'ability') return;
     const q = this.actionQueue.get(msg.s) ?? [];
     if (q.length < ACTION_QUEUE_CAP) q.push(msg.a);
@@ -774,6 +783,18 @@ export class OnlineSession {
     return out;
   }
 
+  /** Client: ask the host to run a slash command for this player's ship. */
+  sendCommand(k: string): void {
+    this.sendAction('cmd', { k });
+  }
+
+  /** Host: slash-command requests received since the last call. */
+  drainCommandRequests(): Array<{ sid: string; k: string }> {
+    const out = this.cmdRequests;
+    this.cmdRequests = [];
+    return out;
+  }
+
   /** Host: whether a remote player has /god-mode on. */
   godModeFor(sid: string): boolean | undefined {
     return this.remoteGod.get(sid);
@@ -858,6 +879,11 @@ export class OnlineSession {
       wind: [round2(world.wind.angle), round2(world.wind.strength)],
       bounty: world.bountyShipId ?? -1,
     };
+    if ((world.weather && world.weather !== 'calm') || world.whirlpools?.length) {
+      const wx = [weatherCode(world.weather)];
+      for (const w of world.whirlpools ?? []) wx.push(Math.round(w.x), Math.round(w.y), Math.round(w.radius), w.spin);
+      msg.wx = wx;
+    }
     if (full || this.snapCount % NET.beaconEvery === 0) {
       msg.fb = world.ships.filter((s) => s.alive || s.sinking > 0).map(beaconTuple);
     }
