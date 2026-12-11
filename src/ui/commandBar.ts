@@ -33,7 +33,7 @@ export class CommandBar {
       '<label class="command-label" for="command-input">Command</label>',
       '<input id="command-input" class="command-input" type="text" maxlength="40"',
       '  spellcheck="false" autocapitalize="off" autocomplete="off" enterkeyhint="go"',
-      '  aria-label="Command" placeholder="/god-mode" />',
+      '  aria-label="Command" placeholder="" />',
       '<button type="submit" class="command-go">Run</button>',
       '<div class="command-error hidden" role="alert"></div>',
     ].join('\n');
@@ -109,7 +109,7 @@ export class CommandBar {
     const deposit = mode === 'deposit';
     this.el.classList.toggle('deposit-mode', deposit);
     this.label.textContent = deposit ? 'Deposit coins' : 'Command';
-    this.input.placeholder = deposit ? 'Amount (e.g. 1000000 or 10m)' : '/god-mode';
+    this.input.placeholder = deposit ? 'Amount (e.g. 1000000 or 10m)' : '';
     this.input.setAttribute('aria-label', deposit ? 'Amount of coins to deposit' : 'Command');
     this.input.inputMode = deposit ? 'decimal' : 'text';
     this.go.textContent = deposit ? 'Deposit' : 'Run';
