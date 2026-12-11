@@ -5,8 +5,8 @@
 export type CommandResult = {
   ok: boolean;
   message: string;
-  /** Ask the bar to stay open and switch to the "Deposit coins" amount prompt. */
-  prompt?: 'deposit';
+  /** Ask the bar to stay open and switch to the "Deposit coins" amount prompt, or to show /help. */
+  prompt?: 'deposit' | 'help';
 };
 
 type BarMode = 'command' | 'deposit';
@@ -24,6 +24,8 @@ export class CommandBar {
   onDeposit: ((amountText: string) => CommandResult) | null = null;
   onOpenChange: ((open: boolean) => void) | null = null;
   onNotice: ((msg: string) => void) | null = null;
+  /** Called when /help (or /?) is run and the bar has closed. */
+  onHelp: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.el = document.createElement('form');
@@ -150,6 +152,11 @@ export class CommandBar {
     const res = this.onCommand?.(cmd, args) ?? { ok: false, message: 'Unknown command' };
     if (res.prompt === 'deposit') {
       this.enterDepositPrompt();
+      return;
+    }
+    if (res.prompt === 'help') {
+      this.close();
+      this.onHelp?.();
       return;
     }
     this.close();

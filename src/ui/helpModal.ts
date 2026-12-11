@@ -1,0 +1,142 @@
+/**
+ * /help: a parchment "Commands" scroll listing every local slash command.
+ * It is a live overlay like the ICBM chart: it never pauses the match, online or offline,
+ * and nothing here is sent to other players.
+ */
+
+type HelpEntry = {
+  /** What the row shows. */
+  label: string;
+  /** What gets typed into the command bar when the row is picked. */
+  fill: string;
+  desc: string;
+};
+
+export const HELP_COMMANDS: readonly HelpEntry[] = [
+  {
+    label: '/god-mode [on|off]',
+    fill: '/god-mode',
+    desc: 'Invincibility, rapid broadsides, heat-seeking island-dodging torpedoes, and ICBM chart.',
+  },
+  {
+    label: '/autodrive [on|off]',
+    fill: '/autodrive',
+    desc: 'Autonomous hunter mode while /god-mode is on.',
+  },
+  {
+    label: '/friendly [on|off]',
+    fill: '/friendly',
+    desc: 'Stop your weapons and rams from hurting online teammates.',
+  },
+  {
+    label: '/give coins [amount]',
+    fill: '/give coins',
+    desc: 'Deposit coins into your Shipwright balance.',
+  },
+  {
+    label: '/help',
+    fill: '/help',
+    desc: 'Show this command list.',
+  },
+];
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export class HelpModal {
+  readonly el: HTMLElement;
+  private closeBtn: HTMLButtonElement;
+  private openState = false;
+  private returnFocus: HTMLElement | null = null;
+  onOpenChange: ((open: boolean) => void) | null = null;
+  /** A command row was picked: close the list and put this text in the command bar. */
+  onPick: ((fill: string) => void) | null = null;
+
+  constructor(root: HTMLElement) {
+    this.el = document.createElement('div');
+    this.el.className = 'help-overlay hidden';
+    const rows = HELP_COMMANDS.map(
+      (c, i) =>
+        '<li><button type="button" class="help-row" data-fill="' +
+        escapeHtml(c.fill) +
+        '" data-i="' +
+        i +
+        '"><span class="help-cmd">' +
+        escapeHtml(c.label) +
+        '</span><span class="help-desc">' +
+        escapeHtml(c.desc) +
+        '</span></button></li>',
+    ).join('');
+    this.el.innerHTML = [
+      '<div class="parchment-scroll help-scroll">',
+      '  <div class="scroll-rod top" aria-hidden="true"></div>',
+      '  <div class="menu-card chart-panel help-card" role="dialog" aria-modal="true" aria-labelledby="help-title" tabindex="-1">',
+      '    <div class="chart-ornament" aria-hidden="true"></div>',
+      '    <h2 id="help-title" class="help-title">Commands</h2>',
+      '    <p class="help-sub">Press <span class="help-key">/</span> to open the command bar, then type one of these.</p>',
+      '    <ul class="help-list">' + rows + '</ul>',
+      '    <p class="help-hint">Pick a command to put it in the command bar.</p>',
+      '    <button type="button" class="help-close">Close</button>',
+      '  </div>',
+      '  <div class="scroll-rod bottom" aria-hidden="true"></div>',
+      '</div>',
+    ].join('\n');
+    this.closeBtn = this.el.querySelector('.help-close') as HTMLButtonElement;
+    root.append(this.el);
+
+    this.closeBtn.addEventListener('click', () => this.close());
+    // Clicking the sea outside the scroll closes it.
+    this.el.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      const t = e.target as Node | null;
+      const scroll = this.el.querySelector('.help-scroll');
+      if (t && scroll && !scroll.contains(t)) this.close();
+    });
+    for (const row of this.el.querySelectorAll<HTMLButtonElement>('.help-row')) {
+      row.addEventListener('click', () => {
+        const fill = row.dataset.fill ?? '/';
+        this.close();
+        this.onPick?.(fill);
+      });
+    }
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (!this.openState) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          this.close();
+        }
+      },
+      true,
+    );
+  }
+
+  isOpen(): boolean {
+    return this.openState;
+  }
+
+  open(): void {
+    if (this.openState) return;
+    this.openState = true;
+    this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.el.classList.remove('hidden');
+    this.onOpenChange?.(true);
+    window.setTimeout(() => {
+      if (this.openState) this.closeBtn.focus({ preventScroll: true });
+    }, 0);
+  }
+
+  close(): void {
+    if (!this.openState) return;
+    this.openState = false;
+    this.el.classList.add('hidden');
+    this.onOpenChange?.(false);
+    if (this.returnFocus && this.returnFocus !== document.body && document.contains(this.returnFocus)) {
+      this.returnFocus.blur();
+    }
+    this.returnFocus = null;
+  }
+}
