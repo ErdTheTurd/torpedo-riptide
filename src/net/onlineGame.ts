@@ -21,6 +21,7 @@ import {
 } from '../game/sim';
 import type { InputState, WorldState } from '../game/types';
 import { emptyInput } from '../game/types';
+import { clampTeam } from '../game/teams';
 import { botTargetFor, LOBBY_REBROADCAST_MS, NET, ROOM_CAPACITY } from './config';
 import type { LobbyMsg } from './protocol';
 import { OnlineSession } from './session';
@@ -29,7 +30,9 @@ export type OnlinePhase = 'finding' | 'lobby' | 'playing' | 'dead';
 
 export interface LobbyView {
   room: number;
-  players: Array<{ sid: string; name: string; you: boolean }>;
+  players: Array<{ sid: string; name: string; you: boolean; team: number }>;
+  /** This player's own team pick (0 = Solo). */
+  myTeam: number;
   remainingMs: number;
   difficultyLabel: string;
   coinMult: number;
@@ -93,7 +96,8 @@ export class OnlineGame {
       room: s.roomIndex,
       players: [...s.presence().values()]
         .sort((a, b) => a.joinedAt - b.joinedAt || (a.sid < b.sid ? -1 : 1))
-        .map((m) => ({ sid: m.sid, name: m.name, you: m.sid === s.sid })),
+        .map((m) => ({ sid: m.sid, name: m.name, you: m.sid === s.sid, team: clampTeam(m.tm) })),
+      myTeam: s.team,
       remainingMs: s.lobbyRemainingMs(),
       difficultyLabel: diff.label,
       coinMult: s.coinMult,
@@ -157,6 +161,20 @@ export class OnlineGame {
   /** Local /god-mode toggle. Host applies it to its own ship; clients send it in input flags. */
   godMode = false;
 
+  /** Local /friendly toggle. Host applies it to its own ship; clients send it in input flags. */
+  friendly = false;
+
+  setFriendly(on: boolean): void {
+    this.friendly = on;
+    if (this.session) this.session.localFriendly = on;
+  }
+
+  /** Waiting-lobby team pick (0 = Solo), shared with the room through presence. */
+  setTeam(team: number): void {
+    this.session?.setTeam(team);
+    if (this.phase === 'lobby') this.hooks.onLobby(this.lobbyView());
+  }
+
   setGodMode(on: boolean): void {
     this.godMode = on;
     if (this.session) this.session.localGodMode = on;
@@ -182,6 +200,7 @@ export class OnlineGame {
     const s = this.session;
     if (!s || s.isSuspended) return null;
     s.localGodMode = this.godMode;
+    s.localFriendly = this.friendly;
     if (s.matchPhase === 'lobby') {
       this.tickLobby(s, dt);
       return this.world;
@@ -511,13 +530,17 @@ export class OnlineGame {
     const bySid = new Map<string, number>();
     for (const sh of world.ships) {
       if (!sh.sid) continue;
+      sh.team = s.teamFor(sh.sid);
       if (sh.sid === s.sid) {
         sh.godMode = this.godMode;
+        sh.friendly = this.friendly;
         continue;
       }
       bySid.set(sh.sid, sh.id);
       const god = s.godModeFor(sh.sid);
       if (god !== undefined) sh.godMode = god;
+      const friendly = s.friendlyFor(sh.sid);
+      if (friendly !== undefined) sh.friendly = friendly;
     }
     const intents = s.hostIntents(bySid, performance.now());
     const local = world.ships.find((sh) => sh.sid === s.sid);

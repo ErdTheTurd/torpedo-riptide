@@ -5,6 +5,7 @@
 import { WORLD_SIZE } from '../game/constants';
 import { botDisplayParts } from '../game/names';
 import { wrapDelta } from '../game/math';
+import { areTeammates, teamColor } from '../game/teams';
 import type { ShipState, WorldState } from '../game/types';
 import { hash2, inkStroke } from '../render/handdrawn';
 import { P } from '../render/palette';
@@ -18,6 +19,8 @@ interface Target {
   x: number;
   y: number;
   angle: number;
+  /** Team id when this ship is the player's teammate (0 = not a teammate). */
+  allyTeam: number;
 }
 
 interface ListRow {
@@ -59,6 +62,9 @@ export class IcbmChart {
   private scrollToLock = false;
 
   onLaunch: ((targetId: number, name: string) => void) | null = null;
+  /** True while /friendly is on, which makes teammates immune to the strike. */
+  isFriendly: () => boolean = () => false;
+  onProtected: ((name: string) => void) | null = null;
   onOpenChange: ((open: boolean) => void) | null = null;
 
   constructor(root: HTMLElement) {
@@ -187,7 +193,13 @@ export class IcbmChart {
   }
 
   private lock(id: number, fromMap: boolean): void {
-    if (!this.targets.some((x) => x.id === id)) return;
+    const t = this.targets.find((x) => x.id === id);
+    if (!t) return;
+    // /friendly: a protected teammate cannot be locked onto.
+    if (t.allyTeam > 0 && this.isFriendly()) {
+      this.onProtected?.(t.name);
+      return;
+    }
     this.lockedId = id;
     this.scrollToLock = fromMap;
     this.syncLock();
@@ -197,6 +209,10 @@ export class IcbmChart {
   private launch(): void {
     const t = this.lockedId == null ? undefined : this.targets.find((x) => x.id === this.lockedId);
     if (!t) return;
+    if (t.allyTeam > 0 && this.isFriendly()) {
+      this.onProtected?.(t.name);
+      return;
+    }
     this.lockedId = null;
     this.close();
     this.onLaunch?.(t.id, t.name);
@@ -211,7 +227,7 @@ export class IcbmChart {
       this.scrollToLock = false;
     }
     const t = this.lockedId == null ? undefined : this.targets.find((x) => x.id === this.lockedId);
-    const label = t ? t.name + (t.isBot ? ' [BOT]' : '') : 'Select a ship to lock on';
+    const label = t ? t.name + (t.isBot ? ' [BOT]' : t.allyTeam > 0 ? ' ALLY' : '') : 'Select a ship to lock on';
     if (label !== this.lockLabel) {
       this.lockLabel = label;
       this.lockNameEl.textContent = label;
@@ -225,7 +241,7 @@ export class IcbmChart {
     const out: Target[] = [];
     for (const s of world.ships) {
       if (s.id === world.playerId || !s.alive || s.sinking > 0 || s.isEventGalleon) continue;
-      out.push(toTarget(s, me));
+      out.push(toTarget(s, me, areTeammates(me, s) ? (s.team ?? 0) : 0));
     }
     // Human players first, then bots; nearest first within each group.
     out.sort((a, b) => Number(a.isBot) - Number(b.isBot) || a.dist - b.dist);
@@ -271,10 +287,11 @@ export class IcbmChart {
       if (this.rows.has(t.id)) continue;
       const el = document.createElement('button');
       el.type = 'button';
-      el.className = 'icbm-row ' + (t.isBot ? 'bot' : 'human');
+      el.className = 'icbm-row ' + (t.isBot ? 'bot' : 'human') + (t.allyTeam > 0 ? ' ally' : '');
+      if (t.allyTeam > 0) el.style.setProperty('--team-color', teamColor(t.allyTeam));
       el.setAttribute('role', 'listitem');
       el.dataset.ship = String(t.id);
-      const tag = t.isBot ? '<span class="bot-tag">[BOT]</span>' : '';
+      const tag = t.isBot ? '<span class="bot-tag">[BOT]</span>' : t.allyTeam > 0 ? '<span class="ally-tag">ALLY</span>' : '';
       el.innerHTML = '<span class="icbm-pip"></span><span class="icbm-name">' + escapeHtml(t.name) + tag + '</span><span class="icbm-score"></span><span class="icbm-dist"></span>';
       this.rows.set(t.id, {
         el,
@@ -310,6 +327,7 @@ export class IcbmChart {
         row.distEl.textContent = dist;
       }
       row.el.classList.toggle('hover', t.id === this.hoverId);
+      row.el.classList.toggle('protected', t.allyTeam > 0 && this.isFriendly());
     }
 
     const count = String(this.targets.length);
@@ -431,6 +449,7 @@ export class IcbmChart {
       const hover = t.id === this.hoverId;
       drawHeadingTick(ctx, px, py, t.angle, t.isBot);
       if (t.isBot) drawBotMarker(ctx, px, py, hover);
+      else if (t.allyTeam > 0) drawAllyMarker(ctx, px, py, hover, t.allyTeam, this.isFriendly());
       else drawHumanMarker(ctx, px, py, hover);
     }
 
@@ -491,7 +510,7 @@ export class IcbmChart {
       return;
     }
     const wrap = this.mapCanvas.parentElement!.getBoundingClientRect();
-    this.tipEl.textContent = `${t.name}${t.isBot ? ' [BOT]' : ''}`;
+    this.tipEl.textContent = `${t.name}${t.isBot ? ' [BOT]' : ''}${t.allyTeam > 0 ? (this.isFriendly() ? ' (ally, protected)' : ' (ally)') : ''}`;
     this.tipEl.classList.remove('hidden');
     const x = Math.min(wrap.width - 8, Math.max(8, e.clientX - wrap.left));
     this.tipEl.style.left = `${x}px`;
@@ -531,10 +550,10 @@ function drawLockReticle(ctx: CanvasRenderingContext2D, x: number, y: number, t:
   ctx.globalAlpha = 1;
 }
 
-function toTarget(s: ShipState, me: ShipState | undefined): Target {
+function toTarget(s: ShipState, me: ShipState | undefined, allyTeam: number): Target {
   const { base, isBot } = botDisplayParts(s.name);
   const dist = me ? Math.hypot(wrapDelta(s.x - me.x, WORLD_SIZE), wrapDelta(s.y - me.y, WORLD_SIZE)) : 0;
-  return { id: s.id, name: base, isBot: isBot || s.isBot, score: s.score, dist, x: s.x, y: s.y, angle: s.angle };
+  return { id: s.id, name: base, isBot: isBot || s.isBot, score: s.score, dist, x: s.x, y: s.y, angle: s.angle, allyTeam };
 }
 
 function formatDist(d: number): string {
@@ -569,6 +588,33 @@ function drawHumanMarker(ctx: CanvasRenderingContext2D, x: number, y: number, ho
     inkStroke(ctx, P.rust, 2, 1);
     ctx.stroke();
   }
+  ctx.globalAlpha = 1;
+}
+
+/** Teammate: team-colored dot with an inked square frame; a dashed outer ring while /friendly protects it. */
+function drawAllyMarker(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  hover: boolean,
+  team: number,
+  protectedNow: boolean,
+): void {
+  const r = hover ? 9 : 7;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = teamColor(team);
+  ctx.globalAlpha = 1;
+  ctx.fill();
+  inkStroke(ctx, P.ink, hover ? 2.6 : 2, 1);
+  ctx.stroke();
+  ctx.save();
+  ctx.setLineDash(protectedNow ? [4, 3] : []);
+  ctx.beginPath();
+  ctx.arc(x, y, r + 4.5, 0, Math.PI * 2);
+  inkStroke(ctx, P.ink, 1.6, 0.9);
+  ctx.stroke();
+  ctx.restore();
   ctx.globalAlpha = 1;
 }
 

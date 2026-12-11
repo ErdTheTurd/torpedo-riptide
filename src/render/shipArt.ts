@@ -1,6 +1,7 @@
 import { resolveCosmetics } from '../game/cosmetics';
 import { botDisplayParts } from '../game/names';
 import { computeStats, mastsForTier } from '../game/shipStats';
+import { teamColor } from '../game/teams';
 import type { Island, LootKind, ShipState } from '../game/types';
 import { boilOffset, drawInkHatching, inkStroke, wobblePolygon } from './handdrawn';
 import { BOT_HULL_LIVERIES, P } from './palette';
@@ -107,6 +108,8 @@ export function drawShip(
   isHigh: boolean,
   isPlayer: boolean,
   labelLift = 0,
+  /** Team id when this ship is a teammate of the local player (0 = not an ally). */
+  allyTeam = 0,
 ): void {
   const stats = computeStats(ship);
   const sinkT = ship.sinking;
@@ -170,6 +173,23 @@ export function drawShip(
       ctx.moveTo(Math.cos(a) * R * 1.08, Math.sin(a) * R * 1.08);
       ctx.lineTo(Math.cos(a) * R * 1.22, Math.sin(a) * R * 1.22);
     }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Teammate: broken inked ring in the team color under the hull, so allies read at a glance.
+  if (allyTeam > 0 && sinkT === 0) {
+    const R = ship.radius * 1.6;
+    const spin = reducedMotion ? 0 : time * 0.25;
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    ctx.setLineDash([9, 7]);
+    ctx.lineDashOffset = -spin * 40;
+    inkStroke(ctx, P.ink, 4, 0.5);
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, Math.PI * 2);
+    ctx.stroke();
+    inkStroke(ctx, teamColor(allyTeam), 2.2, 0.95);
     ctx.stroke();
     ctx.restore();
   }
@@ -606,7 +626,7 @@ export function drawShip(
 
   // 8. Upright Cream-with-Dark-Ink-Outline Nameplate & Hull Bar
   if (sinkT < 0.25) {
-    drawShipLabel(ctx, ship, L, isPlayer, labelLift);
+    drawShipLabel(ctx, ship, L, isPlayer, labelLift, allyTeam);
   }
 }
 
@@ -711,6 +731,7 @@ function drawShipLabel(
   L: number,
   isPlayer: boolean,
   labelLift = 0,
+  allyTeam = 0,
 ): void {
   const { base, isBot } = botDisplayParts(ship.name);
   const labelY = ship.y - L * 0.88 - 18 - labelLift;
@@ -726,7 +747,7 @@ function drawShipLabel(
 
   const fullName = prefix + base;
   const baseW = measureCached(ctx, nameFont, fullName);
-  const tagText = isBot && !ship.isEventGalleon ? ' [BOT]' : '';
+  const tagText = isBot && !ship.isEventGalleon ? ' [BOT]' : allyTeam > 0 ? ' [ALLY]' : '';
   const tagW = tagText ? measureCached(ctx, tagFont, tagText) : 0;
   const totalW = baseW + tagW;
   const startX = ship.x - totalW / 2;
@@ -757,7 +778,7 @@ function drawShipLabel(
     ctx.lineWidth = 3.4;
     ctx.strokeStyle = P.ink;
     ctx.strokeText(tagText, startX + baseW, labelY + 0.5);
-    ctx.fillStyle = '#c4baa3';
+    ctx.fillStyle = allyTeam > 0 && !isBot ? teamColor(allyTeam) : '#c4baa3';
     ctx.fillText(tagText, startX + baseW, labelY + 0.5);
   }
 

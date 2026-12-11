@@ -628,6 +628,98 @@ body {
   background: rgba(196, 163, 90, 0.22);
 }
 
+.lobby-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.team-badge {
+  flex: none;
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  line-height: 1;
+  padding: 3px 7px 2px;
+  border: 1.5px solid var(--ink);
+  border-radius: 2px 4px 3px 5px;
+  background: var(--team-color, #c4baa3);
+  color: var(--ink);
+}
+
+.team-badge.team-0 {
+  background: transparent;
+  border-style: dashed;
+  opacity: 0.75;
+}
+
+.team-picker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 6px;
+}
+
+.team-picker-label {
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+}
+
+.team-seg {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.team-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-body);
+  cursor: pointer;
+}
+
+.team-btn .team-swatch {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--team-color, transparent);
+}
+
+.team-btn.active .team-swatch {
+  border-color: var(--paper);
+}
+
+.team-hint {
+  margin: 4px 0 12px;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+  line-height: 1.35;
+}
+
+.team-1 { --team-color: #c8604b; }
+.team-2 { --team-color: #6fb7b0; }
+.team-3 { --team-color: #8fb381; }
+.team-4 { --team-color: #a98aa6; }
+
+.friendly-chip {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  padding: 3px 8px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  white-space: nowrap;
+  box-shadow: 2px 2px 0 rgba(13, 43, 54, 0.35);
+}
+
+.buff-chip.ally {
+  background: var(--paper);
+  color: var(--ink);
+}
+
 .you-tag {
   color: var(--rust);
   font-size: 0.85rem;
@@ -2439,6 +2531,25 @@ body.in-game .menu-cmd-btn {
 body:not(.in-game) .command-bar {
   bottom: auto;
   top: 14px;
+}
+
+.icbm-row.ally .icbm-pip {
+  background: var(--team-color, var(--teal));
+  box-shadow: 0 0 0 2px var(--ink) inset;
+}
+
+.icbm-row.protected {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ally-tag {
+  margin-left: 6px;
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  padding: 0 4px;
+  border: 1px solid var(--ink);
+  background: var(--team-color, var(--paper));
 }
 
 /* ICBM lock-on: locked row, footer with target name and the Launch button */

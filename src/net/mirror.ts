@@ -3,6 +3,7 @@ import { getDifficulty, type DifficultyId } from '../game/difficulty';
 import { sampleCurrent, windSpeedFactor } from '../game/currents';
 import { angleDiff, wrapCoord, wrapDelta } from '../game/math';
 import { computeStats } from '../game/shipStats';
+import { clampTeam } from '../game/teams';
 import type {
   Cannonball,
   InputState,
@@ -21,7 +22,9 @@ import {
   lootKindFromCode,
   pathFromCode,
   HOMING_SEARCHING,
+  SHIP_FLAG_FRIENDLY,
   SHIP_FLAG_GOD,
+  SHIP_TEAM_SHIFT,
   simEventsFromTuples,
   type BeaconTuple,
   type CannonTuple,
@@ -530,6 +533,8 @@ function shipFromTuple(
     isBot: t[15] === 1,
     isEventGalleon: (flags & 32) !== 0,
     godMode: (flags & SHIP_FLAG_GOD) !== 0,
+    friendly: (flags & SHIP_FLAG_FRIENDLY) !== 0,
+    team: clampTeam((flags >> SHIP_TEAM_SHIFT) & 7),
     sid: roster?.sid || null,
     skill: 1,
     x,

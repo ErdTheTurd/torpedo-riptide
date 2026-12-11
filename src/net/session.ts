@@ -3,6 +3,7 @@ import { WORLD_SIZE } from '../game/constants';
 import { META_UPGRADES } from '../game/metaProgress';
 import type { DifficultyId } from '../game/difficulty';
 import { wrapDelta } from '../game/math';
+import { clampTeam } from '../game/teams';
 import type { InputState, WorldState } from '../game/types';
 import { emptyInput } from '../game/types';
 import {
@@ -30,6 +31,7 @@ import {
   type ActionKind,
   type ActionMsg,
   type EventTuple,
+  INPUT_FLAG_FRIENDLY,
   INPUT_FLAG_GOD,
   type InputMsg,
   type LoadoutClaim,
@@ -196,6 +198,12 @@ export class OnlineSession {
   private remoteInput = new Map<string, RemoteInput>();
   /** Last /god-mode state each remote player reported (kept past input staleness). */
   private remoteGod = new Map<string, boolean>();
+  /** Last /friendly state each remote player reported. */
+  private remoteFriendly = new Map<string, boolean>();
+  /** Team this tab picked in the waiting lobby (0 = Solo). Advertised in presence. */
+  private localTeam = 0;
+  /** This tab's /friendly toggle, sent in the input flags. */
+  localFriendly = false;
   /** This tab's /god-mode toggle, sent in the input flags. */
   localGodMode = false;
   private actionQueue = new Map<string, ActionKind[]>();
@@ -335,7 +343,25 @@ export class OnlineSession {
   }
 
   private selfMeta(): PresenceMeta {
-    return { sid: this.sid, name: this.name, joinedAt: this.joinedAt, hid: this.advertisedHidden };
+    return { sid: this.sid, name: this.name, joinedAt: this.joinedAt, hid: this.advertisedHidden, tm: this.localTeam };
+  }
+
+  get team(): number {
+    return this.localTeam;
+  }
+
+  /** Pick a lobby team (0 = Solo). Shared with the room through presence, so every lobby sees it live. */
+  setTeam(team: number): void {
+    const next = clampTeam(team);
+    if (next === this.localTeam) return;
+    this.localTeam = next;
+    const me = this.present.get(this.sid);
+    if (me) this.present.set(this.sid, { ...me, tm: next });
+    if (this.channel && this.tracked) void this.channel.track(this.selfMeta());
+  }
+
+  teamFor(sid: string): number {
+    return clampTeam(this.present.get(sid)?.tm);
   }
 
   private async dropChannel(): Promise<void> {
@@ -467,12 +493,16 @@ export class OnlineSession {
     const next = new Map<string, PresenceMeta>();
     for (const metas of Object.values(ch.presenceState<PresenceMeta>())) {
       const m = metas[0];
-      if (m?.sid) next.set(m.sid, { sid: m.sid, name: m.name, joinedAt: m.joinedAt, hid: !!m.hid });
+      if (m?.sid) next.set(m.sid, { sid: m.sid, name: m.name, joinedAt: m.joinedAt, hid: !!m.hid, tm: clampTeam(m.tm) });
     }
     if (this.tracked) next.set(this.sid, this.selfMeta());
     const joined = [...next.keys()].filter((k) => k !== this.sid && !this.present.has(k));
     const left = [...this.present.keys()].filter((k) => !next.has(k));
     const prevHost = this.hostSidValue;
+    let teamsChanged = false;
+    for (const [sid, m] of next) {
+      if (clampTeam(this.present.get(sid)?.tm) !== clampTeam(m.tm)) teamsChanged = true;
+    }
     this.present = next;
     this.hostSidValue = electHost(next);
 
@@ -481,12 +511,13 @@ export class OnlineSession {
       for (const sid of left) {
         this.remoteInput.delete(sid);
         this.remoteGod.delete(sid);
+        this.remoteFriendly.delete(sid);
         this.actionQueue.delete(sid);
         this.loadoutClaims.delete(sid);
       }
     }
 
-    if (joined.length || left.length || prevHost !== this.hostSidValue) {
+    if (joined.length || left.length || teamsChanged || prevHost !== this.hostSidValue) {
       this.callbacks.onPresence({ hostSid: this.hostSidValue, joined, left, present: next });
     }
   }
@@ -588,6 +619,7 @@ export class OnlineSession {
       at: performance.now(),
     });
     this.remoteGod.set(msg.s, (msg.fl & INPUT_FLAG_GOD) !== 0);
+    this.remoteFriendly.set(msg.s, (msg.fl & INPUT_FLAG_FRIENDLY) !== 0);
   }
 
   private onAction(msg: ActionMsg): void {
@@ -691,6 +723,7 @@ export class OnlineSession {
     if (input.holdPort) fl |= 2;
     if (input.holdStarboard) fl |= 4;
     if (this.localGodMode) fl |= INPUT_FLAG_GOD;
+    if (this.localFriendly) fl |= INPUT_FLAG_FRIENDLY;
     const elapsed = now - this.lastSent.at;
     const changed =
       Math.abs(th - this.lastSent.th) + Math.abs(tu - this.lastSent.tu) > 0.02 ||
@@ -744,6 +777,11 @@ export class OnlineSession {
   /** Host: whether a remote player has /god-mode on. */
   godModeFor(sid: string): boolean | undefined {
     return this.remoteGod.get(sid);
+  }
+
+  /** Host: whether a remote player has /friendly on. */
+  friendlyFor(sid: string): boolean | undefined {
+    return this.remoteFriendly.get(sid);
   }
 
   /** Host: latest remote intents keyed by ship id. */

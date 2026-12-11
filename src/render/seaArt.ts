@@ -3,6 +3,7 @@ import { wrapDelta } from '../game/math';
 import { resolveCosmetics } from '../game/cosmetics';
 import type { MapEvent, RiptideCurrent, ShipState, SmokeCloud, WindState } from '../game/types';
 import { hash2, inkStroke } from './handdrawn';
+import { teamColor } from '../game/teams';
 import { P } from './palette';
 import { SUN_SHADOW_X, SUN_SHADOW_Y } from './quality';
 import { getCloudShadowSprites, getPaperGrainTile, getSeaWashTile } from './sprites';
@@ -840,6 +841,8 @@ export function drawHumanEdgeArrow(
   targetY: number,
   label: string,
   seed: number,
+  /** Team id when the ship is a teammate: arrow takes the team color and the label gets an ALLY tag. */
+  allyTeam = 0,
 ): void {
   const dx = wrapDelta(targetX - camX, WORLD_SIZE);
   const dy = wrapDelta(targetY - camY, WORLD_SIZE);
@@ -873,7 +876,8 @@ export function drawHumanEdgeArrow(
   shaft.quadraticCurveTo(-3 + j(3), -1.6 + j(4) * 0.5, 7 + j(5), 0.2 + j(6) * 0.4);
   inkStroke(ctx, P.ink, 3.4, alpha * 0.9);
   ctx.stroke(shaft);
-  inkStroke(ctx, P.humanPointer, 1.6, alpha);
+  const arrowColor = allyTeam > 0 ? teamColor(allyTeam) : P.humanPointer;
+  inkStroke(ctx, arrowColor, 1.6, alpha);
   ctx.stroke(shaft);
   const head = new Path2D();
   head.moveTo(13 + j(7), 0.3 + j(8) * 0.4);
@@ -881,7 +885,7 @@ export function drawHumanEdgeArrow(
   head.lineTo(5.6 + j(11), 0.4);
   head.lineTo(3.0 + j(12), 7.2 + j(13));
   head.closePath();
-  ctx.fillStyle = P.humanPointer;
+  ctx.fillStyle = arrowColor;
   ctx.globalAlpha = alpha;
   ctx.fill(head);
   inkStroke(ctx, P.ink, 1.0, alpha);
@@ -891,7 +895,7 @@ export function drawHumanEdgeArrow(
   ctx.font = '700 10.5px Fondamento, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const text = `${label} · ${distM}m`;
+  const text = `${allyTeam > 0 ? 'ALLY ' : ''}${label} · ${distM}m`;
   const lx = -cos * 30;
   const ly = -sin * 18;
   ctx.lineWidth = 3.2;

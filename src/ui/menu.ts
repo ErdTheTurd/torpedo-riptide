@@ -12,6 +12,7 @@ import {
 import { randomSailorName, sanitizeNickname } from '../game/names';
 import { shipClassTitle } from '../game/shipStats';
 import type { GameStats } from '../game/types';
+import { TEAM_NAMES, teamName } from '../game/teams';
 import { MODE_KEY, type PlayMode } from '../net/config';
 import type { LobbyView } from '../net/onlineGame';
 import type { QualitySetting, ResolvedQuality } from '../render/quality';
@@ -68,6 +69,7 @@ export class Menu {
   onOpenShop: (() => void) | null = null;
   onDifficultyChange: ((d: DifficultyDef) => void) | null = null;
   onStartNow: (() => void) | null = null;
+  onPickTeam: ((team: number) => void) | null = null;
   onCancelOnline: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
@@ -247,12 +249,26 @@ export class Menu {
             <div class="lobby-timer" id="lobby-timer" aria-live="polite">0:00</div>
             <p class="lobby-meta" id="lobby-meta"></p>
             <ul class="lobby-list" id="lobby-list"></ul>
+            <div class="team-picker" id="team-picker" role="group" aria-label="Pick your team">
+              <span class="team-picker-label">Team</span>
+              <div class="seg-group team-seg">
+                ${TEAM_NAMES.map(
+                  (n, i) =>
+                    `<button type="button" class="seg-btn team-btn team-${i}" data-team="${i}" aria-pressed="false"><span class="team-swatch" aria-hidden="true"></span>${n}</button>`,
+                ).join('')}
+              </div>
+            </div>
+            <p class="team-hint">Players on the same team are teammates. Type /friendly in the match to stop yourself from hurting them.</p>
             <button type="button" class="primary-btn" id="btn-start-now">Start now</button>
             <button type="button" class="ghost-btn" id="btn-cancel-online">Leave</button>
           </div>
           <div class="scroll-rod bottom" aria-hidden="true"></div>
         </div>`;
       document.getElementById('btn-start-now')?.addEventListener('click', () => this.onStartNow?.());
+      document.getElementById('team-picker')?.addEventListener('click', (e) => {
+        const btn = (e.target as Element).closest('[data-team]') as HTMLElement | null;
+        if (btn) this.onPickTeam?.(Number(btn.dataset.team));
+      });
       document.getElementById('btn-cancel-online')?.addEventListener('click', () => this.onCancelOnline?.());
     }
     this.patchLobby(view);
@@ -274,11 +290,16 @@ export class Menu {
       const next = view.players
         .map(
           (p) =>
-            `<li class="${p.you ? 'you' : ''}">${escapeAttr(p.name)}${p.you ? ' <span class="you-tag">(you)</span>' : ''}</li>`,
+            `<li class="${p.you ? 'you' : ''}"><span class="lobby-name">${escapeAttr(p.name)}${p.you ? ' <span class="you-tag">(you)</span>' : ''}</span><span class="team-badge team-${p.team}" data-team="${p.team}">${teamName(p.team)}</span></li>`,
         )
         .join('');
       if (list.innerHTML !== next) list.innerHTML = next;
     }
+    document.querySelectorAll<HTMLElement>('#team-picker .team-btn').forEach((b) => {
+      const on = Number(b.dataset.team) === view.myTeam;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
   }
 
   showPause(
