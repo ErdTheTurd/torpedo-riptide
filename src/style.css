@@ -2699,3 +2699,183 @@ body:not(.in-game) .command-bar {
     padding: 9px 14px;
   }
 }
+
+/* /help: parchment "Commands" scroll on the same rods as the title menu. Live overlay, never pauses. */
+.help-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 47;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(42, 107, 116, 0.2), transparent 58%),
+    rgba(10, 32, 40, 0.58);
+  pointer-events: auto;
+  touch-action: manipulation;
+  overflow-y: auto;
+}
+
+.help-scroll {
+  width: min(500px, 100%);
+  max-height: 100%;
+}
+
+.help-card {
+  outline: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 18px 26px 16px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.help-title {
+  position: relative;
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(1.7rem, 4.6vw, 2.3rem);
+  line-height: 1.05;
+  color: var(--ink);
+  text-shadow: 1px 1px 0 rgba(240, 230, 208, 0.85);
+  text-align: center;
+}
+
+.help-sub {
+  position: relative;
+  margin: 4px 0 10px;
+  font-size: 0.95rem;
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+.help-key {
+  display: inline-block;
+  min-width: 1.3em;
+  padding: 0 4px;
+  font-family: var(--font-display);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  border-radius: 3px;
+  background: rgba(255, 250, 238, 0.6);
+  line-height: 1.2;
+}
+
+.help-list {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 2px solid var(--ink);
+}
+
+.help-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 8px 7px;
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px dashed rgba(13, 43, 54, 0.38);
+  cursor: pointer;
+}
+
+.help-row:hover,
+.help-row:focus-visible {
+  background: rgba(168, 75, 58, 0.14);
+  outline: none;
+}
+
+.help-row:focus-visible {
+  box-shadow: inset 3px 0 0 var(--rust);
+}
+
+.help-cmd {
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  color: #732e22;
+  letter-spacing: 0.01em;
+}
+
+.help-desc {
+  font-family: var(--font-body);
+  font-size: 0.98rem;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.help-hint {
+  position: relative;
+  margin: 9px 0 10px;
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+.help-close {
+  position: relative;
+  align-self: center;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  padding: 6px 26px;
+  border: 2px solid var(--ink);
+  background: var(--rust);
+  color: var(--paper);
+  border-radius: 2px;
+  box-shadow: 2px 2px 0 rgba(13, 43, 54, 0.45);
+  cursor: pointer;
+}
+
+.help-close:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 rgba(13, 43, 54, 0.45);
+}
+
+@media (max-width: 520px) {
+  .help-overlay {
+    padding: 8px;
+  }
+  .help-card {
+    padding: 14px 14px 14px;
+  }
+  .help-sub {
+    font-size: 0.88rem;
+    margin-bottom: 8px;
+  }
+  .help-row {
+    padding: 7px 6px 6px;
+  }
+  .help-cmd {
+    font-size: 1.05rem;
+  }
+  .help-desc {
+    font-size: 0.92rem;
+  }
+}
+
+/* Short landscape screens: tighten rows so all five commands fit without scrolling. */
+@media (max-height: 520px) {
+  .help-card {
+    padding: 10px 18px 10px;
+  }
+  .help-title {
+    font-size: 1.5rem;
+  }
+  .help-sub {
+    margin: 2px 0 6px;
+  }
+  .help-row {
+    padding: 4px 6px 3px;
+  }
+  .help-hint {
+    margin: 6px 0 6px;
+  }
+}

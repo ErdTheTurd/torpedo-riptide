@@ -30,6 +30,7 @@ import {
 } from './ui/commandBar';
 import { formatCoinsShort } from './game/metaProgress';
 import { IcbmChart } from './ui/icbmChart';
+import { HelpModal } from './ui/helpModal';
 import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
 
@@ -44,6 +45,7 @@ const hud = new Hud(uiRoot);
 const shop = new ShipwrightShop(uiRoot);
 const commandBar = new CommandBar(uiRoot);
 const icbm = new IcbmChart(uiRoot);
+const helpModal = new HelpModal(uiRoot);
 
 let world: WorldState | null = null;
 let playing = false;
@@ -214,6 +216,9 @@ function refreshCoinDisplays(): void {
 const INVALID_AMOUNT = 'Enter a positive number';
 
 commandBar.onCommand = (cmd, args) => {
+  if (cmd === 'help' || cmd === '?' || cmd === 'commands') {
+    return { ok: true, message: '', prompt: 'help' };
+  }
   if (cmd === 'god-mode' || cmd === 'godmode' || cmd === 'god') {
     const next = parseGodModeArgs(args, godMode);
     if (next === null) return { ok: false, message: 'Use /god-mode, /god-mode on, or /god-mode off' };
@@ -255,14 +260,25 @@ commandBar.onDeposit = (amountText) => {
   return { ok: true, message: depositCoins(amount) };
 };
 commandBar.onNotice = (msg) => hud.showToast(msg);
+commandBar.onHelp = () => helpModal.open();
 commandBar.onOpenChange = (open) => {
-  input.suspended = open;
+  input.suspended = open || helpModal.isOpen();
   input.clearHeld();
+};
+
+// /help list: a live overlay like the ICBM chart. Gameplay keys pause while it is up, but the
+// match itself keeps running underneath, offline and online.
+helpModal.onOpenChange = (open) => {
+  input.suspended = open || commandBar.isOpen();
+  input.clearHeld();
+};
+helpModal.onPick = (fill) => {
+  if (canOpenCommandBar()) commandBar.open(fill);
 };
 
 /** The local command bar works mid-run, on the main menu, and in the Shipwright shop. */
 function canOpenCommandBar(): boolean {
-  if (icbm.isOpen()) return false;
+  if (icbm.isOpen() || helpModal.isOpen()) return false;
   if (playing) return !paused && !!world;
   return true;
 }
@@ -321,6 +337,7 @@ function togglePause(nextPaused: boolean): void {
   if (paused) {
     commandBar.close();
     icbm.close();
+    helpModal.close();
   }
   if (paused) {
     setTouchVisible(false);
