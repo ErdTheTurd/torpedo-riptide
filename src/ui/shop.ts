@@ -594,7 +594,20 @@ const HOMING_ICON_SVG = `<svg class="shop-swatch-icon" viewBox="0 0 24 24" aria-
   </g>
 </svg>`;
 
+/** Hand-inked torpedo bending around a little island, for the Island-Dodging Torpedoes row. */
+const ISLAND_DODGE_ICON_SVG = `<svg class="shop-swatch-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+  <path d="M5.4 19.3c-1.3-.3-1.8-1.9-.9-3 .8-1 2.3-1 3.3-1.8 1.3-1 3.3-1.3 4.8-.4 1.2.8 1.4 2 2.6 2.6 1.6.8 1.7 2.3.4 3-1.8 1-7 1.1-10.2-.4Z" fill="${P.sand}" stroke="${P.ink}" stroke-width="1.1" stroke-linejoin="round"/>
+  <path d="M9.4 16.2c.3-1.2 1.6-1.7 2.5-1 .6.5.4 1.3 1.1 1.7-1 .6-2.7.5-3.6-.7Z" fill="${P.grass}" stroke="${P.ink}" stroke-width=".8" stroke-linejoin="round"/>
+  <path d="M2.2 20.6C.9 14.4 4.4 8.6 11.4 7.7" fill="none" stroke="${P.bronze}" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="2.3 1.9"/>
+  <g transform="translate(17.6 8.4) rotate(14)">
+    <path d="M-5.2-1.9-7.8-4.2-7.2-.8Z M-5.2 1.9-7.8 4.2-7.2.8Z" fill="${P.mustard}" stroke="${P.ink}" stroke-width=".9" stroke-linejoin="round"/>
+    <path d="M-5.8-1.8h7.6c1.8 0 3.1.8 3.8 1.8-.7 1-2 1.8-3.8 1.8h-7.6Z" fill="${P.ironDark}" stroke="${P.ink}" stroke-width="1" stroke-linejoin="round"/>
+    <path d="M2.6-1.3c1 .2 1.7.7 2.3 1.3-.6.6-1.3 1.1-2.3 1.3Z" fill="${P.rust}" stroke="${P.ink}" stroke-width=".8" stroke-linejoin="round"/>
+  </g>
+</svg>`;
+
 function upgradeSwatch(id: MetaUpgradeId): string {
+  if (id === 'island_dodging_torpedoes') return `<span class="shop-swatch shop-swatch-drawn">${ISLAND_DODGE_ICON_SVG}</span>`;
   if (id === 'homing_torpedoes') return `<span class="shop-swatch shop-swatch-drawn">${HOMING_ICON_SVG}</span>`;
   return `<span class="shop-swatch" style="background:${P.mustard}"></span>`;
 }
