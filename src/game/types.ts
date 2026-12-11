@@ -163,6 +163,8 @@ export interface ShipState {
   extraLives?: number;
   /** Shop Heat-Seeking Torpedoes level (0/undefined = straight). Humans only. */
   shopHomingLevel?: number;
+  /** Shop Island-Dodging Torpedoes owned: this ship's torpedoes steer around islands. */
+  shopIslandDodge?: boolean;
 }
 
 export interface Cannonball {
@@ -201,6 +203,17 @@ export interface Torpedo {
   /** Lock range in world units (absent = god-mode range). */
   homingRange?: number;
   targetId?: number | null;
+  /** Island-dodging torpedo (shooter had /god-mode or the shop upgrade at launch): steers around islands. Host-side only. */
+  avoid?: boolean;
+  /** Launch heading, the line an unguided island-dodger returns to after skirting an island. */
+  baseAngle?: number;
+  /** Island currently being skirted and the side chosen (-1/+1), kept so the arc never flips. */
+  avoidId?: number;
+  avoidSide?: number;
+  /** Heading chosen last tick while skirting, kept while it still clears (hysteresis). */
+  avoidWant?: number;
+  /** Seconds left to remember the skirted island after it stops being a threat. */
+  avoidHold?: number;
 }
 
 export interface LootItem {

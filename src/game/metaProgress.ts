@@ -1,5 +1,8 @@
 /** Permanent shop upgrades + one-run boosts (coin economy). */
 
+/** Shop Island-Dodging Torpedoes: one level, 100M coins. */
+export const ISLAND_DODGE_COST = 100_000_000;
+
 /** Shop Heat-Seeking Torpedoes: 8 levels, 1M coins doubling each level (1M … 128M). */
 export const HOMING_SHOP_MAX_LEVEL = 8;
 
@@ -12,7 +15,8 @@ export type MetaUpgradeId =
   | 'coin_bonus'
   | 'head_start'
   | 'spawn_shield'
-  | 'homing_torpedoes';
+  | 'homing_torpedoes'
+  | 'island_dodging_torpedoes';
 
 export type BoostId = 'double_coins' | 'extra_life' | 'powder_start' | 'spare_torps';
 
@@ -127,15 +131,26 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
     nextEffect: (cur) => homingCurveText(cur + 1),
     currentEffect: (lv) => (lv > 0 ? homingCurveText(lv) : null),
   },
+  // Appended last: META_UPGRADES order is the online loadout wire order, so old clients' shorter arrays pad with 0.
+  {
+    id: 'island_dodging_torpedoes',
+    name: 'Island-Dodging Torpedoes',
+    blurb: 'Torpedoes curve around islands instead of crashing.',
+    maxLevel: 1,
+    costForLevel: () => ISLAND_DODGE_COST,
+    nextEffect: () => 'Your torpedoes steer clear of island shores',
+    currentEffect: (lv) => (lv > 0 ? 'Your torpedoes steer clear of island shores' : null),
+  },
 ];
 
 /**
  * Order the Shipwright shows Upgrades in. Display only: META_UPGRADES order is the online
- * loadout wire order, so it must not change. Heat-Seeking Torpedoes goes first so it is visible without scrolling.
+ * loadout wire order, so it must not change. Heat-Seeking Torpedoes goes first (Island-Dodging right below it) so both are visible without scrolling.
  */
 export const SHOP_UPGRADE_ORDER: MetaUpgradeId[] = [
   'homing_torpedoes',
-  ...META_UPGRADES.map((u) => u.id).filter((id) => id !== 'homing_torpedoes'),
+  'island_dodging_torpedoes',
+  ...META_UPGRADES.map((u) => u.id).filter((id) => id !== 'homing_torpedoes' && id !== 'island_dodging_torpedoes'),
 ];
 
 export function shopUpgradeList(): MetaUpgradeDef[] {
@@ -233,6 +248,7 @@ export function emptyUpgradeLevels(): Record<MetaUpgradeId, number> {
     head_start: 0,
     spawn_shield: 0,
     homing_torpedoes: 0,
+    island_dodging_torpedoes: 0,
   };
 }
 
@@ -269,6 +285,8 @@ export interface RunMetaMods {
   botScoreBoost: number;
   /** Shop Heat-Seeking Torpedoes level (0 = straight torpedoes). */
   homingLevel: number;
+  /** Shop Island-Dodging Torpedoes owned (torpedoes steer around islands). */
+  islandDodge: boolean;
 }
 
 export function resolveRunMeta(
@@ -302,5 +320,6 @@ export function resolveRunMeta(
     botSkillBoost: Math.min(0.22, total * 0.012),
     botScoreBoost: Math.min(160, total * 8),
     homingLevel: clampHomingLevel(levels.homing_torpedoes),
+    islandDodge: (levels.island_dodging_torpedoes ?? 0) >= 1,
   };
 }
