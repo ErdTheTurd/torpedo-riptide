@@ -49,9 +49,9 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Deposit coins into your Shipwright balance.',
   },
   {
-    label: '/tp [bounty]',
+    label: '/tp [bounty] · /tp here [name]',
     fill: '/tp',
-    desc: 'Open the sea chart and tap any water to teleport there, or warp near the Bounty leader.',
+    desc: 'Open the sea chart and tap water to teleport, or warp near the Bounty leader. /tp here pulls every other ship to you; /tp here <name> pulls one ship.',
   },
   {
     label: '/magnet [on|off]',

@@ -19,6 +19,10 @@ export const ESCORT_SCALE = 0.56;
 export type ShipCommand =
   | { k: 'tp'; x: number; y: number }
   | { k: 'tpBounty' }
+  /** /tp here: pull every other living ship into a ring around the caster. */
+  | { k: 'tpHere' }
+  /** /tp here <name>: pull the best matching other ship next to the caster. */
+  | { k: 'tpHereNamed'; name: string }
   | { k: 'magnet'; on: boolean }
   | { k: 'freeze' }
   | { k: 'fleet'; on: boolean }
@@ -49,6 +53,10 @@ export function encodeCommand(c: ShipCommand): string {
       return 'tp:' + Math.round(c.x) + ',' + Math.round(c.y);
     case 'tpBounty':
       return 'tp:b';
+    case 'tpHere':
+      return 'tp:h';
+    case 'tpHereNamed':
+      return 'tp:n,' + c.name.slice(0, 60);
     case 'magnet':
       return 'mg:' + (c.on ? 1 : 0);
     case 'freeze':
@@ -64,10 +72,18 @@ export function encodeCommand(c: ShipCommand): string {
 
 /** Parses wire text from a peer. Returns null for anything malformed. */
 export function decodeCommand(raw: unknown): ShipCommand | null {
-  if (typeof raw !== 'string' || raw.length > 40) return null;
-  const [head, arg = ''] = raw.split(':');
+  if (typeof raw !== 'string' || raw.length > 80) return null;
+  const cut = raw.indexOf(':');
+  const head = cut < 0 ? raw : raw.slice(0, cut);
+  const arg = cut < 0 ? '' : raw.slice(cut + 1);
   if (head === 'tp') {
     if (arg === 'b') return { k: 'tpBounty' };
+    if (arg === 'h') return { k: 'tpHere' };
+    if (arg.startsWith('n,')) {
+      const name = arg.slice(2).trim().slice(0, 60);
+      if (!name) return null;
+      return { k: 'tpHereNamed', name };
+    }
     const [xs, ys] = arg.split(',');
     const x = Number(xs);
     const y = Number(ys);
@@ -154,6 +170,147 @@ function spawnWhirlpools(world: WorldState, near: ShipState | undefined): Whirlp
   return out;
 }
 
+
+const HERE_WORDS = new Set(['here', 'me']);
+
+export type TpParse =
+  | { kind: 'chart' }
+  | { kind: 'cmd'; cmd: ShipCommand }
+  | { kind: 'error'; message: string };
+
+/**
+ * Parses the words after /tp (already lowercased).
+ * Bare /tp opens the chart. /tp bounty stays as it was.
+ * /tp here | me | all | all here | here all pulls every other living ship to you.
+ * /tp here <name>, /tp <name> here, /tp <name> me, /tp pull <name> pulls one match.
+ */
+export function parseTpArgs(args: string[]): TpParse {
+  const a = args.map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (!a.length) return { kind: 'chart' };
+  if (a[0] === 'bounty' || a[0] === 'b') return { kind: 'cmd', cmd: { k: 'tpBounty' } };
+
+  const allForms =
+    (a.length === 1 && (a[0] === 'here' || a[0] === 'me' || a[0] === 'all')) ||
+    (a.length === 2 && a[0] === 'all' && (HERE_WORDS.has(a[1]!) || a[1] === 'all')) ||
+    (a.length === 2 && HERE_WORDS.has(a[0]!) && a[1] === 'all');
+  if (allForms) return { kind: 'cmd', cmd: { k: 'tpHere' } };
+
+  if (a[0] === 'pull') {
+    const name = a.slice(1).join(' ').trim();
+    if (!name) return { kind: 'error', message: 'Use /tp pull <name>' };
+    if (name === 'all' || name === 'here' || name === 'me') return { kind: 'cmd', cmd: { k: 'tpHere' } };
+    return { kind: 'cmd', cmd: { k: 'tpHereNamed', name } };
+  }
+
+  if (HERE_WORDS.has(a[0]!)) {
+    const name = a.slice(1).join(' ').trim();
+    if (!name) return { kind: 'cmd', cmd: { k: 'tpHere' } };
+    return { kind: 'cmd', cmd: { k: 'tpHereNamed', name } };
+  }
+
+  if (a.length >= 2 && HERE_WORDS.has(a[a.length - 1]!)) {
+    const name = a.slice(0, -1).join(' ').trim();
+    if (!name || name === 'all') return { kind: 'cmd', cmd: { k: 'tpHere' } };
+    return { kind: 'cmd', cmd: { k: 'tpHereNamed', name } };
+  }
+
+  return { kind: 'error', message: 'Use /tp, /tp bounty, /tp here, or /tp here <name>' };
+}
+
+function bareName(name: string): string {
+  return name.toLowerCase().replace(/\s*\[bot\]\s*$/i, '').replace(/\s+/g, ' ').trim();
+}
+
+/** 3 exact, 2 prefix, 1 substring, 0 no match. Ignores a trailing [BOT] tag. */
+function nameScore(shipName: string, query: string): number {
+  const q = bareName(query);
+  if (!q) return 0;
+  const full = shipName.toLowerCase().replace(/\s+/g, ' ').trim();
+  const bare = bareName(shipName);
+  if (full === q || bare === q || full === query.toLowerCase().trim()) return 3;
+  if (full.startsWith(q) || bare.startsWith(q)) return 2;
+  if (full.includes(q) || bare.includes(q)) return 1;
+  return 0;
+}
+
+/** Best living other ship for a typed name. Higher name score wins; humans beat bots on a tie. */
+export function findSummonTarget(world: WorldState, casterId: number, query: string): ShipState | null {
+  let best: ShipState | null = null;
+  let bestScore = 0;
+  for (const s of world.ships) {
+    if (s.id === casterId || !s.alive || s.sinking > 0) continue;
+    const score = nameScore(s.name, query);
+    if (!score) continue;
+    if (
+      !best ||
+      score > bestScore ||
+      (score === bestScore && best.isBot && !s.isBot) ||
+      (score === bestScore && best.isBot === s.isBot && s.name.length < best.name.length)
+    ) {
+      best = s;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function distWrap(ax: number, ay: number, bx: number, by: number): number {
+  return Math.hypot(wrapDelta(ax - bx, WORLD_SIZE), wrapDelta(ay - by, WORLD_SIZE));
+}
+
+function clearOfIslands(world: WorldState, x: number, y: number, pad: number): boolean {
+  for (const isl of world.islands) {
+    if (distWrap(x, y, isl.x, isl.y) < isl.radius * 1.12 + pad - 0.5) return false;
+  }
+  return true;
+}
+
+/**
+ * Spots on a ring outside the caster's hull, clear of islands, spaced so summoned hulls do not overlap.
+ * If a ring slot is blocked, later slots and a wider ring are tried.
+ */
+function ringSpots(world: WorldState, me: ShipState, targets: ShipState[]): Array<{ x: number; y: number }> {
+  const placed: Array<{ x: number; y: number; r: number }> = [];
+  const out: Array<{ x: number; y: number }> = [];
+  const n = targets.length;
+  for (let i = 0; i < n; i++) {
+    const t = targets[i]!;
+    const gap = 78;
+    const base = me.radius + t.radius + gap;
+    let chosen: { x: number; y: number } | null = null;
+    for (let ring = 0; ring < 8 && !chosen; ring++) {
+      const R = base + ring * (Math.max(36, t.radius) * 1.6 + 28);
+      const slots = Math.max(n * 2, 10, Math.ceil((Math.PI * 2 * R) / (t.radius * 2 + 42)));
+      for (let k = 0; k < slots; k++) {
+        const a = me.angle + Math.PI * 0.5 + ((i + k) / slots) * Math.PI * 2;
+        const spot = safeWaterSpot(world, me.x + Math.cos(a) * R, me.y + Math.sin(a) * R, t.radius + 18);
+        const fromMe = distWrap(spot.x, spot.y, me.x, me.y);
+        if (fromMe < me.radius + t.radius + 28) continue;
+        if (!clearOfIslands(world, spot.x, spot.y, t.radius + 10)) continue;
+        if (placed.some((p) => distWrap(spot.x, spot.y, p.x, p.y) < p.r + t.radius + 14)) continue;
+        chosen = spot;
+        break;
+      }
+    }
+    if (!chosen) {
+      // Last resort: open water somewhere off the bow, still pushed out of islands.
+      const fallback = safeWaterSpot(world, me.x + Math.cos(me.angle) * (base + 220), me.y + Math.sin(me.angle) * (base + 220), t.radius + 18);
+      chosen = fallback;
+    }
+    placed.push({ x: chosen.x, y: chosen.y, r: t.radius });
+    out.push(chosen);
+  }
+  return out;
+}
+
+function summonShips(world: WorldState, me: ShipState, targets: ShipState[]): void {
+  const spots = ringSpots(world, me, targets);
+  for (let i = 0; i < targets.length; i++) {
+    const spot = spots[i]!;
+    teleportShip(world, targets[i]!, spot.x, spot.y);
+  }
+}
+
 /** Applies one command for a ship. Offline: the player's ship. Online: run on the host only. */
 export function applyShipCommand(world: WorldState, shipId: number, cmd: ShipCommand): CommandOutcome {
   const ship = world.ships.find((s) => s.id === shipId);
@@ -164,6 +321,21 @@ export function applyShipCommand(world: WorldState, shipId: number, cmd: ShipCom
       if (!afloat) return { ok: false, message: 'Your ship is not afloat' };
       teleportShip(world, ship, cmd.x, cmd.y);
       return { ok: true, message: 'Teleported' };
+    }
+    case 'tpHere': {
+      if (!afloat) return { ok: false, message: 'Your ship is not afloat' };
+      const targets = world.ships.filter((s) => s.id !== ship.id && s.alive && s.sinking === 0);
+      if (!targets.length) return { ok: false, message: 'No ships to teleport' };
+      summonShips(world, ship, targets);
+      const n = targets.length;
+      return { ok: true, message: n === 1 ? 'Teleported 1 ship to you' : 'Teleported ' + n + ' ships to you' };
+    }
+    case 'tpHereNamed': {
+      if (!afloat) return { ok: false, message: 'Your ship is not afloat' };
+      const target = findSummonTarget(world, ship.id, cmd.name);
+      if (!target) return { ok: false, message: 'No ship named ' + cmd.name };
+      summonShips(world, ship, [target]);
+      return { ok: true, message: 'Teleported ' + target.name + ' to you' };
     }
     case 'tpBounty': {
       if (!afloat) return { ok: false, message: 'Your ship is not afloat' };

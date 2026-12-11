@@ -676,7 +676,7 @@ export class OnlineSession {
     }
     if (msg.a === 'cmd') {
       if (typeof msg.k === 'string' && this.cmdRequests.length < 16) {
-        this.cmdRequests.push({ sid: msg.s, k: msg.k.slice(0, 40) });
+        this.cmdRequests.push({ sid: msg.s, k: msg.k.slice(0, 80) });
       }
       return;
     }

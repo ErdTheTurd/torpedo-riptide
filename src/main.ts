@@ -39,7 +39,7 @@ import { formatCoinsShort } from './game/metaProgress';
 import { IcbmChart } from './ui/icbmChart';
 import { HelpModal } from './ui/helpModal';
 import { TpChart } from './ui/tpChart';
-import { applyShipCommand, type CommandOutcome, type ShipCommand } from './game/commands';
+import { applyShipCommand, parseTpArgs, type CommandOutcome, type ShipCommand } from './game/commands';
 import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
 
@@ -104,6 +104,10 @@ function describeCommand(cmd: ShipCommand): string {
       return 'Teleported';
     case 'tpBounty':
       return 'Teleporting near the Bounty leader';
+    case 'tpHere':
+      return 'Teleporting ships to you';
+    case 'tpHereNamed':
+      return 'Teleporting ' + cmd.name + ' to you';
     case 'magnet':
       return cmd.on ? 'Magnet on' : 'Magnet off';
     case 'freeze':
@@ -409,8 +413,9 @@ commandBar.onCommand = (cmd, args) => {
   }
   if (cmd === 'tp' || cmd === 'teleport') {
     if (!playing || !world) return { ok: false, message: 'Teleport works during a match' };
-    if (args[0] === 'bounty' || args[0] === 'b') return runShipCommand({ k: 'tpBounty' });
-    if (args.length) return { ok: false, message: 'Use /tp or /tp bounty' };
+    const parsed = parseTpArgs(args);
+    if (parsed.kind === 'error') return { ok: false, message: parsed.message };
+    if (parsed.kind === 'cmd') return runShipCommand(parsed.cmd);
     // Open after the command bar has closed so it does not undo the input pause.
     window.setTimeout(openTpChart, 0);
     return { ok: true, message: '' };
