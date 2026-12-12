@@ -62,6 +62,7 @@ export class Hud {
   private buffRow!: HTMLElement;
   private onlineChip: HTMLElement;
   private godChip: HTMLElement;
+  private angelChip: HTMLElement;
   private friendlyChip: HTMLElement;
   private ghostChip: HTMLElement;
   private cmdChips!: HTMLElement;
@@ -163,6 +164,10 @@ export class Hud {
     this.godChip = document.createElement('div');
     this.godChip.className = 'god-chip hidden';
     this.godChip.textContent = 'God mode';
+    this.angelChip = document.createElement('div');
+    this.angelChip.className = 'angel-chip hidden';
+    this.angelChip.textContent = 'Angel';
+    this.angelChip.title = 'Tougher hull, swifter sails, heavier guns (/angel)';
     this.friendlyChip = document.createElement('div');
     this.friendlyChip.className = 'friendly-chip hidden';
     this.friendlyChip.textContent = 'Friendly';
@@ -173,7 +178,7 @@ export class Hud {
     this.ghostChip.title = 'You sail through islands and ships (/ghost)';
     this.cmdChips = document.createElement('div');
     this.cmdChips.className = 'cmd-chips hidden';
-    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.autoBtn, this.godChip, this.friendlyChip, this.ghostChip, this.cmdChips, this.onlineChip, this.fpsText);
+    this.fpsRow.append(this.settingsBtn, this.cmdBtn, this.icbmBtn, this.autoBtn, this.godChip, this.angelChip, this.friendlyChip, this.ghostChip, this.cmdChips, this.onlineChip, this.fpsText);
 
     this.feedEl = document.createElement('div');
     this.feedEl.className = 'sink-feed';
@@ -261,6 +266,10 @@ export class Hud {
     this.icbmBtn.classList.toggle('hidden', !this.godBadgeOn && !bought);
     const text = bought ? 'ICBM ' + this.icbmUsesShown : 'ICBM';
     if (this.icbmBtn.textContent !== text) this.icbmBtn.textContent = text;
+  }
+
+  setAngelBadge(on: boolean): void {
+    this.angelChip.classList.toggle('hidden', !on);
   }
 
   setAutoDriveHandler(fn: () => void): void {
@@ -509,6 +518,7 @@ export class Hud {
       if (player.slowTimer > 0) chips.push('<span class="buff-chip dark">SLOWED</span>');
       if (player.isBounty) chips.push('<span class="buff-chip gold">★ BOUNTY</span>');
       if (player.godMode) chips.push('<span class="buff-chip gold">GOD MODE</span>');
+      else if (player.angelMode) chips.push('<span class="buff-chip gold">ANGEL</span>');
       if (player.ghost) chips.push('<span class="buff-chip teal">GHOST</span>');
       if (player.cmdSpeed !== undefined && player.cmdSpeed !== 1) {
         chips.push(`<span class="buff-chip dark">SPEED ${Number(player.cmdSpeed.toFixed(2))}x</span>`);

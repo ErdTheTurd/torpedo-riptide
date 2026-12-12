@@ -49,7 +49,7 @@ export type ShipTuple = [
   cosFlag: number,
   cosTrail: number,
   cosFigure: number,
-  flags: number, // bit0 bounty, bit1 inCurrent, bit2 stealth, bit3 brace, bit4 powder, bit5 eventGalleon, bit6 godMode, bit7 friendly, bits8-10 team, bit11 ghost, bit12 icbmLocked
+  flags: number, // bit0 bounty, bit1 inCurrent, bit2 stealth, bit3 brace, bit4 powder, bit5 eventGalleon, bit6 godMode, bit7 friendly, bits8-10 team, bit11 ghost, bit12 icbmLocked, bit13 angelMode
   /** /size multiplier x20 (absent = 1x). Only sent when it is not 1x, so stock ships stay the same size on the wire. */
   sizeX20?: number,
   /** /speed multiplier x20 (absent = 1x). Only sent when it is not 1x. */
@@ -76,14 +76,17 @@ export type EventTuple =
 export const INPUT_FLAG_GOD = 8;
 export const INPUT_FLAG_FRIENDLY = 16;
 export const INPUT_FLAG_GHOST = 32;
-/** Bought ICBM uses: this player may launch ICBMs and hold an ICBM lock without /god-mode. */
-export const INPUT_FLAG_ICBM = 64;
+export const INPUT_FLAG_ANGEL = 64;
+/** Bought ICBM uses: this player may launch ICBMs and hold an ICBM lock without /god-mode (bit 7; bit 6 is /angel). */
+export const INPUT_FLAG_ICBM = 128;
 export const SHIP_FLAG_GOD = 64;
 export const SHIP_FLAG_FRIENDLY = 128;
 /** /ghost phantom hull (bits 8..10 are the team). */
 export const SHIP_FLAG_GHOST = 2048;
 /** Some ship holds an ICBM lock on this one, or a missile is already flying at it. */
 export const SHIP_FLAG_ICBM_LOCKED = 4096;
+/** /angel middle-tier mode (bit 13, free between icbmLocked and the bit-20 command flags). */
+export const SHIP_FLAG_ANGEL = 8192;
 /** Lobby team (0..4) rides in ship flag bits 8..10. */
 export const SHIP_TEAM_SHIFT = 8;
 /** /freeze, /fleet and /magnet ride in high ship flag bits; /cannon count (0 = default) in bits 23..27. */
@@ -140,7 +143,7 @@ export interface InputMsg {
   tu: number;
   ax: number;
   ay: number;
-  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar, bit3 godMode (local /god-mode toggle), bit4 friendly (/friendly), bit5 ghost (/ghost), bit6 icbmPermit (bought ICBM uses) */
+  /** bit0 mouseSteer, bit1 holdPort, bit2 holdStar, bit3 godMode (local /god-mode toggle), bit4 friendly (/friendly), bit5 ghost (/ghost), bit6 angel (/angel), bit7 icbmPermit (bought ICBM uses) */
   fl: number;
   /** /size multiplier x20 (absent = 1x). The host clamps it. */
   sz?: number;
@@ -265,6 +268,7 @@ export function shipTuple(s: ShipState): ShipTuple {
   if (s.friendly) flags |= SHIP_FLAG_FRIENDLY;
   if (s.ghost) flags |= SHIP_FLAG_GHOST;
   if (s.icbmLocked) flags |= SHIP_FLAG_ICBM_LOCKED;
+  if (s.angelMode && !s.godMode) flags |= SHIP_FLAG_ANGEL;
   flags |= (clampTeam(s.team) & 7) << SHIP_TEAM_SHIFT;
   if ((s.freezeTimer ?? 0) > 0) flags |= SHIP_FLAG_FROZEN;
   if (s.fleetOn) flags |= SHIP_FLAG_FLEET;

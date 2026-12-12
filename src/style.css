@@ -2521,6 +2521,17 @@ body.touch-ui .hud-cmd-btn {
   }
 }
 
+.angel-chip {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  padding: 3px 8px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-warm, #f0e6d0);
+  color: #6b4f1d;
+  white-space: nowrap;
+  box-shadow: 2px 2px 0 rgba(13, 43, 54, 0.35), inset 0 -2px 0 var(--mustard);
+}
+
 .god-chip {
   font-family: var(--font-display);
   font-size: 0.78rem;

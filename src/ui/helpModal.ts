@@ -19,6 +19,11 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Invincibility, rapid broadsides, heat-seeking island-dodging torpedoes, and ICBM chart.',
   },
   {
+    label: '/angel [on|off]',
+    fill: '/angel',
+    desc: 'Middle tier: 2.2x hull, 35% less damage, hull mends over time, faster ship and reloads, 1.6x damage, +2 torpedoes, gentle seeking. You can still be sunk. Turns off /god-mode.',
+  },
+  {
     label: '/autodrive [on|off]',
     fill: '/autodrive',
     desc: 'Autonomous hunter mode while /god-mode is on.',

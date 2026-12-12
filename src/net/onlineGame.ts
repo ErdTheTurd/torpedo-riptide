@@ -181,6 +181,14 @@ export class OnlineGame {
     if (this.session) this.session.localGodMode = on;
   }
 
+  /** Local /angel toggle. Host applies it to its own ship; clients send it in input flags. */
+  angelMode = false;
+
+  setAngelMode(on: boolean): void {
+    this.angelMode = on;
+    if (this.session) this.session.localAngel = on;
+  }
+
   /** Local /ghost, /size and /speed. Host applies them to its own ship; clients send them with the input. */
   ghost = false;
   sizeMult = 1;
@@ -255,6 +263,7 @@ export class OnlineGame {
     s.localGodMode = this.godMode;
     s.localFriendly = this.friendly;
     s.localGhost = this.ghost;
+    s.localAngel = this.angelMode && !this.godMode;
     s.localSize = this.sizeMult;
     s.localSpeed = this.speedMult;
     s.localIcbmPermit = this.icbmPermit;
@@ -596,6 +605,7 @@ export class OnlineGame {
       sh.team = s.teamFor(sh.sid);
       if (sh.sid === s.sid) {
         sh.godMode = this.godMode;
+        sh.angelMode = this.angelMode && !this.godMode;
         sh.friendly = this.friendly;
         sh.ghost = this.ghost;
         sh.cmdSize = this.sizeMult;
@@ -607,6 +617,8 @@ export class OnlineGame {
       bySid.set(sh.sid, sh.id);
       const god = s.godModeFor(sh.sid);
       if (god !== undefined) sh.godMode = god;
+      const angel = s.angelFor(sh.sid);
+      if (angel !== undefined) sh.angelMode = angel && !sh.godMode;
       const friendly = s.friendlyFor(sh.sid);
       if (friendly !== undefined) sh.friendly = friendly;
       const ghost = s.ghostFor(sh.sid);
