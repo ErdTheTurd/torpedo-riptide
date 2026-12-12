@@ -36,7 +36,7 @@ import {
 } from './metaProgress';
 import { Rng } from './rng';
 import { friendlyFireBlocked } from './teams';
-import { applyTierToShip, computeStats, GOD, PATH_INFOS, shipClassTitle, UPGRADE_LABELS } from './shipStats';
+import { ANGEL, applyTierToShip, computeStats, GOD, isAngel, PATH_INFOS, shipClassTitle, syncAngelBonuses, UPGRADE_LABELS } from './shipStats';
 import type {
   InputState,
   Island,
@@ -686,7 +686,7 @@ function fireTorpedo(world: WorldState, ship: ShipState): void {
   if (ship.torpedoCharges <= 0 || ship.torpedoFireCd > 0) return;
   const stats = computeStats(ship);
   ship.torpedoCharges -= 1;
-  ship.torpedoFireCd = ship.godMode ? GOD.torpedoFireCd : BASE_SHIP.torpedoFireCd;
+  ship.torpedoFireCd = ship.godMode ? GOD.torpedoFireCd : isAngel(ship) ? BASE_SHIP.torpedoFireCd / ANGEL.reload : BASE_SHIP.torpedoFireCd;
   breakSpawnProtection(ship);
   const powderMult = ship.powderTimer > 0 ? 1.3 : 1;
   const ox = ship.x + Math.cos(ship.angle) * (ship.radius * 1.18);
@@ -816,6 +816,15 @@ function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng
 function homingForShooter(ship: ShipState): Partial<Torpedo> {
   if (ship.godMode) return { homing: true, targetId: null };
   const lv = ship.isBot ? 0 : clampHomingLevel(ship.shopHomingLevel);
+  if (isAngel(ship)) {
+    // Gentle angel seeking; a stronger shop curve the player bought still wins.
+    return {
+      homing: true,
+      targetId: null,
+      homingTurn: Math.max(ANGEL.homingTurn, homingTurnForLevel(lv)),
+      homingRange: Math.max(ANGEL.homingRange, homingRangeForLevel(lv)),
+    };
+  }
   if (lv <= 0) return {};
   return { homing: true, targetId: null, homingTurn: homingTurnForLevel(lv), homingRange: homingRangeForLevel(lv) };
 }
@@ -1047,12 +1056,15 @@ function damageShip(
   if (attackerId != null && friendlyFireBlocked(world.ships.find((s) => s.id === attackerId), ship)) return;
   // God mode: no damage from cannons, torpedoes, rams, or hazards.
   if (ship.godMode) return;
+  // /angel: 35% less damage, but hits still land and can sink the ship.
+  if (isAngel(ship)) rawDmg *= ANGEL.damageTaken;
 
   const braceMult = ship.braceTimer > 0 ? 0.45 : 1;
   const dmg = Math.max(2, Math.round(rawDmg * braceMult));
 
   ship.hull -= dmg;
   ship.lastHitBy = attackerId;
+  ship.sinceHit = 0;
   ship.hitFlash = 1;
   ship.hitMarkerTimer = opts.heavy || opts.sternCrit ? 0.48 : 0.3;
   ship.hitMarkerHeavy = Boolean(opts.heavy || opts.sternCrit);
@@ -1537,6 +1549,15 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
     if (ship.godMode) {
       ship.hull = ship.maxHull;
       ship.slowTimer = 0;
+    }
+
+    // /angel: apply or remove its hull and torpedo bonuses, then mend the hull over time.
+    syncAngelBonuses(ship);
+    if (ship.sinceHit !== undefined) ship.sinceHit += DT;
+    if (isAngel(ship) && ship.alive && ship.sinking === 0 && ship.hull < ship.maxHull) {
+      const calm = (ship.sinceHit ?? 99) >= ANGEL.calmAfter;
+      const rate = calm ? ANGEL.regenCalm : ANGEL.regenCombat;
+      ship.hull = Math.min(ship.maxHull, ship.hull + ship.maxHull * rate * DT);
     }
 
     if (ship.chainShotReady && ship.abilityActiveTimer <= 0) {

@@ -28,6 +28,7 @@ import {
   HOMING_SEARCHING,
   SHIP_FLAG_FRIENDLY,
   SHIP_FLAG_GHOST,
+  SHIP_FLAG_ANGEL,
   SHIP_FLAG_GOD,
   SHIP_FLAG_ICBM_LOCKED,
   SHIP_TEAM_SHIFT,
@@ -296,8 +297,14 @@ export class RemoteMirror {
         if (sa) {
           const dx = wrapDelta(sb[1] - sa[1], WORLD_SIZE);
           const dy = wrapDelta(sb[2] - sa[2], WORLD_SIZE);
-          x = wrapCoord(sa[1] + dx * f, WORLD_SIZE);
-          y = wrapCoord(sa[2] + dy * f, WORLD_SIZE);
+          // A /tp jump is far bigger than a frame of sailing: show the new spot at once, do not slide across the sea.
+          if (Math.hypot(dx, dy) > NET.predictionSnapPx) {
+            x = sb[1];
+            y = sb[2];
+          } else {
+            x = wrapCoord(sa[1] + dx * f, WORLD_SIZE);
+            y = wrapCoord(sa[2] + dy * f, WORLD_SIZE);
+          }
         } else {
           x = sb[1];
           y = sb[2];
@@ -576,6 +583,7 @@ function shipFromTuple(
     friendly: (flags & SHIP_FLAG_FRIENDLY) !== 0,
     ghost: (flags & SHIP_FLAG_GHOST) !== 0,
     icbmLocked: (flags & SHIP_FLAG_ICBM_LOCKED) !== 0,
+    angelMode: (flags & SHIP_FLAG_ANGEL) !== 0 && (flags & SHIP_FLAG_GOD) === 0,
     cmdSize: clampCmdSize(multFromWire(t[29])),
     cmdSpeed: clampCmdSpeed(multFromWire(t[30])),
     team: clampTeam((flags >> SHIP_TEAM_SHIFT) & 7),

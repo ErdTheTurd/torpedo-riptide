@@ -64,6 +64,36 @@ export const GOD = {
   homingLife: 4.2,
 } as const;
 
+/**
+ * /angel tuning: clearly stronger than regular sailing, clearly short of /god-mode.
+ * Hull and damage reduction plus regeneration make an Angel tough, never invincible.
+ */
+export const ANGEL = {
+  hull: 2.2,
+  damageTaken: 0.65,
+  /** Passive hull repair, fraction of max hull per second, while recently hit. */
+  regenCombat: 0.08,
+  /** Faster repair once out of combat. */
+  regenCalm: 0.1,
+  /** Seconds without taking damage before the faster out-of-combat repair kicks in. */
+  calmAfter: 4,
+  speed: 1.3,
+  accel: 1.35,
+  turn: 1.3,
+  /** Reload times are divided by this (1.5x faster cannons and torpedoes). */
+  reload: 1.5,
+  damage: 1.6,
+  torpedoBonus: 2,
+  /** Gentle heat-seeking: shop level ~2 curve, far short of god mode's 6.5 rad/s. */
+  homingTurn: 1.8,
+  homingRange: 900,
+} as const;
+
+/** True when /angel applies to this ship (/god-mode wins if both are somehow set). */
+export function isAngel(ship: ShipState): boolean {
+  return !!ship.angelMode && !ship.godMode;
+}
+
 export function computeStats(ship: ShipState): DerivedShipStats {
   const t = ship.tier;
   const u = ship.upgrades;
@@ -138,6 +168,28 @@ export function computeStats(ship: ShipState): DerivedShipStats {
   const torpedoSpeed = (BASE_SHIP.torpedoSpeed + u.torpedo * 24) * torpSpeedMult;
   const abilityCooldown = Math.max(5.5, abilityBaseCd * Math.pow(0.87, u.ability));
 
+  if (isAngel(ship)) {
+    return withCommandMods(ship, {
+      maxHull: Math.round(maxHull * ANGEL.hull),
+      radius,
+      maxSpeed: maxSpeed * ANGEL.speed,
+      accel: accel * ANGEL.accel,
+      turnRate: turnRate * ANGEL.turn,
+      cannonCount,
+      cannonDamage: cannonDamage * ANGEL.damage,
+      cannonReload: Math.max(0.3, cannonReload / ANGEL.reload),
+      cannonSpeed,
+      cannonRange,
+      torpedoDamage: torpedoDamage * ANGEL.damage,
+      torpedoMaxCharges: torpedoMaxCharges + ANGEL.torpedoBonus,
+      torpedoRegen: Math.max(1.2, torpedoRegen / ANGEL.reload),
+      torpedoSpeed,
+      ramDamageMult,
+      ramSelfMult,
+      abilityCooldown,
+    });
+  }
+
   if (ship.godMode) {
     return withCommandMods(ship, {
       maxHull,
@@ -195,7 +247,7 @@ function withCommandMods(ship: ShipState, st: DerivedShipStats): DerivedShipStat
   const sizeM = ship.cmdSize === undefined ? 1 : clampCmdSize(ship.cmdSize);
   const speedM = ship.cmdSpeed === undefined ? 1 : clampCmdSpeed(ship.cmdSpeed);
   if (sizeM === 1 && speedM === 1) return st;
-  const g = ship.godMode ? GOD_SPEED_TOTAL : 1;
+  const g = ship.godMode ? GOD_SPEED_TOTAL : isAngel(ship) ? ANGEL.speed : 1;
   const raw = speedM * g;
   const total = raw <= SPEED_SOFT_CAP ? raw : SPEED_SOFT_CAP + (raw - SPEED_SOFT_CAP) * 0.3;
   const f = total / g;
@@ -206,6 +258,29 @@ function withCommandMods(ship: ShipState, st: DerivedShipStats): DerivedShipStat
     accel: st.accel * f,
     turnRate: st.turnRate * Math.pow(Math.max(1, f), 0.4),
   };
+}
+
+/**
+ * Bakes the /angel hull (+120%) and +2 torpedo bonuses into the ship's stored values when the mode
+ * turns on, and takes them back out when it turns off. Hull keeps its current fraction, so toggling
+ * never heals or hurts. Safe to call every tick.
+ */
+export function syncAngelBonuses(ship: ShipState): void {
+  if (ship.godMode && ship.angelMode) ship.angelMode = false;
+  const want = isAngel(ship);
+  const have = !!ship.angelApplied;
+  if (want === have) return;
+  const stats = computeStats(ship);
+  if (!ship.isEventGalleon) {
+    const ratio = ship.maxHull > 0 ? ship.hull / ship.maxHull : 1;
+    ship.maxHull = stats.maxHull;
+    ship.hull = Math.min(ship.maxHull, Math.max(ship.hull > 0 ? 1 : 0, ship.maxHull * ratio));
+  }
+  ship.torpedoMaxCharges = stats.torpedoMaxCharges;
+  if (want) ship.torpedoCharges = Math.min(ship.torpedoMaxCharges, ship.torpedoCharges + ANGEL.torpedoBonus);
+  else ship.torpedoCharges = Math.min(ship.torpedoMaxCharges, ship.torpedoCharges);
+  ship.angelApplied = want;
+  if (!want) ship.sinceHit = undefined;
 }
 
 export function applyTierToShip(ship: ShipState): void {

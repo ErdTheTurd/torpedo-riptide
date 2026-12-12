@@ -34,6 +34,7 @@ import {
   type EventTuple,
   INPUT_FLAG_FRIENDLY,
   INPUT_FLAG_GHOST,
+  INPUT_FLAG_ANGEL,
   INPUT_FLAG_GOD,
   multFromWire,
   multToWire,
@@ -206,6 +207,8 @@ export class OnlineSession {
   private remoteFriendly = new Map<string, boolean>();
   /** Last /ghost, /size, /speed and ICBM chart lock each remote player reported. */
   private remoteGhost = new Map<string, boolean>();
+  /** Last /angel state each remote player reported. */
+  private remoteAngel = new Map<string, boolean>();
   private remoteSize = new Map<string, number>();
   private remoteSpeed = new Map<string, number>();
   private remoteLock = new Map<string, number | null>();
@@ -217,6 +220,8 @@ export class OnlineSession {
   localGodMode = false;
   /** This tab's /ghost, /size and /speed state and ICBM chart lock, sent with the input. */
   localGhost = false;
+  /** This tab's /angel toggle, sent in the input flags. */
+  localAngel = false;
   localSize = 1;
   localSpeed = 1;
   localLock: number | null = null;
@@ -529,6 +534,7 @@ export class OnlineSession {
         this.remoteGod.delete(sid);
         this.remoteFriendly.delete(sid);
         this.remoteGhost.delete(sid);
+        this.remoteAngel.delete(sid);
         this.remoteSize.delete(sid);
         this.remoteSpeed.delete(sid);
         this.remoteLock.delete(sid);
@@ -641,6 +647,7 @@ export class OnlineSession {
     this.remoteGod.set(msg.s, (msg.fl & INPUT_FLAG_GOD) !== 0);
     this.remoteFriendly.set(msg.s, (msg.fl & INPUT_FLAG_FRIENDLY) !== 0);
     this.remoteGhost.set(msg.s, (msg.fl & INPUT_FLAG_GHOST) !== 0);
+    this.remoteAngel.set(msg.s, (msg.fl & INPUT_FLAG_ANGEL) !== 0);
     // The host never trusts a client's numbers: clamp, and fall back to stock when they are missing.
     this.remoteSize.set(msg.s, clampCmdSize(multFromWire(msg.sz)));
     this.remoteSpeed.set(msg.s, clampCmdSpeed(multFromWire(msg.sp)));
@@ -676,7 +683,7 @@ export class OnlineSession {
     }
     if (msg.a === 'cmd') {
       if (typeof msg.k === 'string' && this.cmdRequests.length < 16) {
-        this.cmdRequests.push({ sid: msg.s, k: msg.k.slice(0, 40) });
+        this.cmdRequests.push({ sid: msg.s, k: msg.k.slice(0, 80) });
       }
       return;
     }
@@ -756,6 +763,7 @@ export class OnlineSession {
     if (this.localGodMode) fl |= INPUT_FLAG_GOD;
     if (this.localFriendly) fl |= INPUT_FLAG_FRIENDLY;
     if (this.localGhost) fl |= INPUT_FLAG_GHOST;
+    if (this.localAngel) fl |= INPUT_FLAG_ANGEL;
     const sz = multToWire(this.localSize);
     const sp = multToWire(this.localSpeed);
     const lk = this.localLock ?? 0;
@@ -841,6 +849,10 @@ export class OnlineSession {
   /** Host: a remote player's /ghost, /size, /speed and ICBM chart lock (undefined until their first input). */
   ghostFor(sid: string): boolean | undefined {
     return this.remoteGhost.get(sid);
+  }
+  /** Host: whether a remote player has /angel on. */
+  angelFor(sid: string): boolean | undefined {
+    return this.remoteAngel.get(sid);
   }
   sizeFor(sid: string): number | undefined {
     return this.remoteSize.get(sid);

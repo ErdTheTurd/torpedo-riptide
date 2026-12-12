@@ -197,7 +197,7 @@ export class Renderer {
         }
       } else if (ev.type === 'teleport') {
       this.tpRings.push({ x: ev.x, y: ev.y, t: 0, arrive: !!ev.heavy || ev.value === 1 });
-      if (this.tpRings.length > 8) this.tpRings.shift();
+      if (this.tpRings.length > 36) this.tpRings.shift();
     } else if (ev.type === 'nuke_launch') {
         if (ev.shipId != null) this.nukeFx.launch(ev.x, ev.y, ev.shipId, ev.attackerId ?? -1);
       } else if (ev.type === 'nuke_blast') {

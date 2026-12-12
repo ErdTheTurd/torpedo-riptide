@@ -19,6 +19,11 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Invincibility, rapid broadsides, heat-seeking island-dodging torpedoes, and ICBM chart.',
   },
   {
+    label: '/angel [on|off]',
+    fill: '/angel',
+    desc: 'Middle tier: 2.2x hull, 35% less damage, hull mends over time, faster ship and reloads, 1.6x damage, +2 torpedoes, gentle seeking. You can still be sunk. Turns off /god-mode.',
+  },
+  {
     label: '/autodrive [on|off]',
     fill: '/autodrive',
     desc: 'Autonomous hunter mode while /god-mode is on.',
@@ -49,9 +54,9 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Deposit coins into your Shipwright balance.',
   },
   {
-    label: '/tp [bounty]',
+    label: '/tp [bounty] · /tp here [name]',
     fill: '/tp',
-    desc: 'Open the sea chart and tap any water to teleport there, or warp near the Bounty leader.',
+    desc: 'Open the sea chart and tap water to teleport, or warp near the Bounty leader. /tp here pulls every other ship to you; /tp here <name> pulls one ship.',
   },
   {
     label: '/magnet [on|off]',

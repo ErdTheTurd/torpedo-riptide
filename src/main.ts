@@ -1,9 +1,10 @@
-import { DT, MUTE_KEY, NICK_KEY } from './game/constants';
+import { COSMETICS_BACKUP_KEY, COSMETICS_KEY, DT, MUTE_KEY, NICK_KEY } from './game/constants';
 import {
   claimFirstSailBonus,
   computeCoinReward,
   grantCoins,
   loadCosmetics,
+  reloadCosmetics,
   type CoinBreakdown,
 } from './game/cosmetics';
 import { loadDifficulty, saveDifficulty, type DifficultyId } from './game/difficulty';
@@ -39,7 +40,7 @@ import { formatCoinsShort } from './game/metaProgress';
 import { IcbmChart } from './ui/icbmChart';
 import { HelpModal } from './ui/helpModal';
 import { TpChart } from './ui/tpChart';
-import { applyShipCommand, type CommandOutcome, type ShipCommand } from './game/commands';
+import { applyShipCommand, parseTpArgs, type CommandOutcome, type ShipCommand } from './game/commands';
 import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
 
@@ -71,6 +72,8 @@ let online: OnlineGame | null = null;
 let onlineActive = false;
 /** /god-mode toggle for this tab. Applies to the local ship offline and online (sent in input flags). */
 let godMode = false;
+/** /angel toggle for this tab: stronger than regular, weaker than /god-mode. Never on together with /god-mode. */
+let angelMode = false;
 /** /friendly toggle: your shots, rams, homing and ICBMs spare your lobby teammates. */
 let friendlyMode = false;
 /** /god-mode Auto Drive: the ship hunts hands-free. Always off outside god mode and outside a match. */
@@ -104,6 +107,10 @@ function describeCommand(cmd: ShipCommand): string {
       return 'Teleported';
     case 'tpBounty':
       return 'Teleporting near the Bounty leader';
+    case 'tpHere':
+      return 'Teleporting ships to you';
+    case 'tpHereNamed':
+      return 'Teleporting ' + cmd.name + ' to you';
     case 'magnet':
       return cmd.on ? 'Magnet on' : 'Magnet off';
     case 'freeze':
@@ -237,6 +244,8 @@ hud.setAutoDriveHandler(() => {
 
 function setGodMode(on: boolean): void {
   godMode = on;
+  // /god-mode and /angel never sail together.
+  if (on && angelMode) setAngelMode(false);
   online?.setGodMode(on);
   applyLocalGodMode();
   hud.setGodBadge(on && playing);
@@ -343,6 +352,22 @@ function applyLocalGodMode(): void {
   if (me) me.godMode = godMode;
 }
 
+function setAngelMode(on: boolean): void {
+  angelMode = on;
+  // Turning /angel on puts /god-mode away (and its ICBM chart and Auto Drive with it).
+  if (on && godMode) setGodMode(false);
+  online?.setAngelMode(on);
+  applyLocalAngelMode();
+  hud.setAngelBadge(on && playing);
+}
+
+/** Offline: flag the local ship with /angel. The sim adds or removes the hull bonus on its next tick. */
+function applyLocalAngelMode(): void {
+  if (!world || onlineActive) return;
+  const me = world.ships.find((s) => s.id === world!.playerId);
+  if (me) me.angelMode = angelMode && !godMode;
+}
+
 function depositCoins(amount: number): string {
   const save = loadCosmetics();
   const before = Math.max(0, Math.floor(save.coins));
@@ -371,6 +396,15 @@ commandBar.onCommand = (cmd, args) => {
     if (next === null) return { ok: false, message: 'Use /god-mode, /god-mode on, or /god-mode off' };
     setGodMode(next);
     return { ok: true, message: next ? 'God mode on' : 'God mode off' };
+  }
+  if (cmd === 'angel') {
+    const next = parseGodModeArgs(args, angelMode);
+    if (next === null) return { ok: false, message: 'Use /angel, /angel on, or /angel off' };
+    setAngelMode(next);
+    return {
+      ok: true,
+      message: (next ? 'Angel mode on: tougher hull, swifter sails, heavier guns' : 'Angel mode off') + nextMatchNote(),
+    };
   }
   if (cmd === 'friendly') {
     const next = parseFriendlyArgs(args, friendlyMode);
@@ -409,8 +443,9 @@ commandBar.onCommand = (cmd, args) => {
   }
   if (cmd === 'tp' || cmd === 'teleport') {
     if (!playing || !world) return { ok: false, message: 'Teleport works during a match' };
-    if (args[0] === 'bounty' || args[0] === 'b') return runShipCommand({ k: 'tpBounty' });
-    if (args.length) return { ok: false, message: 'Use /tp or /tp bounty' };
+    const parsed = parseTpArgs(args);
+    if (parsed.kind === 'error') return { ok: false, message: parsed.message };
+    if (parsed.kind === 'cmd') return runShipCommand(parsed.cmd);
     // Open after the command bar has closed so it does not undo the input pause.
     window.setTimeout(openTpChart, 0);
     return { ok: true, message: '' };
@@ -581,10 +616,12 @@ function startRun(name: string): void {
   setAutoDrive(false);
   resetRunCommands();
   applyLocalGodMode();
+  applyLocalAngelMode();
   applyLocalFriendly();
   applyLocalCommandState();
   wasLockedOnMe = false;
   hud.setGodBadge(godMode);
+  hud.setAngelBadge(angelMode);
   hud.setGhostBadge(ghostMode);
   paused = false;
   deathDelay = 0;
@@ -609,6 +646,7 @@ async function beginOnline(name: string): Promise<void> {
       setAutoDrive(false);
       resetRunCommands();
       hud.setGodBadge(godMode);
+      hud.setAngelBadge(angelMode);
       hud.setGhostBadge(ghostMode);
       wasLockedOnMe = false;
       playing = true;
@@ -633,6 +671,7 @@ async function beginOnline(name: string): Promise<void> {
   });
   online = game;
   game.setGodMode(godMode);
+  game.setAngelMode(angelMode);
   game.setFriendly(friendlyMode);
   game.setGhost(ghostMode);
   game.setSpeed(speedMult);
@@ -786,6 +825,22 @@ window.addEventListener('beforeunload', () => {
 });
 document.addEventListener('visibilitychange', () => {
   online?.setHidden(document.visibilityState === 'hidden');
+  if (document.visibilityState === 'visible') syncProgressFromStorage();
+});
+
+/**
+ * Saved coins/upgrades live in localStorage. When this tab comes back (visibility, bfcache pageshow)
+ * or another tab writes the save (storage event), re-read storage so the menu and Shipwright show
+ * the latest purse. Reads never write a default over a real save (see cosmetics.ts).
+ */
+function syncProgressFromStorage(): void {
+  reloadCosmetics();
+  refreshCoinDisplays();
+}
+window.addEventListener('pageshow', () => syncProgressFromStorage());
+window.addEventListener('focus', () => syncProgressFromStorage());
+window.addEventListener('storage', (e) => {
+  if (e.key === null || e.key === COSMETICS_KEY || e.key === COSMETICS_BACKUP_KEY) syncProgressFromStorage();
 });
 
 /** Hidden tabs stop getting rAF. Online play keeps stepping on this timer instead (clamped to ~1 Hz by browsers). */
@@ -874,6 +929,7 @@ function frame(now: number): void {
       accum += rawDt;
       let steps = 0;
       if (godMode) applyLocalGodMode();
+      if (angelMode) applyLocalAngelMode();
       if (friendlyMode) applyLocalFriendly();
       applyLocalCommandState();
       while (accum >= DT && steps < 5) {
@@ -949,6 +1005,7 @@ declare global {
       leaveOnline: () => Promise<void>;
       setGodMode: (on: boolean) => void;
       godMode: () => boolean;
+      angelMode: () => boolean;
       autoDrive: () => boolean;
       icbmLock: () => number | null;
       runCommand: (text: string) => string;
@@ -1023,6 +1080,7 @@ window.__TR = {
   },
   setGodMode: (on) => setGodMode(on),
   godMode: () => godMode,
+  angelMode: () => angelMode,
   autoDrive: () => autoDriveOn,
   icbmLock: () => icbmLockId,
   runCommand: (text) => {
