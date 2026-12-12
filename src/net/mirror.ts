@@ -296,8 +296,14 @@ export class RemoteMirror {
         if (sa) {
           const dx = wrapDelta(sb[1] - sa[1], WORLD_SIZE);
           const dy = wrapDelta(sb[2] - sa[2], WORLD_SIZE);
-          x = wrapCoord(sa[1] + dx * f, WORLD_SIZE);
-          y = wrapCoord(sa[2] + dy * f, WORLD_SIZE);
+          // A /tp jump is far bigger than a frame of sailing: show the new spot at once, do not slide across the sea.
+          if (Math.hypot(dx, dy) > NET.predictionSnapPx) {
+            x = sb[1];
+            y = sb[2];
+          } else {
+            x = wrapCoord(sa[1] + dx * f, WORLD_SIZE);
+            y = wrapCoord(sa[2] + dy * f, WORLD_SIZE);
+          }
         } else {
           x = sb[1];
           y = sb[2];

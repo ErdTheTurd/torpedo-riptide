@@ -1,4 +1,4 @@
-import { DT, MUTE_KEY, NICK_KEY } from './game/constants';
+import { COSMETICS_BACKUP_KEY, COSMETICS_KEY, DT, MUTE_KEY, NICK_KEY } from './game/constants';
 import {
   claimFirstSailBonus,
   computeCoinReward,
@@ -6,6 +6,7 @@ import {
   icbmUsesLeft,
   loadCosmetics,
   spendIcbmUse,
+  reloadCosmetics,
   type CoinBreakdown,
 } from './game/cosmetics';
 import { loadDifficulty, saveDifficulty, type DifficultyId } from './game/difficulty';
@@ -41,7 +42,7 @@ import { formatCoinsShort } from './game/metaProgress';
 import { IcbmChart } from './ui/icbmChart';
 import { HelpModal } from './ui/helpModal';
 import { TpChart } from './ui/tpChart';
-import { applyShipCommand, type CommandOutcome, type ShipCommand } from './game/commands';
+import { applyShipCommand, parseTpArgs, type CommandOutcome, type ShipCommand } from './game/commands';
 import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
 
@@ -134,6 +135,10 @@ function describeCommand(cmd: ShipCommand): string {
       return 'Teleported';
     case 'tpBounty':
       return 'Teleporting near the Bounty leader';
+    case 'tpHere':
+      return 'Teleporting ships to you';
+    case 'tpHereNamed':
+      return 'Teleporting ' + cmd.name + ' to you';
     case 'magnet':
       return cmd.on ? 'Magnet on' : 'Magnet off';
     case 'freeze':
@@ -468,8 +473,9 @@ commandBar.onCommand = (cmd, args) => {
   }
   if (cmd === 'tp' || cmd === 'teleport') {
     if (!playing || !world) return { ok: false, message: 'Teleport works during a match' };
-    if (args[0] === 'bounty' || args[0] === 'b') return runShipCommand({ k: 'tpBounty' });
-    if (args.length) return { ok: false, message: 'Use /tp or /tp bounty' };
+    const parsed = parseTpArgs(args);
+    if (parsed.kind === 'error') return { ok: false, message: parsed.message };
+    if (parsed.kind === 'cmd') return runShipCommand(parsed.cmd);
     // Open after the command bar has closed so it does not undo the input pause.
     window.setTimeout(openTpChart, 0);
     return { ok: true, message: '' };
@@ -848,6 +854,24 @@ window.addEventListener('beforeunload', () => {
 });
 document.addEventListener('visibilitychange', () => {
   online?.setHidden(document.visibilityState === 'hidden');
+  if (document.visibilityState === 'visible') syncProgressFromStorage();
+});
+
+/**
+ * Saved coins/upgrades live in localStorage. When this tab comes back (visibility, bfcache pageshow)
+ * or another tab writes the save (storage event), re-read storage so the menu and Shipwright show
+ * the latest purse. Reads never write a default over a real save (see cosmetics.ts).
+ */
+function syncProgressFromStorage(): void {
+  reloadCosmetics();
+  refreshCoinDisplays();
+  // Bought ICBM uses may have changed in another tab too.
+  refreshIcbmUses();
+}
+window.addEventListener('pageshow', () => syncProgressFromStorage());
+window.addEventListener('focus', () => syncProgressFromStorage());
+window.addEventListener('storage', (e) => {
+  if (e.key === null || e.key === COSMETICS_KEY || e.key === COSMETICS_BACKUP_KEY) syncProgressFromStorage();
 });
 
 /** Hidden tabs stop getting rAF. Online play keeps stepping on this timer instead (clamped to ~1 Hz by browsers). */

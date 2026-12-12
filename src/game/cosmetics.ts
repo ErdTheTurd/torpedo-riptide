@@ -1,4 +1,4 @@
-import { COSMETICS_KEY, FIRST_SAIL_KEY } from './constants';
+import { COSMETICS_BACKUP_KEY, COSMETICS_CORRUPT_KEY, COSMETICS_KEY, FIRST_SAIL_KEY } from './constants';
 import type { Rng } from './rng';
 import type { GameStats } from './types';
 import {
@@ -44,7 +44,13 @@ export interface EquippedCosmetics {
 }
 
 export interface CosmeticsSave {
-  v: 1 | 2 | 3;
+  /** Save schema version. 1–3 are known; any other number (older or newer) is still read, never discarded. */
+  v: number;
+  /**
+   * Monotonic write counter. Lets a tab tell whether storage changed since it last read, so a stale
+   * in-memory copy never blindly overwrites a newer save from another tab.
+   */
+  rev?: number;
   coins: number;
   owned: string[];
   equipped: EquippedCosmetics;
@@ -643,22 +649,64 @@ function normalizeEquipped(owned: string[], eq: Partial<EquippedCosmetics> | und
   return base;
 }
 
-function normalizeUpgrades(raw: Partial<Record<MetaUpgradeId, number>> | undefined): Record<MetaUpgradeId, number> {
-  const base = emptyUpgradeLevels();
-  for (const u of META_UPGRADES) {
-    const n = Math.floor(Number(raw?.[u.id] ?? 0));
-    base[u.id] = Math.max(0, Math.min(u.maxLevel, Number.isFinite(n) ? n : 0));
-  }
-  return base;
+type RawSave = Record<string, unknown>;
+
+/** Keys this build writes itself; anything else in a save is carried through untouched. */
+const KNOWN_SAVE_KEYS = new Set([
+  'v',
+  'rev',
+  'coins',
+  'owned',
+  'equipped',
+  'upgrades',
+  'boosts',
+  'armedBoosts',
+  'icbmUses',
+]);
+
+function isPlainObject(x: unknown): x is RawSave {
+  return !!x && typeof x === 'object' && !Array.isArray(x);
 }
 
-function normalizeBoosts(raw: Partial<Record<BoostId, number>> | undefined): Record<BoostId, number> {
-  const base = emptyBoostCounts();
-  for (const b of BOOST_CATALOG) {
-    const n = Math.floor(Number(raw?.[b.id] ?? 0));
-    base[b.id] = Math.max(0, Math.min(b.maxStack, Number.isFinite(n) ? n : 0));
+/** Whole non-negative number from a number or numeric string; null when unusable. No upper cap. */
+function toCount(x: unknown): number | null {
+  if (typeof x === 'string' && x.trim() !== '') x = Number(x);
+  if (typeof x !== 'number' || !Number.isFinite(x)) return null;
+  return Math.max(0, Math.floor(x));
+}
+
+function normalizeUpgrades(raw: unknown): Record<MetaUpgradeId, number> {
+  const base = emptyUpgradeLevels() as Record<string, number>;
+  if (isPlainObject(raw)) {
+    // Keep upgrade ids this build does not know (written by a newer version) instead of dropping them.
+    for (const [id, val] of Object.entries(raw)) {
+      if (id in base) continue;
+      const n = toCount(val);
+      if (n !== null) base[id] = n;
+    }
   }
-  return base;
+  const src = isPlainObject(raw) ? raw : {};
+  for (const u of META_UPGRADES) {
+    const n = toCount(src[u.id]) ?? 0;
+    // Never clamp a saved level down: a newer version may raise a max level.
+    base[u.id] = Math.max(base[u.id] ?? 0, n);
+  }
+  return base as Record<MetaUpgradeId, number>;
+}
+
+function normalizeBoosts(raw: unknown): Record<BoostId, number> {
+  const base = emptyBoostCounts() as Record<string, number>;
+  const src = isPlainObject(raw) ? raw : {};
+  for (const [id, val] of Object.entries(src)) {
+    if (id in base) continue;
+    const n = toCount(val);
+    if (n !== null) base[id] = n;
+  }
+  for (const b of BOOST_CATALOG) {
+    const n = toCount(src[b.id]) ?? 0;
+    base[b.id] = Math.max(base[b.id] ?? 0, n);
+  }
+  return base as Record<BoostId, number>;
 }
 
 function normalizeArmed(raw: unknown, boosts: Record<BoostId, number>): BoostId[] {
@@ -674,40 +722,176 @@ function normalizeArmed(raw: unknown, boosts: Record<BoostId, number>): BoostId[
   return out;
 }
 
-/** Ensure free defaults are owned; refund legacy purchases; add v3 upgrade/boost fields. */
-function migrateCosmeticsSave(parsed: Partial<CosmeticsSave>): CosmeticsSave {
-  let owned = Array.isArray(parsed.owned)
-    ? parsed.owned.filter((id): id is string => typeof id === 'string' && byId.has(id))
+/**
+ * Non-destructive migration: any version (missing, old, or newer than this build knows) keeps its
+ * coins, owned/equipped cosmetics, upgrades, boosts and unknown keys.
+ */
+function migrateCosmeticsSave(parsed: RawSave): CosmeticsSave {
+  const version = toCount(parsed.v);
+  const ownedRaw = Array.isArray(parsed.owned)
+    ? parsed.owned.filter((id): id is string => typeof id === 'string')
     : [];
-  let coins = Math.max(0, Math.floor(parsed.coins ?? 0));
-  // Refund once when coming from pre-v2 saves.
-  if (parsed.v === 1 || parsed.v === undefined) {
+  // Unknown cosmetic ids are kept (a newer version may add items); rendering falls back to defaults.
+  let owned = [...ownedRaw];
+  let coins = toCount(parsed.coins) ?? 0;
+  // Refund once when coming from pre-v2 saves (only saves that say v1; a missing version is not assumed old).
+  if (version === 1) {
     for (const [id, legacyPrice] of Object.entries(LEGACY_DEFAULT_PRICES)) {
       if (owned.includes(id)) coins += legacyPrice;
     }
   }
 
   owned = [...new Set([...owned, ...defaultOwned()])];
-  const equipped = normalizeEquipped(owned, parsed.equipped);
+  const equipped = normalizeEquippedKeepUnknown(owned, isPlainObject(parsed.equipped) ? (parsed.equipped as Partial<EquippedCosmetics>) : undefined);
   const upgrades = normalizeUpgrades(parsed.upgrades);
   const boosts = normalizeBoosts(parsed.boosts);
   const armedBoosts = normalizeArmed(parsed.armedBoosts, boosts);
-  const icbmUses = clampIcbmUses(parsed.icbmUses);
-  return { v: 3, coins, owned, equipped, upgrades, boosts, armedBoosts, icbmUses };
+  const out: CosmeticsSave = {
+    v: version !== null && version > 3 ? version : 3,
+    coins,
+    owned,
+    equipped,
+    upgrades,
+    boosts,
+    armedBoosts,
+    icbmUses: clampIcbmUses(parsed.icbmUses),
+  };
+  const rev = toCount(parsed.rev);
+  if (rev !== null) out.rev = rev;
+  for (const [k, val] of Object.entries(parsed)) {
+    if (!KNOWN_SAVE_KEYS.has(k)) (out as unknown as RawSave)[k] = val;
+  }
+  return out;
+}
+
+function normalizeEquippedKeepUnknown(owned: string[], eq: Partial<EquippedCosmetics> | undefined): EquippedCosmetics {
+  const base = normalizeEquipped(owned, eq);
+  if (!eq) return base;
+  const slots: CosmeticSlot[] = ['hull', 'sails', 'flag', 'trail', 'figurehead'];
+  for (const slot of slots) {
+    const id = eq[slot];
+    // Keep an equipped id from a newer version even though this build cannot draw it.
+    if (typeof id === 'string' && !byId.has(id) && owned.includes(id)) base[slot] = id;
+  }
+  return base;
+}
+
+interface StoredRead {
+  /** Parsed + migrated save, or null if nothing usable. */
+  save: CosmeticsSave | null;
+  /** Raw text that exists but could not be read as a save. */
+  corrupt: string | null;
+  raw: string | null;
+}
+
+function readKey(key: string): StoredRead {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(key);
+  } catch {
+    return { save: null, corrupt: null, raw: null };
+  }
+  if (raw === null || raw === '') return { save: null, corrupt: null, raw };
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isPlainObject(parsed)) return { save: null, corrupt: raw, raw };
+    const looksLikeSave =
+      'coins' in parsed || 'owned' in parsed || 'upgrades' in parsed || 'equipped' in parsed || 'boosts' in parsed;
+    if (!looksLikeSave) return { save: null, corrupt: raw, raw };
+    return { save: migrateCosmeticsSave(parsed), corrupt: null, raw };
+  } catch {
+    return { save: null, corrupt: raw, raw };
+  }
+}
+
+/** Best readable save from primary or backup (higher rev wins; primary wins ties). */
+function readStored(): { save: CosmeticsSave | null; primary: StoredRead; backup: StoredRead } {
+  const primary = readKey(COSMETICS_KEY);
+  const backup = readKey(COSMETICS_BACKUP_KEY);
+  const save = primary.save ?? backup.save;
+  return { save, primary, backup };
+}
+
+function revOf(s: CosmeticsSave | null | undefined): number {
+  return s?.rev ?? 0;
+}
+
+function writeBoth(state: CosmeticsSave): void {
+  const text = JSON.stringify(state);
+  try {
+    localStorage.setItem(COSMETICS_KEY, text);
+  } catch {
+    // Quota / private mode — fail soft; no personal data collected.
+  }
+  try {
+    localStorage.setItem(COSMETICS_BACKUP_KEY, text);
+  } catch {
+    // ignore
+  }
+}
+
+function stashCorrupt(raw: string | null): void {
+  if (!raw) return;
+  try {
+    if (!localStorage.getItem(COSMETICS_CORRUPT_KEY)) localStorage.setItem(COSMETICS_CORRUPT_KEY, raw);
+  } catch {
+    // ignore
+  }
+}
+
+function hasProgress(s: CosmeticsSave): boolean {
+  if (s.coins > 0) return true;
+  if (s.owned.some((id) => !isDefaultCosmetic(id))) return true;
+  if (Object.values(s.upgrades).some((n) => n > 0)) return true;
+  if (Object.values(s.boosts).some((n) => n > 0)) return true;
+  if (clampIcbmUses(s.icbmUses) > 0) return true;
+  return false;
+}
+
+/** Merge a stale in-memory save with a newer stored one without losing either side's gains. */
+function mergeStale(stale: CosmeticsSave, stored: CosmeticsSave): CosmeticsSave {
+  const merged: CosmeticsSave = { ...stored };
+  merged.owned = [...new Set([...stored.owned, ...stale.owned, ...defaultOwned()])];
+  const ups = { ...(stored.upgrades as Record<string, number>) };
+  for (const [k, n] of Object.entries(stale.upgrades as Record<string, number>)) ups[k] = Math.max(ups[k] ?? 0, n);
+  merged.upgrades = ups as Record<MetaUpgradeId, number>;
+  // Bought ICBM uses go up (packs) and down (launches), so the newer stored count wins, like coins;
+  // a stale copy must not bring back uses that were already launched. Packs bought from a stale tab
+  // are safe because buyIcbmPack starts from the latest stored save (freshBase).
+  merged.icbmUses = clampIcbmUses(stored.icbmUses ?? stale.icbmUses);
+  // Unknown future keys: keep stored ones, fill in any only the stale copy has.
+  for (const [k, val] of Object.entries(stale as unknown as RawSave)) {
+    if (!KNOWN_SAVE_KEYS.has(k) && !(k in (merged as unknown as RawSave))) (merged as unknown as RawSave)[k] = val;
+  }
+  return merged;
 }
 
 export function loadCosmetics(): CosmeticsSave {
   try {
-    const raw = localStorage.getItem(COSMETICS_KEY);
-    if (!raw) return defaultSave();
-    const parsed = JSON.parse(raw) as Partial<CosmeticsSave>;
-    if (!parsed || typeof parsed.coins !== 'number') return defaultSave();
-    if (parsed.v !== 1 && parsed.v !== 2 && parsed.v !== 3) return defaultSave();
-    const next = migrateCosmeticsSave(parsed);
-    if (parsed.v !== 3 || next.owned.length !== (parsed.owned?.length ?? 0)) {
-      saveCosmetics(next);
+    const { save, primary, backup } = readStored();
+    if (!save) {
+      // Nothing readable. Keep any unreadable blob aside instead of letting a later save erase it silently.
+      stashCorrupt(primary.corrupt ?? backup.corrupt);
+      return defaultSave();
     }
-    return next;
+    // Heal: restore a missing/corrupt/older copy from the good one. Never write an empty default over data.
+    const text = JSON.stringify(save);
+    if (primary.corrupt) stashCorrupt(primary.corrupt);
+    if (primary.raw !== text) {
+      try {
+        localStorage.setItem(COSMETICS_KEY, text);
+      } catch {
+        // ignore
+      }
+    }
+    if (backup.raw !== text) {
+      try {
+        localStorage.setItem(COSMETICS_BACKUP_KEY, text);
+      } catch {
+        // ignore
+      }
+    }
+    return save;
   } catch {
     return defaultSave();
   }
@@ -715,24 +899,44 @@ export function loadCosmetics(): CosmeticsSave {
 
 export function saveCosmetics(state: CosmeticsSave): void {
   try {
-    const owned = [...new Set([...state.owned.filter((id) => byId.has(id)), ...defaultOwned()])];
-    const boosts = normalizeBoosts(state.boosts);
-    localStorage.setItem(
-      COSMETICS_KEY,
-      JSON.stringify({
-        v: 3,
-        coins: Math.max(0, Math.floor(state.coins)),
-        owned,
-        equipped: normalizeEquipped(owned, state.equipped),
-        upgrades: normalizeUpgrades(state.upgrades),
-        boosts,
-        armedBoosts: normalizeArmed(state.armedBoosts, boosts),
-        icbmUses: clampIcbmUses(state.icbmUses),
-      } satisfies CosmeticsSave),
-    );
+    const { save: stored, primary } = readStored();
+    let next: CosmeticsSave = { ...state };
+    if (stored && revOf(stored) > revOf(state)) {
+      // Storage was written by someone newer (another tab / reload). Don't clobber it with a stale copy.
+      next = mergeStale(state, stored);
+    }
+    if (!stored && primary.corrupt) stashCorrupt(primary.corrupt);
+    next.rev = Math.max(revOf(stored), revOf(state)) + 1;
+    next.owned = [...new Set([...next.owned.filter((id) => typeof id === 'string'), ...defaultOwned()])];
+    next.equipped = normalizeEquippedKeepUnknown(next.owned, next.equipped);
+    next.upgrades = normalizeUpgrades(next.upgrades);
+    next.boosts = normalizeBoosts(next.boosts);
+    next.armedBoosts = normalizeArmed(next.armedBoosts, next.boosts);
+    next.coins = toCount(next.coins) ?? 0;
+    next.icbmUses = clampIcbmUses(next.icbmUses);
+    if (!(typeof next.v === 'number' && next.v >= 3)) next.v = 3;
+    writeBoth(next);
+    state.rev = next.rev;
   } catch {
     // Quota / private mode — fail soft; no personal data collected.
   }
+}
+
+/**
+ * Base for a change: the latest stored save, so coins earned or spent in another tab are kept.
+ * If storage holds nothing usable but the caller still has progress in memory (storage blocked),
+ * keep the caller's copy.
+ */
+function freshBase(state: CosmeticsSave): CosmeticsSave {
+  const latest = loadCosmetics();
+  const { save } = readStored();
+  if (!save && hasProgress(state)) return state;
+  return latest;
+}
+
+/** Re-read storage (after another tab wrote, or this tab became visible). */
+export function reloadCosmetics(): CosmeticsSave {
+  return loadCosmetics();
 }
 
 export function resolveCosmetics(equipped: EquippedCosmetics | null | undefined): ResolvedCosmetics {
@@ -759,11 +963,11 @@ export function buyCosmetic(state: CosmeticsSave, id: string): { ok: boolean; re
   if (item.price <= 0 || isDefaultCosmetic(id)) {
     return { ok: false, reason: 'Default trim is free', state };
   }
+  state = freshBase(state);
   if (state.owned.includes(id)) return { ok: false, reason: 'Already owned', state };
   if (state.coins < item.price) return { ok: false, reason: 'Not enough coins', state };
   const next: CosmeticsSave = {
     ...state,
-    v: 3,
     coins: state.coins - item.price,
     owned: [...new Set([...state.owned, ...defaultOwned(), id])],
     equipped: { ...state.equipped, [item.slot]: id },
@@ -775,10 +979,10 @@ export function buyCosmetic(state: CosmeticsSave, id: string): { ok: boolean; re
 export function equipCosmetic(state: CosmeticsSave, id: string | null, slot: CosmeticSlot): CosmeticsSave {
   const target = id ?? DEFAULT_COSMETIC_IDS[slot];
   if (!byId.has(target) || byId.get(target)!.slot !== slot) return state;
+  state = freshBase(state);
   if (!state.owned.includes(target) && !isDefaultCosmetic(target)) return state;
   const next: CosmeticsSave = {
     ...state,
-    v: 3,
     owned: [...new Set([...state.owned, ...defaultOwned()])],
     equipped: { ...state.equipped, [slot]: target },
   };
@@ -829,6 +1033,7 @@ export function claimFirstSailBonus(): boolean {
 }
 
 export function grantCoins(state: CosmeticsSave, amount: number): CosmeticsSave {
+  state = freshBase(state);
   const next = { ...state, coins: state.coins + Math.max(0, Math.floor(amount)) };
   saveCosmetics(next);
   return next;
@@ -872,12 +1077,13 @@ export function buyMetaUpgrade(
 ): { ok: boolean; reason?: string; state: CosmeticsSave } {
   const def = getMetaUpgrade(id);
   if (!def) return { ok: false, reason: 'Unknown upgrade', state };
-  const cur = state.upgrades[id] ?? 0;
-  if (cur >= def.maxLevel) return { ok: false, reason: 'Max level', state };
-  const cost = def.costForLevel(cur + 1);
-  if (state.coins < cost) return { ok: false, reason: 'Not enough coins', state };
-  const upgrades = { ...state.upgrades, [id]: cur + 1 };
-  const next: CosmeticsSave = { ...state, v: 3, coins: state.coins - cost, upgrades };
+  state = freshBase(state);
+  const curNow = state.upgrades[id] ?? 0;
+  if (curNow >= def.maxLevel) return { ok: false, reason: 'Max level', state };
+  const costNow = def.costForLevel(curNow + 1);
+  if (state.coins < costNow) return { ok: false, reason: 'Not enough coins', state };
+  const upgrades = { ...state.upgrades, [id]: curNow + 1 };
+  const next: CosmeticsSave = { ...state, coins: state.coins - costNow, upgrades };
   saveCosmetics(next);
   return { ok: true, state: next };
 }
@@ -889,6 +1095,7 @@ export function icbmUsesLeft(state: CosmeticsSave = loadCosmetics()): number {
 
 /** Buy one 1M ICBM pack: +5 /icbm launches. Repeatable. */
 export function buyIcbmPack(state: CosmeticsSave): { ok: boolean; reason?: string; state: CosmeticsSave } {
+  state = freshBase(state);
   const cur = clampIcbmUses(state.icbmUses);
   if (state.coins < ICBM_PACK_COST) return { ok: false, reason: 'Not enough coins', state };
   const next: CosmeticsSave = { ...state, v: 3, coins: state.coins - ICBM_PACK_COST, icbmUses: clampIcbmUses(cur + ICBM_PACK_USES) };
@@ -915,11 +1122,12 @@ export function buyBoost(
 ): { ok: boolean; reason?: string; state: CosmeticsSave } {
   const def = getBoost(id);
   if (!def) return { ok: false, reason: 'Unknown boost', state };
-  const cur = state.boosts[id] ?? 0;
-  if (cur >= def.maxStack) return { ok: false, reason: 'Inventory full', state };
+  state = freshBase(state);
+  const curNow = state.boosts[id] ?? 0;
+  if (curNow >= def.maxStack) return { ok: false, reason: 'Inventory full', state };
   if (state.coins < def.price) return { ok: false, reason: 'Not enough coins', state };
-  const boosts = { ...state.boosts, [id]: cur + 1 };
-  const next: CosmeticsSave = { ...state, v: 3, coins: state.coins - def.price, boosts };
+  const boosts = { ...state.boosts, [id]: curNow + 1 };
+  const next: CosmeticsSave = { ...state, coins: state.coins - def.price, boosts };
   saveCosmetics(next);
   return { ok: true, state: next };
 }
@@ -927,17 +1135,17 @@ export function buyBoost(
 export function armBoost(state: CosmeticsSave, id: BoostId): CosmeticsSave {
   const def = getBoost(id);
   if (!def) return state;
-  if ((state.boosts[id] ?? 0) <= 0) return state;
-  if (state.armedBoosts.includes(id)) return state;
-  const next: CosmeticsSave = { ...state, v: 3, armedBoosts: [...state.armedBoosts, id] };
+  state = freshBase(state);
+  if ((state.boosts[id] ?? 0) <= 0 || state.armedBoosts.includes(id)) return state;
+  const next: CosmeticsSave = { ...state, armedBoosts: [...state.armedBoosts, id] };
   saveCosmetics(next);
   return next;
 }
 
 export function disarmBoost(state: CosmeticsSave, id: BoostId): CosmeticsSave {
+  state = freshBase(state);
   const next: CosmeticsSave = {
     ...state,
-    v: 3,
     armedBoosts: state.armedBoosts.filter((b) => b !== id),
   };
   saveCosmetics(next);
@@ -949,12 +1157,14 @@ export function consumeArmedBoosts(state: CosmeticsSave): {
   state: CosmeticsSave;
   armed: BoostId[];
 } {
+  state = freshBase(state);
   const armed = [...state.armedBoosts];
+  if (armed.length === 0) return { state, armed };
   const boosts = { ...state.boosts };
   for (const id of armed) {
     boosts[id] = Math.max(0, (boosts[id] ?? 0) - 1);
   }
-  const next: CosmeticsSave = { ...state, v: 3, boosts, armedBoosts: [] };
+  const next: CosmeticsSave = { ...state, boosts, armedBoosts: [] };
   saveCosmetics(next);
   return { state: next, armed };
 }
