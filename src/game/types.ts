@@ -74,6 +74,12 @@ export interface ShipState {
   isEventGalleon?: boolean;
   /** /god-mode cheat: invincible, fast, heavy guns. Local toggle; host-authoritative online. */
   godMode?: boolean;
+  /** /angel: middle tier between regular sailing and /god-mode. Tougher, faster, harder-hitting, but still sinkable. */
+  angelMode?: boolean;
+  /** Sim bookkeeping: the /angel hull and torpedo bonuses are currently baked into maxHull / torpedoMaxCharges. */
+  angelApplied?: boolean;
+  /** Seconds since this ship last took damage (drives /angel regeneration; absent = long ago). */
+  sinceHit?: number;
   /** Lobby team (0 or absent = Solo). Humans on the same non-Solo team are teammates. */
   team?: number;
   /** /friendly: this ship's weapons, rams, homing and ICBMs spare its teammates. */
