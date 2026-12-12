@@ -25,6 +25,7 @@ import {
   eventTuples,
   mineTuple,
   islandTuple,
+  krakenToWire,
   lootTuple,
   rosterTuple,
   shipTuple,
@@ -957,6 +958,7 @@ export class OnlineSession {
       msg.wx = wx;
     }
     if (world.mines && world.mines.length) msg.mn = world.mines.map(mineTuple);
+    if (world.kraken) msg.kr = krakenToWire(world.kraken);
     if (full || this.snapCount % NET.beaconEvery === 0) {
       msg.fb = world.ships.filter((s) => s.alive || s.sinking > 0).map(beaconTuple);
     }

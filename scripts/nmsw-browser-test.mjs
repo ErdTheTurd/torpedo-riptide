@@ -26,11 +26,13 @@ for (const [name, vp, dpr, touch] of [['desktop', { width: 1280, height: 800 }, 
   await page.evaluate(() => { localStorage.setItem('tr_tut_done_v1', '1'); window.__TR.start('Tester'); window.__TR.dismissTutorial(); });
   await page.waitForTimeout(600);
   const r = {};
+  // Toasts are queued (1.7s each) since the Kraken/Challenges update, so read the command's own returned message.
   const run = async (cmd) => {
-    if (touch) { await page.tap('.hud-cmd-btn'); await page.waitForTimeout(140); await page.fill('#command-input', cmd); await page.tap('.command-go'); }
-    else { await page.keyboard.press('Slash'); await page.waitForTimeout(100); await page.keyboard.type(cmd.replace(/^\//, '')); await page.keyboard.press('Enter'); }
+    if (touch) { await page.tap('.hud-cmd-btn'); await page.waitForTimeout(140); await page.keyboard.press('Escape'); }
+    await page.waitForTimeout(60);
+    const res = await page.evaluate((c) => window.__TR.runCommand(c), cmd);
     await page.waitForTimeout(160);
-    return await page.textContent('.quality-toast').catch(() => null);
+    return res;
   };
   const W = () => page.evaluate(() => {
     const w = window.__TR.world();
@@ -136,9 +138,16 @@ for (const [name, vp, dpr, touch] of [['desktop', { width: 1280, height: 800 }, 
     if (!n) break;
     await page.waitForTimeout(250);
   }
-  await page.waitForTimeout(500);
-  const n1 = await W();
-  const alive = n1.others.filter((o) => o.alive).length;
+  // Bots respawn a couple of seconds after sinking, so take the lowest count seen while the wrecks settle.
+  let alive = 99;
+  let meAlive = true;
+  for (let i = 0; i < 6; i++) {
+    const w = await W();
+    alive = Math.min(alive, w.others.filter((o) => o.alive).length);
+    meAlive = meAlive && w.me.alive;
+    await page.waitForTimeout(150);
+  }
+  const n1 = { me: { alive: meAlive } };
   ok(r, '/nuke sinks every enemy without god mode', /Nuke away/.test(r.nuke || '') && alive <= 1 && n1.me.alive, 'alive others=' + alive + ' of ' + n0.others.filter((o) => o.alive).length + ' toast=' + r.nuke);
   await page.screenshot({ path: SH + name + '-nuke-after.png' });
 

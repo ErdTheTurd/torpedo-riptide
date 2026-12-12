@@ -55,6 +55,22 @@ export class Sfx {
         this.boom(1);
         this.creak();
       } else if (e.type === 'loot') this.pickup();
+      else if (e.type === 'kraken_rise') {
+        this.horn();
+        this.tone(70, 0.9, 'sawtooth', 0.1, 42);
+        this.noise(0.5, 0.12);
+      } else if (e.type === 'kraken_slam') {
+        this.boom(1.5);
+        this.splash();
+      } else if (e.type === 'kraken_hit') this.crack(0.8);
+      else if (e.type === 'kraken_ink') {
+        this.whoosh();
+        this.tone(95, 0.7, 'triangle', 0.08, 55);
+      } else if (e.type === 'kraken_die') {
+        this.boom(2);
+        this.creak();
+        this.tone(60, 1.1, 'sawtooth', 0.09, 30);
+      }
     }
   }
 

@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "build:preview": "tsc && vite build --base ./ --outDir preview",
     "preview": "vite preview",
-    "test": "esbuild scripts/tp-here-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/tphere.mjs && node /tmp/tphere.mjs && esbuild scripts/more-cmds-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/mc.mjs && node /tmp/mc.mjs && esbuild scripts/nuke-mines-swap-wind-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/nmsw.mjs && node /tmp/nmsw.mjs"
+    "test": "esbuild scripts/tp-here-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/tphere.mjs && node /tmp/tphere.mjs && esbuild scripts/more-cmds-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/mc.mjs && node /tmp/mc.mjs && esbuild scripts/kraken-challenges-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/kraken.mjs && node /tmp/kraken.mjs && esbuild scripts/nuke-mines-swap-wind-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/nmsw.mjs && node /tmp/nmsw.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.2",

@@ -11,6 +11,8 @@ import {
 } from './game/cosmetics';
 import { loadDifficulty, saveDifficulty, type DifficultyId } from './game/difficulty';
 import { AutoDrive } from './game/autodrive';
+import { loadNextChallengeIds, MatchChallenges, rollNextChallengeIds } from './game/challenges';
+import { KRAKEN_KILL_COINS } from './game/kraken';
 import { choosePath, chooseUpgrade, createWorld, launchNuke, stepSim } from './game/sim';
 import type { InputState, ShipPath, WorldState } from './game/types';
 import { emptyInput } from './game/types';
@@ -75,11 +77,46 @@ let deathDelay = 0;
 let accum = 0;
 let last = performance.now();
 let latestInput: InputState = emptyInput();
-let ambience: WorldState = createWorld('Harbor', 42, { applyShopMeta: false });
+let ambience: WorldState = createWorld('Harbor', 42, { applyShopMeta: false, kraken: false });
 /** Prevents double-paying coins if death, quit, and pagehide all fire. */
 let runCashedOut = false;
 let online: OnlineGame | null = null;
 let onlineActive = false;
+/** This match's three Match Challenges (null on menus). Coins are deposited the moment one is met. */
+let challenges: MatchChallenges | null = null;
+
+function beginChallenges(): void {
+  const m = new MatchChallenges(loadNextChallengeIds());
+  m.onComplete = (c) => {
+    grantCoins(loadCosmetics(), c.def.coins);
+    refreshCoinDisplays();
+    hud.showToast('Challenge complete: +' + c.def.coins + ' coins');
+  };
+  challenges = m;
+  hud.setChallenges(m);
+}
+
+/** Closes out this match's challenges: returns the summary for the match-over card and rolls the next three. */
+function finishChallenges(): { done: ReturnType<MatchChallenges['completed']>; total: number; coins: number } | undefined {
+  const m = challenges;
+  if (!m) return undefined;
+  challenges = null;
+  hud.setChallenges(null);
+  rollNextChallengeIds();
+  return { done: m.completed(), total: m.list.length, coins: m.coinsEarned };
+}
+
+/** After each sim step (offline) or displayed frame (online): Match Challenges progress and the Kraken's bounty. */
+function afterStep(w: WorldState, dt: number): void {
+  challenges?.update(w, dt);
+  for (const e of w.events) {
+    if (e.type === 'kraken_die' && e.value === 1 && e.attackerId != null && e.attackerId === w.playerId) {
+      grantCoins(loadCosmetics(), KRAKEN_KILL_COINS);
+      refreshCoinDisplays();
+      hud.showToast('Kraken slain: +' + KRAKEN_KILL_COINS + ' coins');
+    }
+  }
+}
 /** /god-mode toggle for this tab. Applies to the local ship offline and online (sent in input flags). */
 let godMode = false;
 /** /angel toggle for this tab: stronger than regular, weaker than /god-mode. Never on together with /god-mode. */
@@ -171,6 +208,8 @@ function describeCommand(cmd: ShipCommand): string {
       return 'Swapping places with ' + cmd.name;
     case 'wind':
       return cmd.w === 'flip' ? 'Wind swinging round' : cmd.w === 'calm' ? 'Wind dies to a whisper' : cmd.w === 'gale' ? 'A gale whips up' : cmd.w === 'auto' ? 'Wind back to its own devices' : 'Wind swinging round';
+    case 'kraken':
+      return cmd.on ? 'The Kraken stirs ahead' : 'The Kraken sinks back into the deep';
   }
 }
 
@@ -570,6 +609,15 @@ commandBar.onCommand = (cmd, args) => {
     if (!kind) return { ok: false, message: 'Use /weather calm, storm, or whirlpool' };
     return runShipCommand({ k: 'weather', kind });
   }
+  if (cmd === 'kraken') {
+    if (!playing || !world) return { ok: false, message: 'The Kraken lives in a match' };
+    const a = (args[0] ?? '').toLowerCase();
+    if (a && !['on', 'off', '1', '0', 'summon', 'dismiss', 'leave', 'away'].includes(a)) {
+      return { ok: false, message: 'Use /kraken or /kraken off' };
+    }
+    const on = !['off', '0', 'dismiss', 'leave', 'away'].includes(a);
+    return runShipCommand({ k: 'kraken', on });
+  }
   if (cmd === 'cannon' || cmd === 'cannons') {
     if (!args.length) {
       if (!playing || !world) return { ok: false, message: 'Cannons work during a match' };
@@ -710,6 +758,7 @@ function startRun(name: string): void {
   onlineActive = false;
   hud.setOnlineTag(null);
   world = createWorld(name);
+  beginChallenges();
   playing = true;
   setAutoDrive(false);
   resetRunCommands();
@@ -749,6 +798,7 @@ async function beginOnline(name: string): Promise<void> {
       hud.setGhostBadge(ghostMode);
       refreshIcbmUses();
       wasLockedOnMe = false;
+      beginChallenges();
       playing = true;
       paused = false;
       deathDelay = 0;
@@ -814,6 +864,7 @@ async function cancelOnlineToTitle(): Promise<void> {
 
 async function returnToHarbor(): Promise<void> {
   const payout = bankRunCoins();
+  finishChallenges();
   if (online) {
     await online.stop();
     online = null;
@@ -904,6 +955,7 @@ async function endRun(): Promise<void> {
   }
   onlineActive = false;
   world = null;
+  const chalSummary = finishChallenges();
   const purse = loadCosmetics();
   menu.showDeath(
     stats,
@@ -914,6 +966,7 @@ async function endRun(): Promise<void> {
     earned,
     purse.coins,
     difficultyLabel,
+    chalSummary,
   );
 }
 
@@ -970,6 +1023,7 @@ function onlineFrame(now: number, render: boolean): void {
       if (render) {
         renderer.ingestStepEvents(world);
         sfx.handleEvents(world.events);
+        afterStep(world, dt);
         renderer.render(world, dt, true);
         hud.render(world, renderer.fps, dt, renderer.quality.effective);
         hud.setOnlineTag(game.playerCount);
@@ -1040,6 +1094,7 @@ function frame(now: number): void {
         stepSim(world, latestInput);
         renderer.ingestStepEvents(world);
         sfx.handleEvents(world.events);
+        afterStep(world, DT);
         accum -= DT;
         steps++;
       }

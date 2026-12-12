@@ -4,6 +4,8 @@
  * through snapshot flags. Nothing typed is ever sent as chat.
  */
 import { DT, PARTICLE_CAP_HIGH, WORLD_SIZE } from './constants';
+import { dismissKraken, spawnKraken } from './kraken';
+import { Rng } from './rng';
 import { clamp, wrapCoord, wrapDelta } from './math';
 import { MINE_MAX_DROP, clearMines, dropMines, launchNukeAll } from './sim';
 import { computeStats } from './shipStats';
@@ -38,7 +40,9 @@ export type ShipCommand =
   | { k: 'swap' }
   | { k: 'swapNamed'; name: string }
   /** /wind: flip it 180 degrees, point it at a compass heading, set calm or gale, or return to automatic. */
-  | { k: 'wind'; w: WindChoice };
+  | { k: 'wind'; w: WindChoice }
+  /** /kraken: summon the Kraken just ahead of you (on) or send it back to the deep (off). */
+  | { k: 'kraken'; on: boolean };
 
 export type WindChoice = 'flip' | 'calm' | 'gale' | 'auto' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
 
@@ -110,6 +114,8 @@ export function encodeCommand(c: ShipCommand): string {
       return 'sw:' + c.name.slice(0, 60);
     case 'wind':
       return 'wd:' + c.w;
+    case 'kraken':
+      return 'kr:' + (c.on ? 1 : 0);
   }
 }
 
@@ -133,6 +139,7 @@ export function decodeCommand(raw: unknown): ShipCommand | null {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     return { k: 'tp', x: clamp(x, -HALF, HALF), y: clamp(y, -HALF, HALF) };
   }
+  if (head === 'kr') return { k: 'kraken', on: arg !== '0' };
   if (head === 'mg') return { k: 'magnet', on: arg === '1' };
   if (head === 'fz') return { k: 'freeze' };
   if (head === 'fl') return { k: 'fleet', on: arg === '1' };
@@ -585,6 +592,17 @@ export function applyShipCommand(world: WorldState, shipId: number, cmd: ShipCom
       }
       ship.cannonOverride = clamp(n, CANNON_MIN, CANNON_MAX);
       return { ok: true, message: ship.cannonOverride + ' cannons per broadside' };
+    }
+    case 'kraken': {
+      if (!cmd.on) {
+        return dismissKraken(world)
+          ? { ok: true, message: 'The Kraken sinks back into the deep' }
+          : { ok: false, message: 'No Kraken afloat' };
+      }
+      if (!afloat) return { ok: false, message: 'Your ship is not afloat' };
+      const had = !!world.kraken && world.kraken.state !== 2;
+      spawnKraken(world, new Rng(world.seed ^ (world.tick * 40503 + 77)), ship);
+      return { ok: true, message: had ? 'The Kraken is hauled to your side' : 'The Kraken stirs ahead' };
     }
   }
 }
