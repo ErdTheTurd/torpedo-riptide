@@ -92,6 +92,8 @@ export interface ShipState {
   cmdSize?: number;
   /** God-mode ICBM chart lock: the ship id this ship currently has locked, or null. Set by the owner's tab. */
   icbmLockId?: number | null;
+  /** Bought ICBM uses: this ship may use the ICBM chart without /god-mode. Set by the owner's tab (online: sent in an input flag). */
+  icbmPermit?: boolean;
   /** Something has an ICBM lock on this ship (a chart lock or a missile in flight). Recomputed by the sim each tick. */
   icbmLocked?: boolean;
   personality?: BotPersonality;

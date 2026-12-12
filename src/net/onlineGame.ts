@@ -193,6 +193,14 @@ export class OnlineGame {
   ghost = false;
   sizeMult = 1;
   speedMult = 1;
+  /** This tab has bought ICBM uses left (may use the ICBM chart without /god-mode). */
+  icbmPermit = false;
+
+  setIcbmPermit(on: boolean): void {
+    this.icbmPermit = on;
+    if (this.session) this.session.localIcbmPermit = on;
+  }
+
   /** Ship id this tab has locked in the ICBM chart (null = none). Rides with the input so the target sees the reticle. */
   icbmLock: number | null = null;
 
@@ -222,7 +230,7 @@ export class OnlineGame {
    */
   launchNuke(targetId: number): boolean {
     const s = this.session;
-    if (!s || !this.godMode || this.phase !== 'playing') return false;
+    if (!s || !(this.godMode || this.icbmPermit) || this.phase !== 'playing') return false;
     if (this.hosting && this.world) {
       const me = this.world.ships.find((sh) => sh.sid === s.sid);
       return !!me && launchNuke(this.world, me.id, targetId);
@@ -258,7 +266,8 @@ export class OnlineGame {
     s.localAngel = this.angelMode && !this.godMode;
     s.localSize = this.sizeMult;
     s.localSpeed = this.speedMult;
-    s.localLock = this.godMode ? this.icbmLock : null;
+    s.localIcbmPermit = this.icbmPermit;
+    s.localLock = this.godMode || this.icbmPermit ? this.icbmLock : null;
     if (s.matchPhase === 'lobby') {
       this.tickLobby(s, dt);
       return this.world;
@@ -601,7 +610,8 @@ export class OnlineGame {
         sh.ghost = this.ghost;
         sh.cmdSize = this.sizeMult;
         sh.cmdSpeed = this.speedMult;
-        sh.icbmLockId = this.godMode ? this.icbmLock : null;
+        sh.icbmPermit = this.icbmPermit;
+        sh.icbmLockId = this.godMode || this.icbmPermit ? this.icbmLock : null;
         continue;
       }
       bySid.set(sh.sid, sh.id);
@@ -617,6 +627,8 @@ export class OnlineGame {
       if (size !== undefined) sh.cmdSize = size;
       const speed = s.speedFor(sh.sid);
       if (speed !== undefined) sh.cmdSpeed = speed;
+      const permit = s.icbmPermitFor(sh.sid);
+      if (permit !== undefined) sh.icbmPermit = permit;
       const lock = s.lockFor(sh.sid);
       if (lock !== undefined) sh.icbmLockId = lock;
     }

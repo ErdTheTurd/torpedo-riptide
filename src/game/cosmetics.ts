@@ -3,7 +3,10 @@ import type { Rng } from './rng';
 import type { GameStats } from './types';
 import {
   BOOST_CATALOG,
+  ICBM_PACK_COST,
+  ICBM_PACK_USES,
   META_UPGRADES,
+  clampIcbmUses,
   emptyBoostCounts,
   emptyUpgradeLevels,
   getBoost,
@@ -57,6 +60,8 @@ export interface CosmeticsSave {
   boosts: Record<BoostId, number>;
   /** Boosts armed for the next run (consumed on start). */
   armedBoosts: BoostId[];
+  /** Bought /icbm launches left (1M pack = +5). Older saves without it read as 0. */
+  icbmUses: number;
 }
 
 export interface ResolvedCosmetics {
@@ -626,6 +631,7 @@ export function defaultSave(): CosmeticsSave {
     upgrades: emptyUpgradeLevels(),
     boosts: emptyBoostCounts(),
     armedBoosts: [],
+    icbmUses: 0,
   };
 }
 
@@ -655,6 +661,7 @@ const KNOWN_SAVE_KEYS = new Set([
   'upgrades',
   'boosts',
   'armedBoosts',
+  'icbmUses',
 ]);
 
 function isPlainObject(x: unknown): x is RawSave {
@@ -747,6 +754,7 @@ function migrateCosmeticsSave(parsed: RawSave): CosmeticsSave {
     upgrades,
     boosts,
     armedBoosts,
+    icbmUses: clampIcbmUses(parsed.icbmUses),
   };
   const rev = toCount(parsed.rev);
   if (rev !== null) out.rev = rev;
@@ -836,6 +844,7 @@ function hasProgress(s: CosmeticsSave): boolean {
   if (s.owned.some((id) => !isDefaultCosmetic(id))) return true;
   if (Object.values(s.upgrades).some((n) => n > 0)) return true;
   if (Object.values(s.boosts).some((n) => n > 0)) return true;
+  if (clampIcbmUses(s.icbmUses) > 0) return true;
   return false;
 }
 
@@ -846,6 +855,10 @@ function mergeStale(stale: CosmeticsSave, stored: CosmeticsSave): CosmeticsSave 
   const ups = { ...(stored.upgrades as Record<string, number>) };
   for (const [k, n] of Object.entries(stale.upgrades as Record<string, number>)) ups[k] = Math.max(ups[k] ?? 0, n);
   merged.upgrades = ups as Record<MetaUpgradeId, number>;
+  // Bought ICBM uses go up (packs) and down (launches), so the newer stored count wins, like coins;
+  // a stale copy must not bring back uses that were already launched. Packs bought from a stale tab
+  // are safe because buyIcbmPack starts from the latest stored save (freshBase).
+  merged.icbmUses = clampIcbmUses(stored.icbmUses ?? stale.icbmUses);
   // Unknown future keys: keep stored ones, fill in any only the stale copy has.
   for (const [k, val] of Object.entries(stale as unknown as RawSave)) {
     if (!KNOWN_SAVE_KEYS.has(k) && !(k in (merged as unknown as RawSave))) (merged as unknown as RawSave)[k] = val;
@@ -900,6 +913,7 @@ export function saveCosmetics(state: CosmeticsSave): void {
     next.boosts = normalizeBoosts(next.boosts);
     next.armedBoosts = normalizeArmed(next.armedBoosts, next.boosts);
     next.coins = toCount(next.coins) ?? 0;
+    next.icbmUses = clampIcbmUses(next.icbmUses);
     if (!(typeof next.v === 'number' && next.v >= 3)) next.v = 3;
     writeBoth(next);
     state.rev = next.rev;
@@ -1072,6 +1086,34 @@ export function buyMetaUpgrade(
   const next: CosmeticsSave = { ...state, coins: state.coins - costNow, upgrades };
   saveCosmetics(next);
   return { ok: true, state: next };
+}
+
+/** ICBM uses left in the saved purse. */
+export function icbmUsesLeft(state: CosmeticsSave = loadCosmetics()): number {
+  return clampIcbmUses(state.icbmUses);
+}
+
+/** Buy one 1M ICBM pack: +5 /icbm launches. Repeatable. */
+export function buyIcbmPack(state: CosmeticsSave): { ok: boolean; reason?: string; state: CosmeticsSave } {
+  state = freshBase(state);
+  const cur = clampIcbmUses(state.icbmUses);
+  if (state.coins < ICBM_PACK_COST) return { ok: false, reason: 'Not enough coins', state };
+  const next: CosmeticsSave = { ...state, v: 3, coins: state.coins - ICBM_PACK_COST, icbmUses: clampIcbmUses(cur + ICBM_PACK_USES) };
+  saveCosmetics(next);
+  return { ok: true, state: next };
+}
+
+/**
+ * Spend one bought ICBM use. Re-reads storage first so a purchase made elsewhere is not lost,
+ * and saves at once. Returns the uses left, or null when there were none.
+ */
+export function spendIcbmUse(): number | null {
+  const state = loadCosmetics();
+  const cur = clampIcbmUses(state.icbmUses);
+  if (cur <= 0) return null;
+  const left = cur - 1;
+  saveCosmetics({ ...state, icbmUses: left });
+  return left;
 }
 
 export function buyBoost(
