@@ -2,7 +2,7 @@ import { WORLD_SIZE } from './constants';
 import { angleDiff, clamp, normalizeAngle, wrapDelta } from './math';
 import { GOD, computeStats } from './shipStats';
 import { friendlyFireBlocked } from './teams';
-import type { InputState, ShipState, WorldState } from './types';
+import type { InputState, LootItem, ShipState, WorldState } from './types';
 import { emptyInput } from './types';
 
 /**
@@ -12,6 +12,13 @@ import { emptyInput } from './types';
  */
 
 const CLEARANCE = 120; // extra water kept between hull and any shore
+// Loot scooping: how far Auto Drive will look for drops to sail through.
+const LOOT_CLOSE = 400; // a drop this close is worth a small detour
+const LOOT_CRUISE = 680; // when no enemy is in close combat, sweep drops out this far
+const LOOT_PATH = 900; // drops lying ahead along the way to the hunted enemy
+const LOOT_CONE = 0.62; // half-angle (rad) of the forward corridor toward the enemy
+const LOOT_SHORE_PAD = 34; // drops closer than hull + this to a shore are left alone
+
 const PATROL: ReadonlyArray<readonly [number, number]> = [
   [-850, -850],
   [850, -850],
@@ -36,13 +43,20 @@ export class AutoDrive {
   private recoverTurn = 1;
   /** Last time each weapon was asked to fire. Online guests send one network action per request, so we pace them. */
   private firedAt = { port: -9, star: -9, torp: -9 };
+  /** Loot drop Auto Drive is currently sailing through. */
+  private lootId: number | null = null;
+  private lootSince = 0;
+  private lootSkipId: number | null = null;
+  private lootSkipUntil = 0;
   /** Human-readable state for tests and the debug harness. */
-  state: 'idle' | 'hunt' | 'patrol' | 'recover' = 'idle';
+  state: 'idle' | 'hunt' | 'patrol' | 'loot' | 'recover' = 'idle';
 
   reset(): void {
     this.targetId = null;
     this.probeAt = 0;
     this.recoverUntil = 0;
+    this.lootId = null;
+    this.lootSkipId = null;
     this.firedAt = { port: -9, star: -9, torp: -9 };
     this.state = 'idle';
   }
@@ -117,6 +131,78 @@ export class AutoDrive {
     return bestHeading;
   }
 
+
+  /** True when a drop sits too close to (or inside) a shore for the hull to sail through it safely. */
+  private lootBeached(world: WorldState, l: LootItem, hull: number, ghost: boolean): boolean {
+    if (ghost) return false; // /ghost sails straight through islands
+    for (const isl of world.islands) {
+      if (wd(isl.x, isl.y, l.x, l.y).d < isl.radius + hull + LOOT_SHORE_PAD) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Pick a loot drop to sail straight through, or null to keep the hunting/patrol course.
+   * `course` is the heading toward the current goal, `goalDist` the distance to it.
+   */
+  private pickLoot(
+    world: WorldState,
+    me: ShipState,
+    nowSec: number,
+    course: number,
+    goalDist: number,
+    closeCombat: boolean,
+  ): LootItem | null {
+    let best: LootItem | null = null;
+    let bestScore = Infinity;
+    for (const l of world.loot) {
+      if (!l.alive) continue;
+      if (l.id === this.lootSkipId && nowSec < this.lootSkipUntil) continue;
+      const { dx, dy, d } = wd(me.x, me.y, l.x, l.y);
+      if (d > LOOT_PATH) continue;
+      if (this.lootBeached(world, l, me.radius, Boolean(me.ghost))) continue;
+      const off = Math.abs(angleDiff(course, Math.atan2(dy, dx)));
+      const ahead = off < LOOT_CONE && d < goalDist + 60;
+      let ok = false;
+      if (d <= LOOT_CLOSE) {
+        // Close drops: grab them unless we are in a knife fight and the drop is off to the side or behind.
+        ok = !closeCombat || ahead || d <= 240 || (off < 1.15);
+      } else if (ahead) {
+        ok = true; // on the way to the prey anyway
+      } else if (!closeCombat && d <= LOOT_CRUISE && off < 1.9) {
+        ok = true; // cruising: sweep up nearby drops
+      }
+      if (!ok) continue;
+      // Don't sail into a drop hidden behind an island.
+      if (!me.ghost && this.shotBlocked(world, me.x, me.y, l.x, l.y)) continue;
+      let score = d + off * 140;
+      if (l.kind === 'gold') score -= 60 + Math.min(60, l.value); // rich gold is worth more
+      // Fresh spill from a sink: several drops clustered together.
+      let cluster = 0;
+      for (const o of world.loot) {
+        if (o !== l && o.alive && wd(o.x, o.y, l.x, l.y).d < 120) cluster++;
+      }
+      score -= Math.min(4, cluster) * 45;
+      if (l.id === this.lootId) score -= 160; // stick with the drop we are already going for
+      if (score < bestScore) {
+        bestScore = score;
+        best = l;
+      }
+    }
+    if (best && best.id !== this.lootId) {
+      this.lootId = best.id;
+      this.lootSince = nowSec;
+    }
+    if (best && nowSec - this.lootSince > 6) {
+      // Took too long to reach it (probably circling a shore): ignore it for a while.
+      this.lootSkipId = best.id;
+      this.lootSkipUntil = nowSec + 8;
+      best = null;
+    }
+    if (!best) this.lootId = null;
+    return best;
+  }
+
   /** Build this tick's input for the local player's ship. `base` supplies aim coordinates only. */
   compute(world: WorldState, base: InputState, nowSec: number): InputState {
     const out = emptyInput();
@@ -178,6 +264,16 @@ export class AutoDrive {
       }
       const { dx, dy } = wd(me.x, me.y, wp[0], wp[1]);
       want = Math.atan2(dy, dx);
+    }
+
+    // Loot: sail straight through drops that are close, on the way, or nearby while cruising.
+    const goalDist = target ? wd(me.x, me.y, target.x, target.y).d : Infinity;
+    const closeCombat = Boolean(target) && goalDist < engageR * 1.35;
+    const drop = this.pickLoot(world, me, nowSec, want, goalDist, closeCombat);
+    if (drop) {
+      const { dx, dy } = wd(me.x, me.y, drop.x, drop.y);
+      want = Math.atan2(dy, dx);
+      this.state = 'loot';
     }
 
     const heading = this.steer(world, me, want, speed);
