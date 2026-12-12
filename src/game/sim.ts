@@ -1606,7 +1606,8 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
   const rng = new Rng(world.seed ^ (world.tick * 2654435761));
   world.tick++;
   world.time += DT;
-  world.events = [];
+  world.events = world.queuedEvents?.length ? world.queuedEvents : [];
+  world.queuedEvents = undefined;
 
   // Wind gently shifts over time
   stepWind(world.wind, DT, rng);

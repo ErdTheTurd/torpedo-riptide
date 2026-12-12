@@ -31,6 +31,7 @@ import {
   shipTuple,
   smokeTuple,
   torpedoTuple,
+  windOverrideToWire,
   type ActionKind,
   type ActionMsg,
   type EventTuple,
@@ -120,6 +121,7 @@ function snapshotIsValid(msg: SnapshotMsg): boolean {
   if (!msg.sh.every((s) => Array.isArray(s) && s.length >= 16 && typeof s[0] === 'number')) return false;
   if (!msg.r.every((r) => Array.isArray(r) && typeof r[0] === 'number')) return false;
   if (!Array.isArray(msg.wind) || msg.wind.length < 2) return false;
+  if (msg.wo !== undefined && (!Array.isArray(msg.wo) || msg.wo.length < 2 || !msg.wo.every((n) => Number.isFinite(n)))) return false;
   for (const key of ['cb', 'tp', 'lo', 'sm', 'ev', 'mn'] as const) {
     if (msg[key] !== undefined && !Array.isArray(msg[key])) return false;
   }
@@ -958,6 +960,8 @@ export class OnlineSession {
       msg.wx = wx;
     }
     if (world.mines && world.mines.length) msg.mn = world.mines.map(mineTuple);
+    const wo = windOverrideToWire(world.wind);
+    if (wo) msg.wo = wo;
     if (world.kraken) msg.kr = krakenToWire(world.kraken);
     if (full || this.snapCount % NET.beaconEvery === 0) {
       msg.fb = world.ships.filter((s) => s.alive || s.sinking > 0).map(beaconTuple);

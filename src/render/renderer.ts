@@ -221,7 +221,7 @@ export class Renderer {
         this.mineBursts.burst(ev.x, ev.y);
         if (ev.attackerId === world.playerId || this.inView(ev.x, ev.y, 260)) bumpShake(this.cam, 6.5, this.reducedMotion, undefined, 9);
       } else if (ev.type === 'nuke_blast') {
-        this.nukeFx.blast(ev.x, ev.y, ev.value === 1);
+        this.nukeFx.blast(ev.x, ev.y, ev.value === 1, ev.shipId, ev.attackerId ?? -1);
         const mine = ev.shipId === world.playerId || ev.attackerId === world.playerId;
         // A /nuke volley sends many blasts in a ripple: each one nudges the camera a little instead of slamming it.
         if (ev.value === 1) {

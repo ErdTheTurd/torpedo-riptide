@@ -1,5 +1,3 @@
-import { wrapDelta } from '../game/math';
-import { WORLD_SIZE } from '../game/constants';
 import { NUKE_FLIGHT } from '../game/sim';
 import type { ShipState } from '../game/types';
 import { hash2, inkStroke } from './handdrawn';
@@ -88,9 +86,13 @@ export class NukeFx {
     if (this.list.length > MAX_FX) this.list.shift();
   }
 
-  blast(x: number, y: number, volley = false): void {
-    // The warhead for this target has landed.
-    this.list = this.list.filter((f) => !(f.kind === 'incoming' && Math.hypot(wrapDelta(f.x - x, WORLD_SIZE), wrapDelta(f.y - y, WORLD_SIZE)) < 160));
+  /** shipId and attackerId are the blast event's: they name the one warhead that landed (same pair the launch event carried). */
+  blast(x: number, y: number, volley = false, shipId?: number, attackerId = -1): void {
+    // The warhead for this target and shooter has landed; other warheads in flight stay up, however close.
+    if (shipId !== undefined) {
+      const i = this.list.findIndex((f) => f.kind === 'incoming' && f.targetId === shipId && f.ownerId === attackerId);
+      if (i >= 0) this.list.splice(i, 1);
+    }
     this.list.push({ kind: 'blast', x, y, t: 0, seed: this.nextSeed++, volley });
     if (this.list.length > MAX_FX) this.list.shift();
     if (!volley) for (const [delay, amount] of AFTERSHOCKS) this.pendingShakes.push([delay, amount, x, y]);

@@ -2,6 +2,7 @@ import { COSMETIC_CATALOG, type EquippedCosmetics } from '../game/cosmetics';
 import type { DifficultyId } from '../game/difficulty';
 import { clampTeam } from '../game/teams';
 import type {
+  WindState,
   Mine,
   Cannonball,
   Island,
@@ -142,6 +143,8 @@ export interface SnapshotMsg {
   wx?: number[];
   /** /mines: keg-mines afloat, [id, ownerId, x, y, lifeTenths]. Absent = none. */
   mn?: MineTuple[];
+  /** /wind overrides: [strength override (0 = automatic), target heading angle]. Absent = automatic strength, heading settled. */
+  wo?: [strengthOverride: number, targetAngle: number];
   /**
    * The Kraken: [x, y, hp, maxHp, state, stateTenths, pullTenths, then (x, y, tHundredths, struck) per live slam].
    * Absent = no Kraken afloat.
@@ -152,6 +155,19 @@ export interface SnapshotMsg {
     currents: CurrentTuple[];
     loot: LootTuple[];
   };
+}
+
+/** Wind state a snapshot cannot show from angle and strength alone: a /wind calm or gale hold, or a heading still swinging round. */
+export function windOverrideToWire(w: WindState): [number, number] | undefined {
+  const swinging = Math.abs(Math.atan2(Math.sin(w.targetAngle - w.angle), Math.cos(w.targetAngle - w.angle))) > 0.03;
+  if (w.strengthOverride === undefined && !swinging) return undefined;
+  return [w.strengthOverride === undefined ? 0 : Math.round(w.strengthOverride * 100) / 100, Math.round(w.targetAngle * 100) / 100];
+}
+
+export function windOverrideFromWire(wo: unknown): { strengthOverride?: number; targetAngle?: number } {
+  if (!Array.isArray(wo) || wo.length < 2 || !Number.isFinite(wo[0]) || !Number.isFinite(wo[1])) return {};
+  const o = wo[0] as number;
+  return { strengthOverride: o > 0 ? Math.min(4, o) : undefined, targetAngle: wo[1] as number };
 }
 
 export function krakenToWire(k: KrakenState): number[] {

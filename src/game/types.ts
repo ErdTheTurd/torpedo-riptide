@@ -501,6 +501,8 @@ export interface WorldState {
   sinkFeed: SinkFeedEntry[];
   callouts: CalloutBanner[];
   events: SimEvent[];
+  /** Events raised by slash commands between ticks (teleport rings); stepSim moves them into events so its reset cannot wipe them. */
+  queuedEvents?: SimEvent[];
   /** God-mode ICBMs in flight (host / offline sim only). */
   nukes?: Nuke[];
   /** /mines keg-mines afloat (host / offline sim own them; clients mirror them). */

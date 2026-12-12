@@ -148,7 +148,7 @@ for (const [name, vp, dpr, touch] of [['desktop', { width: 1280, height: 800 }, 
     await page.waitForTimeout(150);
   }
   const n1 = { me: { alive: meAlive } };
-  ok(r, '/nuke sinks every enemy without god mode', /Nuke away/.test(r.nuke || '') && alive <= 1 && n1.me.alive, 'alive others=' + alive + ' of ' + n0.others.filter((o) => o.alive).length + ' toast=' + r.nuke);
+  ok(r, '/nuke sinks every enemy without god mode', /Nuke away/.test(r.nuke || '') && alive === 0 && n1.me.alive, 'alive others=' + alive + ' of ' + n0.others.filter((o) => o.alive).length + ' toast=' + r.nuke);
   await page.screenshot({ path: SH + name + '-nuke-after.png' });
 
   r.fps = await page.evaluate(() => window.__TR.fps());

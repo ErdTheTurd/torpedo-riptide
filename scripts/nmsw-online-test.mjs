@@ -4,7 +4,9 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 const ROOT = new URL('..', import.meta.url).pathname;
 const port = 4385;
-const ROOM = Number(process.argv[2] || 233);
+// Rooms are 1..40 (ROOM_POOL_SIZE); anything higher is silently clamped to 40, so refuse it instead of colliding with other tests.
+const ROOM = Number(process.argv[2] || 33);
+if (!Number.isInteger(ROOM) || ROOM < 1 || ROOM > 40) { console.error('room must be an integer from 1 to 40, got ' + process.argv[2]); process.exit(2); }
 const srv = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: 'ignore' });
 for (let i = 0; i < 60; i++) { try { const r = await fetch('http://127.0.0.1:' + port + '/torpedo-riptide/'); if (r.ok) break; } catch {} await new Promise((r) => setTimeout(r, 250)); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

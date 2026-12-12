@@ -2,7 +2,7 @@ import { WORLD_SIZE } from '../game/constants';
 import { pullLoot, syncEscorts, weatherFromCode } from '../game/commands';
 import type { CalloutBanner, Escort, KrakenState, Mine, WeatherKind, Whirlpool } from '../game/types';
 import { KRAKEN_RESPAWN } from '../game/kraken';
-import { SHIP_CANNON_SHIFT, SHIP_FLAG_FLEET, SHIP_FLAG_FROZEN, SHIP_FLAG_MAGNET } from './protocol';
+import { SHIP_CANNON_SHIFT, SHIP_FLAG_FLEET, SHIP_FLAG_FROZEN, SHIP_FLAG_MAGNET, windOverrideFromWire } from './protocol';
 import { getDifficulty, type DifficultyId } from '../game/difficulty';
 import { sampleCurrent, windSpeedFactor } from '../game/currents';
 import { angleDiff, wrapCoord, wrapDelta } from '../game/math';
@@ -111,6 +111,8 @@ export class RemoteMirror {
   private currents: RiptideCurrent[] = [];
   private beacons: BeaconTuple[] = [];
   private wind = { angle: -0.45, strength: 1 };
+  private windOverride: number | undefined;
+  private windTarget: number | undefined;
   private bountyShipId: number | null = null;
   private pred = new Map<number, Pose>();
   private events: EventTuple[] = [];
@@ -190,6 +192,10 @@ export class RemoteMirror {
     if (this.frames.length > FRAME_BUFFER) this.frames.shift();
     this.tick = msg.t;
     this.wind = { angle: msg.wind[0], strength: msg.wind[1] };
+    // /wind calm, gale or a heading still swinging round: kept so a new host can carry on with it.
+    const wo = windOverrideFromWire(msg.wo);
+    this.windOverride = wo.strengthOverride;
+    this.windTarget = wo.targetAngle;
     this.bountyShipId = msg.bounty >= 0 ? msg.bounty : null;
     if (msg.fb) this.beacons = msg.fb;
     this.applyWeather(msg.wx);
@@ -360,9 +366,11 @@ export class RemoteMirror {
     world.currents = this.currents;
     world.wind = {
       angle: this.wind.angle,
-      targetAngle: this.wind.angle,
+      targetAngle: this.windTarget ?? this.wind.angle,
       strength: this.wind.strength,
       shiftTimer: 99,
+      strengthOverride: this.windOverride,
+      fast: this.windTarget === undefined ? undefined : 6,
     };
     world.particles = [];
     world.weather = this.weather;

@@ -195,7 +195,9 @@ export function safeWaterSpot(world: WorldState, x: number, y: number, pad: numb
 
 function teleportShip(world: WorldState, ship: ShipState, x: number, y: number, keepMomentum = false): void {
   const spot = safeWaterSpot(world, x, y, ship.radius + 18);
-  world.events.push({ type: 'teleport', x: ship.x, y: ship.y, shipId: ship.id });
+  // Commands run between ticks and stepSim starts every tick with a fresh world.events, so the rings wait in queuedEvents.
+  const queue = (world.queuedEvents ??= []);
+  queue.push({ type: 'teleport', x: ship.x, y: ship.y, shipId: ship.id });
   ship.x = spot.x;
   ship.y = spot.y;
   if (!keepMomentum) {
@@ -203,7 +205,7 @@ function teleportShip(world: WorldState, ship: ShipState, x: number, y: number, 
     ship.vy = Math.sin(ship.angle) * 30;
     ship.angVel = 0;
   }
-  world.events.push({ type: 'teleport', x: spot.x, y: spot.y, shipId: ship.id, heavy: true });
+  queue.push({ type: 'teleport', x: spot.x, y: spot.y, shipId: ship.id, heavy: true });
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2;
     pushParticle(world, 'droplet', spot.x, spot.y, Math.cos(a) * 70, Math.sin(a) * 70 - 20, 3, 0.5, a);
@@ -325,7 +327,9 @@ const WIND_WORDS: Record<string, WindChoice> = {
 /** /wind, /wind flip, /wind n|ne|e|se|s|sw|w|nw, /wind calm|gale|auto. */
 export function parseWindArgs(args: string[]): ArgParse {
   const a = (args[0] ?? 'flip').trim().toLowerCase();
-  const w = WIND_WORDS[a] ?? (a in WIND_HEADINGS ? (a as WindChoice) : null);
+  // Own-property lookups only: 'constructor', 'toString', '__proto__' and friends live on Object.prototype and must not parse.
+  const word = Object.hasOwn(WIND_WORDS, a) ? WIND_WORDS[a] : Object.hasOwn(WIND_HEADINGS, a) ? (a as WindChoice) : undefined;
+  const w = word !== undefined && WIND_CHOICES.includes(word) ? word : null;
   if (!w) return { kind: 'error', message: 'Use /wind flip, n/ne/e/se/s/sw/w/nw, calm, or gale' };
   return { kind: 'cmd', cmd: { k: 'wind', w } };
 }
@@ -553,6 +557,8 @@ export function applyShipCommand(world: WorldState, shipId: number, cmd: ShipCom
       return { ok: true, message: 'Swapped positions with ' + target.name };
     }
     case 'wind': {
+      // Belt and braces for forged or decoded commands: only a real choice may touch the wind.
+      if (!WIND_CHOICES.includes(cmd.w)) return { ok: false, message: 'Unknown wind' };
       const w = world.wind;
       if (cmd.w === 'flip') {
         w.targetAngle = w.targetAngle + Math.PI;

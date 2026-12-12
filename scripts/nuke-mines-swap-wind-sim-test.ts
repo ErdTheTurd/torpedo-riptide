@@ -17,7 +17,9 @@ import { WORLD_SIZE } from '../src/game/constants';
 import { wrapDelta } from '../src/game/math';
 import { emptyInput } from '../src/game/types';
 import type { ShipState, WorldState } from '../src/game/types';
-import { eventTuples, mineTuple, simEventsFromTuples } from '../src/net/protocol';
+import { eventTuples, mineTuple, rosterTuple, shipTuple, simEventsFromTuples, windOverrideFromWire, windOverrideToWire, type SnapshotMsg } from '../src/net/protocol';
+import { RemoteMirror } from '../src/net/mirror';
+import { NukeFx } from '../src/render/nukeFx';
 
 let fails = 0;
 const check = (name: string, ok: boolean, info = '') => {
@@ -224,7 +226,11 @@ const run = (w: WorldState, cmd: ShipCommand) => applyShipCommand(w, w.playerId,
   const moved = (s: ShipState, p: { x: number; y: number }) => d(s.x, s.y, p.x, p.y);
   check('/swap <name> trades the two ships\' positions (case-insensitive)', res.ok && res.message === 'Swapped positions with ' + target.name && moved(me, b) < 90 && moved(target, a) < 90, res.message + ' me->' + moved(me, b).toFixed(1) + ' t->' + moved(target, a).toFixed(1));
   check('/swap leaves everyone else where they were', others.every((o) => d(w.ships.find((s) => s.id === o.id)!.x, w.ships.find((s) => s.id === o.id)!.y, o.x, o.y) < 0.01));
-  check('/swap leaves foam-ring teleport events for both ships', events(w, 'teleport') === 4, 'events=' + events(w, 'teleport'));
+  // Commands run between ticks; stepSim resets world.events at the top of every tick, so the rings must survive that reset.
+  step(w, 1 / 60);
+  check('/swap leaves foam-ring teleport events for both ships (after the next stepSim)', events(w, 'teleport') === 4, 'events=' + events(w, 'teleport'));
+  step(w, 1 / 60);
+  check('teleport rings are not repeated on later ticks', events(w, 'teleport') === 0, 'events=' + events(w, 'teleport'));
   const again = run(w, { k: 'swap' });
   check('/swap has a short cooldown', !again.ok && /moment/.test(again.message), again.message);
 }
@@ -310,6 +316,88 @@ const run = (w: WorldState, cmd: ShipCommand) => applyShipCommand(w, w.playerId,
     'parse /wind forms',
     flip.kind === 'cmd' && flip.cmd.k === 'wind' && flip.cmd.w === 'flip' && nw.kind === 'cmd' && nw.cmd.k === 'wind' && nw.cmd.w === 'nw' && word.kind === 'cmd' && word.cmd.k === 'wind' && word.cmd.w === 'n' && bad.kind === 'error',
   );
+}
+
+// ---------- /wind prototype keys ----------
+{
+  const w = createWorld('Captain', 61, { applyShopMeta: false });
+  const protoWords = ['constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty', 'isPrototypeOf', 'toLocaleString', 'Constructor'];
+  check('/wind rejects Object.prototype keys at the parser', protoWords.every((k) => parseWindArgs([k]).kind === 'error'), protoWords.filter((k) => parseWindArgs([k]).kind !== 'error').join(','));
+  check('/wind wire decode rejects prototype keys', protoWords.every((k) => decodeCommand('wd:' + k) === null));
+  const angle = w.wind.angle;
+  const target = w.wind.targetAngle;
+  const speeds = w.ships.map((s) => [s.x, s.y, s.vx, s.vy]);
+  const forged = run(w, { k: 'wind', w: 'constructor' as never });
+  step(w, 2);
+  check('a forged /wind constructor command is refused and leaves the wind alone', !forged.ok && Number.isFinite(w.wind.angle) && Number.isFinite(w.wind.targetAngle) && Number.isFinite(w.wind.strength) && Math.abs(w.wind.targetAngle - target) < 1e-9 && Math.abs(w.wind.angle - angle) < 1, 'angle=' + w.wind.angle + ' target=' + w.wind.targetAngle);
+  check('ship positions and speeds stay finite after /wind constructor', w.ships.every((s) => [s.x, s.y, s.vx, s.vy].every(Number.isFinite)) && speeds.length > 0);
+  check('real wind words still parse', parseWindArgs(['north']).kind === 'cmd' && parseWindArgs(['SW']).kind === 'cmd' && parseWindArgs(['gale']).kind === 'cmd');
+}
+
+// ---------- /wind across a host handoff ----------
+{
+  const w = createWorld('Captain', 67, { applyShopMeta: false });
+  const sendTo = (mirror: RemoteMirror, world: WorldState, t: number): void => {
+    const msg: SnapshotMsg = {
+      t,
+      h: 'host',
+      sh: world.ships.map(shipTuple),
+      r: world.ships.map(rosterTuple),
+      cb: [],
+      tp: [],
+      lo: [],
+      sm: [],
+      ev: [],
+      wind: [world.wind.angle, world.wind.strength],
+      bounty: -1,
+      full: { islands: [], currents: [], loot: [] },
+    };
+    const wo = windOverrideToWire(world.wind);
+    if (wo) msg.wo = wo;
+    mirror.applySnapshot(msg, performance.now());
+  };
+  const handoff = (world: WorldState): WorldState => {
+    const mirror = new RemoteMirror('guest');
+    sendTo(mirror, world, 1);
+    return mirror.buildHostWorld(5, 'Normal', 'normal', 1);
+  };
+  const gale = createWorld('Captain', 67, { applyShopMeta: false });
+  run(gale, { k: 'wind', w: 'gale' });
+  step(gale, 4);
+  const g2 = handoff(gale);
+  check('/wind gale survives a host handoff', g2.wind.strengthOverride !== undefined && Math.abs(g2.wind.strengthOverride - WIND_GALE) < 0.01, 'override=' + g2.wind.strengthOverride);
+  step(g2, 4);
+  check('the new host keeps the gale blowing', Math.abs(g2.wind.strength - WIND_GALE) < 0.15, 'strength=' + g2.wind.strength.toFixed(2));
+  const calm = createWorld('Captain', 67, { applyShopMeta: false });
+  run(calm, { k: 'wind', w: 'calm' });
+  step(calm, 4);
+  const c2 = handoff(calm);
+  step(c2, 4);
+  check('/wind calm survives a host handoff', c2.wind.strengthOverride !== undefined && Math.abs(c2.wind.strength - WIND_CALM) < 0.15, 'override=' + c2.wind.strengthOverride + ' strength=' + c2.wind.strength.toFixed(2));
+  const auto = handoff(createWorld('Captain', 67, { applyShopMeta: false }));
+  check('no override is invented when the old host was on automatic wind', auto.wind.strengthOverride === undefined && Math.abs(auto.wind.targetAngle - auto.wind.angle) < 1e-9);
+  const head = createWorld('Captain', 67, { applyShopMeta: false });
+  run(head, { k: 'wind', w: 'e' });
+  step(head, 0.3);
+  const h2 = handoff(head);
+  check('a heading still swinging round keeps its target across a handoff', Math.abs(h2.wind.targetAngle - WIND_HEADINGS.e!) < 0.02, 'target=' + h2.wind.targetAngle.toFixed(2));
+  step(h2, 12);
+  check('...and the new host finishes the turn', Math.abs(h2.wind.angle - WIND_HEADINGS.e!) < 0.2, 'angle=' + h2.wind.angle.toFixed(2));
+  check('bad wind override wire data is ignored', windOverrideFromWire(['x', 1]).strengthOverride === undefined && windOverrideFromWire(undefined).targetAngle === undefined && windOverrideFromWire([NaN, 0]).targetAngle === undefined);
+}
+
+// ---------- nukeFx: a blast removes only its own warhead ----------
+{
+  const fx = new NukeFx();
+  fx.launch(1000, 1000, 11, 1);
+  fx.launch(1030, 1010, 12, 1);
+  fx.launch(1000, 1000, 11, 2);
+  fx.blast(1000, 1000, false, 11, 1);
+  check('a blast clears only the warhead with its own shipId and attackerId', fx.hasIncoming(11) && fx.hasIncoming(12));
+  fx.blast(1030, 1010, false, 12, 1);
+  check('a nearby warhead for another ship stays up until its own blast', !fx.hasIncoming(12) && fx.hasIncoming(11));
+  fx.blast(1000, 1000, false, 11, 2);
+  check('the last matching blast clears the target', !fx.hasIncoming(11));
 }
 
 // ---------- wire ----------
