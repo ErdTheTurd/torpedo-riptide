@@ -243,12 +243,29 @@ export class Hud {
     this.onCommandOpen = fn;
   }
 
+  private godBadgeOn = false;
+  private icbmUsesShown = 0;
+
   setGodBadge(on: boolean): void {
+    this.godBadgeOn = on;
     this.godChip.classList.toggle('hidden', !on);
-    // The ICBM button only exists while god mode is on.
-    this.icbmBtn.classList.toggle('hidden', !on);
+    this.refreshIcbmBtn();
     this.autoBtn.classList.toggle('hidden', !on);
     if (!on) this.setAutoDriveActive(false);
+  }
+
+  /** Bought ICBM uses left: the ICBM button also shows (with the count) when some remain outside god mode. */
+  setIcbmUses(n: number): void {
+    this.icbmUsesShown = Math.max(0, Math.floor(n));
+    this.refreshIcbmBtn();
+  }
+
+  private refreshIcbmBtn(): void {
+    const bought = !this.godBadgeOn && this.icbmUsesShown > 0;
+    // The ICBM button exists while god mode is on, or while bought ICBM uses remain.
+    this.icbmBtn.classList.toggle('hidden', !this.godBadgeOn && !bought);
+    const text = bought ? 'ICBM ' + this.icbmUsesShown : 'ICBM';
+    if (this.icbmBtn.textContent !== text) this.icbmBtn.textContent = text;
   }
 
   setAngelBadge(on: boolean): void {

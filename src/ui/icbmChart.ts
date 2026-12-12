@@ -60,6 +60,11 @@ export class IcbmChart {
   private launchBtn: HTMLButtonElement;
   private lockLabel = '';
   private scrollToLock = false;
+  /** Uses left to show (null = unlimited, /god-mode). */
+  private usesLeft: number | null = null;
+  private usesNote = '';
+  private subEl: HTMLElement;
+  private subText = '';
 
   onLaunch: ((targetId: number, name: string) => void) | null = null;
   /** The lock changed (a ship id, or null when released, launched, sunk, or the chart closed). */
@@ -101,6 +106,8 @@ export class IcbmChart {
       </div>
     `;
     this.lockNameEl = this.el.querySelector('.icbm-lock-name') as HTMLElement;
+    this.subEl = this.el.querySelector('.icbm-sub') as HTMLElement;
+    this.subText = this.subEl.textContent ?? '';
     this.launchBtn = this.el.querySelector('.icbm-launch') as HTMLButtonElement;
     this.launchBtn.addEventListener('click', () => this.launch());
     this.mapCanvas = this.el.querySelector('.icbm-map') as HTMLCanvasElement;
@@ -215,10 +222,30 @@ export class IcbmChart {
     this.onLockChange?.(id);
   }
 
+  /**
+   * Show bought uses on the chart: null means unlimited (/god-mode). With a number, the subtitle and the
+   * Launch button show how many are left, and at 0 the Launch button is disabled with a note to buy more.
+   */
+  setUses(left: number | null): void {
+    this.usesLeft = left;
+    const sub =
+      left == null
+        ? this.subText
+        : left > 0
+          ? this.subText + ' Bought ICBMs left: ' + left + '.'
+          : 'Out of ICBMs. Buy 5 more in the Shipwright shop for 1M coins, or use /god-mode.';
+    if (sub !== this.usesNote) {
+      this.usesNote = sub;
+      this.subEl.textContent = sub;
+    }
+    this.syncLock();
+  }
+
   /** Fire at the locked ship and clear the lock. The chart stays open until the player closes it. */
   private launch(): void {
     const t = this.lockedId == null ? undefined : this.targets.find((x) => x.id === this.lockedId);
     if (!t) return;
+    if (this.usesLeft != null && this.usesLeft <= 0) return;
     if (t.allyTeam > 0 && this.isFriendly()) {
       this.onProtected?.(t.name);
       return;
@@ -243,7 +270,10 @@ export class IcbmChart {
       this.lockNameEl.textContent = label;
       this.el.querySelector('.icbm-lock')!.classList.toggle('has-lock', !!t);
     }
-    this.launchBtn.disabled = !t;
+    const empty = this.usesLeft != null && this.usesLeft <= 0;
+    this.launchBtn.disabled = !t || empty;
+    const text = empty ? 'Out of ICBMs' : this.usesLeft == null ? 'Launch ICBM' : 'Launch ICBM (' + this.usesLeft + ' left)';
+    if (this.launchBtn.textContent !== text) this.launchBtn.textContent = text;
   }
 
   private collect(world: WorldState): Target[] {

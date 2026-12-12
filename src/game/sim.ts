@@ -1257,13 +1257,13 @@ export const NUKE_FLIGHT = 1.4;
 const NUKE_MAX_IN_FLIGHT = 12;
 
 /**
- * God-mode ICBM. The shooter must be alive with god mode on. The strike lands after NUKE_FLIGHT seconds
+ * ICBM strike (/god-mode, or bought ICBM uses). The shooter must be alive with god mode or an ICBM permit. The strike lands after NUKE_FLIGHT seconds
  * and sinks the target outright (hull, armor and spawn shield do not matter). Returns false if refused.
  */
 export function launchNuke(world: WorldState, ownerId: number, targetId: number): boolean {
   const owner = world.ships.find((s) => s.id === ownerId);
   const target = world.ships.find((s) => s.id === targetId);
-  if (!owner || !owner.alive || owner.sinking > 0 || !owner.godMode) return false;
+  if (!owner || !owner.alive || owner.sinking > 0 || !(owner.godMode || owner.icbmPermit)) return false;
   if (!target || target.id === owner.id || !target.alive || target.sinking > 0 || target.isEventGalleon) return false;
   if (friendlyFireBlocked(owner, target)) return false;
   const nukes = (world.nukes ??= []);
@@ -1428,7 +1428,7 @@ function stepNukes(world: WorldState, rng: Rng): void {
 function updateIcbmLocks(world: WorldState): void {
   for (const s of world.ships) s.icbmLocked = false;
   for (const s of world.ships) {
-    if (s.icbmLockId == null || !s.alive || s.sinking > 0 || !s.godMode) continue;
+    if (s.icbmLockId == null || !s.alive || s.sinking > 0 || !(s.godMode || s.icbmPermit)) continue;
     const t = world.ships.find((x) => x.id === s.icbmLockId);
     if (t && t.alive && t.sinking === 0 && t.id !== s.id) t.icbmLocked = true;
   }

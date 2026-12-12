@@ -104,6 +104,11 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Cannonballs per broadside, from 1 to 20. /cannon reset for your ship default.',
   },
   {
+    label: '/icbm',
+    fill: '/icbm',
+    desc: 'Open the ICBM chart to lock on to a ship and launch a strike. Works with /god-mode (unlimited), or buy 5 uses in the Shipwright shop for 1M coins.',
+  },
+  {
     label: '/help',
     fill: '/help',
     desc: 'Show this command list.',
