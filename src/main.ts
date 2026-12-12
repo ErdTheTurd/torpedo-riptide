@@ -458,7 +458,8 @@ commandBar.onCommand = (cmd, args) => {
   if (cmd === 'help' || cmd === '?' || cmd === 'commands') {
     return { ok: true, message: '', prompt: 'help' };
   }
-  if (cmd === 'icbm' || cmd === 'nuke') {
+  // /icbm only: /nuke is the nuke-all command.
+  if (cmd === 'icbm') {
     if (args.length) return { ok: false, message: 'Use /icbm' };
     if (!playing || !world) return { ok: false, message: '/icbm works during a match' };
     refreshIcbmUses();
