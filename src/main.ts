@@ -44,7 +44,15 @@ import { formatCoinsShort } from './game/metaProgress';
 import { IcbmChart } from './ui/icbmChart';
 import { HelpModal } from './ui/helpModal';
 import { TpChart } from './ui/tpChart';
-import { applyShipCommand, parseTpArgs, type CommandOutcome, type ShipCommand } from './game/commands';
+import {
+  applyShipCommand,
+  parseMinesArgs,
+  parseSwapArgs,
+  parseTpArgs,
+  parseWindArgs,
+  type CommandOutcome,
+  type ShipCommand,
+} from './game/commands';
 import { ShipwrightShop } from './ui/shop';
 import { GAME_TITLE_VERSIONED } from './version';
 
@@ -188,6 +196,18 @@ function describeCommand(cmd: ShipCommand): string {
       return cmd.kind === 'calm' ? 'Seas calm' : cmd.kind === 'storm' ? 'Storm rolling in' : 'Whirlpools spinning up';
     case 'cannon':
       return cmd.n > 0 ? cmd.n + ' cannons per broadside' : 'Cannons reset';
+    case 'nuke':
+      return 'Nuke away: every enemy marked. You and friendlies are spared';
+    case 'mines':
+      return 'Laying ' + cmd.n + (cmd.n === 1 ? ' keg-mine' : ' keg-mines') + ' astern';
+    case 'minesClear':
+      return 'Clearing your mines';
+    case 'swap':
+      return 'Swapping places with the nearest ship';
+    case 'swapNamed':
+      return 'Swapping places with ' + cmd.name;
+    case 'wind':
+      return cmd.w === 'flip' ? 'Wind swinging round' : cmd.w === 'calm' ? 'Wind dies to a whisper' : cmd.w === 'gale' ? 'A gale whips up' : cmd.w === 'auto' ? 'Wind back to its own devices' : 'Wind swinging round';
     case 'kraken':
       return cmd.on ? 'The Kraken stirs ahead' : 'The Kraken sinks back into the deep';
   }
@@ -477,7 +497,8 @@ commandBar.onCommand = (cmd, args) => {
   if (cmd === 'help' || cmd === '?' || cmd === 'commands') {
     return { ok: true, message: '', prompt: 'help' };
   }
-  if (cmd === 'icbm' || cmd === 'nuke') {
+  // /icbm only: /nuke is the nuke-all command.
+  if (cmd === 'icbm') {
     if (args.length) return { ok: false, message: 'Use /icbm' };
     if (!playing || !world) return { ok: false, message: '/icbm works during a match' };
     refreshIcbmUses();
@@ -555,6 +576,24 @@ commandBar.onCommand = (cmd, args) => {
   }
   if (cmd === 'freeze') {
     return runShipCommand({ k: 'freeze' });
+  }
+  if (cmd === 'nuke' || cmd === 'nukeall' || cmd === 'nuke-all') {
+    return runShipCommand({ k: 'nuke' });
+  }
+  if (cmd === 'mines' || cmd === 'mine') {
+    if (!playing || !world) return { ok: false, message: 'Mines work during a match' };
+    const parsed = parseMinesArgs(args);
+    return parsed.kind === 'error' ? { ok: false, message: parsed.message } : runShipCommand(parsed.cmd);
+  }
+  if (cmd === 'swap') {
+    if (!playing || !world) return { ok: false, message: 'Swap works during a match' };
+    const parsed = parseSwapArgs(args);
+    return parsed.kind === 'error' ? { ok: false, message: parsed.message } : runShipCommand(parsed.cmd);
+  }
+  if (cmd === 'wind') {
+    if (!playing || !world) return { ok: false, message: 'Wind works during a match' };
+    const parsed = parseWindArgs(args);
+    return parsed.kind === 'error' ? { ok: false, message: parsed.message } : runShipCommand(parsed.cmd);
   }
   if (cmd === 'fleet' || cmd === 'clone') {
     const next = parseToggleArgs(args, fleetOn);

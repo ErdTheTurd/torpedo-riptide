@@ -1,6 +1,7 @@
 // Sim test for /tp here and /tp here <name>.
 // Run: npx esbuild scripts/tp-here-sim-test.ts --bundle --platform=node --format=esm --outfile=/tmp/tphere.mjs && node /tmp/tphere.mjs
-import { createWorld } from '../src/game/sim';
+import { createWorld, stepSim } from '../src/game/sim';
+import { emptyInput } from '../src/game/types';
 import { applyShipCommand, decodeCommand, encodeCommand, parseTpArgs } from '../src/game/commands';
 import { WORLD_SIZE } from '../src/game/constants';
 import { wrapDelta } from '../src/game/math';
@@ -90,7 +91,7 @@ function islandClear(w: ReturnType<typeof createWorld>, x: number, y: number, pa
       if (d(a.x, a.y, b.x, b.y) < a.radius + b.radius) overlap = true;
     }
   }
-  const rings = w.events.filter((e) => e.type === 'teleport').length;
+  const queuedRings = (w.queuedEvents ?? []).filter((e) => e.type === 'teleport').length;
   check(
     '/tp here gathers living ships in a ring around the player',
     res.ok && res.message === 'Teleported ' + others.length + ' ships to you' && others.length > 1 && minHull > 20 && maxDist < 900 && d(me.x, me.y, beforeMe.x, beforeMe.y) < 0.01,
@@ -98,7 +99,11 @@ function islandClear(w: ReturnType<typeof createWorld>, x: number, y: number, pa
   );
   check('/tp here keeps summoned ships clear of islands', minIsland > 0, 'clearance=' + minIsland.toFixed(1));
   check('/tp here does not stack summoned hulls on each other', !overlap);
-  check('/tp here leaves splash/foam teleport events', rings >= others.length, 'events=' + rings);
+  check('/tp here queues splash/foam teleport events', queuedRings >= others.length, 'queued=' + queuedRings);
+  // stepSim resets world.events at the top of the tick; the queued rings must come out of that reset intact.
+  stepSim(w, emptyInput());
+  const rings = w.events.filter((e) => e.type === 'teleport').length;
+  check('/tp here teleport events survive the next stepSim', rings >= others.length, 'events=' + rings);
 }
 
 // near an island: player parked beside the scenic island

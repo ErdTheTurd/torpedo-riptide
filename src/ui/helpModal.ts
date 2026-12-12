@@ -79,6 +79,26 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Clear seas, a rolling storm with gusting wind, or whirlpools that sling ships and curve shots.',
   },
   {
+    label: '/nuke',
+    fill: '/nuke',
+    desc: 'Drop an ICBM on every enemy ship at once. You, your /fleet escorts and /friendly teammates are spared. Also /nukeall.',
+  },
+  {
+    label: '/mines [1-8|clear]',
+    fill: '/mines',
+    desc: 'Lay keg-mines astern (3 by default). They arm in a moment and blow up enemy ships that sail close. They never hurt you or /friendly teammates.',
+  },
+  {
+    label: '/swap [name]',
+    fill: '/swap',
+    desc: 'Trade places with another ship. Bare /swap picks the nearest ship, or the Bounty leader if none is close.',
+  },
+  {
+    label: '/wind [flip|n|ne|e|se|s|sw|w|nw|calm|gale]',
+    fill: '/wind',
+    desc: 'Flip the wind round, point it at a compass heading, or make it calm or gale. /wind auto lets the sea drift it again.',
+  },
+  {
     label: '/kraken [off]',
     fill: '/kraken',
     desc: 'Summon the Kraken just ahead of you to fight it now. /kraken off sends it back down. It also rises on its own about a minute into a match.',
