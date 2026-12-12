@@ -189,6 +189,37 @@ export interface ShipState {
   fleetOn?: boolean;
   /** /cannon: cannonballs per broadside (1..20); undefined = ship default. */
   cannonOverride?: number;
+  /** What last damaged this ship: 1 broadside, 2 torpedo, 3 ram, 4 other. Rides on the sink event so Match Challenges can tell kills apart. */
+  lastHitWeapon?: number;
+}
+
+/** One telegraphed tentacle slam: a ripple at (x, y) that strikes when t passes the warning time. */
+export interface KrakenSlam {
+  id: number;
+  x: number;
+  y: number;
+  /** Seconds since the ripple appeared. */
+  t: number;
+  struck: boolean;
+}
+
+/** The Kraken sea monster boss: state 0 rising, 1 active, 2 sinking. */
+export interface KrakenState {
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  state: 0 | 1 | 2;
+  /** Seconds in the current state. */
+  stateT: number;
+  /** Seconds left of the ink-spray whirlpool pull (0 = idle). */
+  pull: number;
+  atkTimer: number;
+  inkTimer: number;
+  heading: number;
+  lastHitBy: number | null;
+  slams: KrakenSlam[];
 }
 
 export type WeatherKind = 'calm' | 'storm' | 'whirlpool';
@@ -380,7 +411,12 @@ export interface SimEvent {
     | 'bounty'
     | 'nuke_launch'
     | 'nuke_blast'
-    | 'teleport';
+    | 'teleport'
+    | 'kraken_rise'
+    | 'kraken_hit'
+    | 'kraken_slam'
+    | 'kraken_ink'
+    | 'kraken_die';
   x: number;
   y: number;
   shipId?: number;
@@ -447,6 +483,10 @@ export interface WorldState {
   whirlpools?: Whirlpool[];
   /** /fleet escort ships. */
   escorts?: Escort[];
+  /** The Kraken boss (null/absent = none afloat). */
+  kraken?: KrakenState | null;
+  /** Seconds until the Kraken surfaces by itself (absent = this world never spawns one). */
+  krakenTimer?: number;
   pendingUpgradeFor: number | null;
   pendingUpgrades: UpgradeKind[];
   pendingUpgradeOwed: number;

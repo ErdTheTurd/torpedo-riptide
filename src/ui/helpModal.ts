@@ -79,6 +79,11 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
     desc: 'Clear seas, a rolling storm with gusting wind, or whirlpools that sling ships and curve shots.',
   },
   {
+    label: '/kraken [off]',
+    fill: '/kraken',
+    desc: 'Summon the Kraken just ahead of you to fight it now. /kraken off sends it back down. It also rises on its own about a minute into a match.',
+  },
+  {
     label: '/cannon [1-20]',
     fill: '/cannon',
     desc: 'Cannonballs per broadside, from 1 to 20. /cannon reset for your ship default.',

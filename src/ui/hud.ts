@@ -6,6 +6,7 @@ import {
   shipClassTitle,
 } from '../game/shipStats';
 import { upgradeNoticeText } from '../game/sim';
+import { formatChallengeProgress, type MatchChallenges } from '../game/challenges';
 import type { ShipState, WorldState } from '../game/types';
 import type { ResolvedQuality } from '../render/quality';
 import { leaderboardEntries } from '../render/renderer';
@@ -37,6 +38,12 @@ export class Hud {
   private bannerEl: HTMLElement;
   private toastEl: HTMLElement;
   private tutEl: HTMLElement;
+  /** Match Challenges pill (tap to open the drawer). */
+  private chalEl: HTMLElement;
+  private chalPill: HTMLButtonElement;
+  private chalDrawer: HTMLElement;
+  private challenges: MatchChallenges | null = null;
+  private chalOpen = false;
 
   private onSettingsOpen: (() => void) | null = null;
 
@@ -192,6 +199,22 @@ export class Hud {
     this.tutEl = document.createElement('div');
     this.tutEl.className = 'tutorial-tip chart-panel hidden';
 
+    this.chalEl = document.createElement('div');
+    this.chalEl.className = 'chal-hud hidden';
+    this.chalPill = document.createElement('button');
+    this.chalPill.type = 'button';
+    this.chalPill.className = 'chal-pill chart-panel';
+    this.chalPill.setAttribute('aria-expanded', 'false');
+    this.chalPill.setAttribute('aria-label', 'Match Challenges');
+    this.chalPill.addEventListener('click', () => {
+      this.chalOpen = !this.chalOpen;
+      this.renderChallenges(true);
+    });
+    this.chalDrawer = document.createElement('div');
+    this.chalDrawer.className = 'chal-drawer chart-panel hidden';
+    this.chalDrawer.setAttribute('role', 'status');
+    this.chalEl.append(this.chalPill, this.chalDrawer);
+
     this.refreshCompact();
     window.addEventListener('resize', this.refreshCompact);
     window.matchMedia('(pointer: coarse)').addEventListener?.('change', this.refreshCompact);
@@ -204,6 +227,7 @@ export class Hud {
       this.bannerEl,
       this.toastEl,
       this.tutEl,
+      this.chalEl,
     );
     this.hide();
   }
@@ -294,7 +318,35 @@ export class Hud {
     this.onSettingsOpen = fn;
   }
 
+  /** Toasts that arrive while another is fresh wait their turn (a Kraken bounty and a challenge can land together). */
+  private toastQueue: string[] = [];
+  private toastShownAt = 0;
+  private toastFlushTimer = 0;
+
   showToast(msg: string): void {
+    const now = performance.now();
+    const fresh = !this.toastEl.classList.contains('hidden') && now - this.toastShownAt < 1700;
+    if (fresh || this.toastQueue.length) {
+      this.toastQueue.push(msg);
+      if (!this.toastFlushTimer) {
+        const wait = Math.max(120, 1700 - (now - this.toastShownAt));
+        this.toastFlushTimer = window.setTimeout(() => this.flushToast(), wait);
+      }
+      return;
+    }
+    this.displayToast(msg);
+  }
+
+  private flushToast(): void {
+    this.toastFlushTimer = 0;
+    const next = this.toastQueue.shift();
+    if (next === undefined) return;
+    this.displayToast(next);
+    if (this.toastQueue.length) this.toastFlushTimer = window.setTimeout(() => this.flushToast(), 1700);
+  }
+
+  private displayToast(msg: string): void {
+    this.toastShownAt = performance.now();
     this.toastEl.textContent = msg;
     this.toastEl.classList.remove('hidden');
     this.toastTimer = 4.2;
@@ -348,8 +400,33 @@ export class Hud {
     this.tutEl.querySelector('.tut-skip')?.addEventListener('click', () => this.dismissTutorial());
   }
 
+  /** Hands the HUD this match's challenges (null clears the pill). */
+  setChallenges(m: MatchChallenges | null): void {
+    this.challenges = m;
+    this.chalOpen = false;
+    this.renderChallenges(true);
+  }
+
+  private renderChallenges(force = false): void {
+    const m = this.challenges;
+    this.chalEl.classList.toggle('hidden', !m || !m.list.length);
+    if (!m) return;
+    this.put(this.chalPill, 'text', `Challenges ${m.doneCount}/${m.list.length}`);
+    this.chalPill.setAttribute('aria-expanded', this.chalOpen ? 'true' : 'false');
+    this.chalDrawer.classList.toggle('hidden', !this.chalOpen);
+    if (!this.chalOpen && !force) return;
+    const rows = m.list
+      .map(
+        (c) =>
+          `<div class="chal-row${c.done ? ' done' : ''}"><span class="chal-box" aria-hidden="true"></span><span class="chal-text">${c.def.text}</span><span class="chal-prog">${c.done ? '+' + c.def.coins : formatChallengeProgress(c)}</span></div>`,
+      )
+      .join('');
+    this.put(this.chalDrawer, 'html', rows);
+  }
+
   show(): void {
     this.lb.classList.remove('hidden');
+    this.chalEl.classList.toggle('hidden', !this.challenges);
     this.bars.classList.remove('hidden');
     this.fpsRow.classList.remove('hidden');
     this.feedEl.classList.remove('hidden');
@@ -362,6 +439,10 @@ export class Hud {
     this.bars.classList.add('hidden');
     this.fpsRow.classList.add('hidden');
     this.feedEl.classList.add('hidden');
+    this.chalEl.classList.add('hidden');
+    this.toastQueue.length = 0;
+    window.clearTimeout(this.toastFlushTimer);
+    this.toastFlushTimer = 0;
     this.bannerEl.classList.add('hidden');
     this.tutEl.classList.add('hidden');
     this.lastBannerId = -1;
@@ -370,6 +451,8 @@ export class Hud {
   render(world: WorldState, fps: number, dt: number, qualityEff: ResolvedQuality): void {
     const player = world.ships.find((s) => s.id === world.playerId);
     const now = performance.now();
+
+    if (this.challenges) this.renderChallenges();
 
     // Auto-quality toast timer
     if (this.toastTimer > 0) {
@@ -399,6 +482,8 @@ export class Hud {
       const selfInShown = playerRank >= 0 && playerRank < topN;
       const appendSelf = !selfInShown && playerRank >= 0 ? allRanked[playerRank] : null;
 
+      // Keep the challenges pill clear of the Hull panel on small screens (the panel grows with buff chips).
+      this.chalEl.style.top = compact ? Math.round(this.bars.getBoundingClientRect().bottom + 6) + 'px' : '';
       this.toggle(this.lb, 'compact', compact);
       this.toggle(this.lb, 'expanded', compact && this.lbExpanded);
       const toggleHint = compact ? `<span class="lb-toggle">${this.lbExpanded ? '▴' : '▾'}</span>` : '';

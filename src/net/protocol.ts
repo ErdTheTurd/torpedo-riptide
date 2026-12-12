@@ -4,6 +4,8 @@ import { clampTeam } from '../game/teams';
 import type {
   Cannonball,
   Island,
+  KrakenSlam,
+  KrakenState,
   LootItem,
   LootKind,
   RiptideCurrent,
@@ -108,6 +110,11 @@ export const EVENT_KIND = {
   nuke_launch: 11,
   nuke_blast: 12,
   teleport: 13,
+  kraken_rise: 14,
+  kraken_hit: 15,
+  kraken_slam: 16,
+  kraken_ink: 17,
+  kraken_die: 18,
 } as const;
 
 export interface SnapshotMsg {
@@ -128,10 +135,48 @@ export interface SnapshotMsg {
   fb?: BeaconTuple[];
   /** /weather: [weatherCode, then x, y, radius, spin per whirlpool]. Absent = calm. */
   wx?: number[];
+  /**
+   * The Kraken: [x, y, hp, maxHp, state, stateTenths, pullTenths, then (x, y, tHundredths, struck) per live slam].
+   * Absent = no Kraken afloat.
+   */
+  kr?: number[];
   full?: {
     islands: IslandTuple[];
     currents: CurrentTuple[];
     loot: LootTuple[];
+  };
+}
+
+export function krakenToWire(k: KrakenState): number[] {
+  const out = [Math.round(k.x * 10) / 10, Math.round(k.y * 10) / 10, Math.round(k.hp), k.maxHp, k.state, Math.round(k.stateT * 10), Math.round(k.pull * 10)];
+  for (const s of k.slams.slice(0, 3)) out.push(Math.round(s.x * 10) / 10, Math.round(s.y * 10) / 10, Math.round(s.t * 100), s.struck ? 1 : 0);
+  return out;
+}
+
+export function krakenFromWire(kr: number[] | undefined, prev: KrakenState | null, ids: () => number): KrakenState | null {
+  if (!Array.isArray(kr) || kr.length < 7 || !kr.slice(0, 7).every(Number.isFinite)) return null;
+  const slams: KrakenSlam[] = [];
+  for (let i = 7; i + 3 < kr.length + 0 && slams.length < 3; i += 4) {
+    const [x, y, t, struck] = [kr[i]!, kr[i + 1]!, kr[i + 2]!, kr[i + 3]!];
+    if (![x, y, t].every(Number.isFinite)) continue;
+    const old = prev?.slams.find((s) => Math.hypot(s.x - x, s.y - y) < 2);
+    slams.push({ id: old?.id ?? ids(), x, y, t: t / 100, struck: struck === 1 });
+  }
+  const state = kr[4] === 2 ? 2 : kr[4] === 0 ? 0 : 1;
+  return {
+    x: kr[0]!,
+    y: kr[1]!,
+    hp: kr[2]!,
+    maxHp: Math.max(1, kr[3]!),
+    radius: 92,
+    state,
+    stateT: kr[5]! / 10,
+    pull: kr[6]! / 10,
+    atkTimer: 0,
+    inkTimer: 0,
+    heading: prev?.heading ?? 0,
+    lastHitBy: null,
+    slams,
   };
 }
 
@@ -367,7 +412,7 @@ export function eventTuples(events: SimEvent[]): EventTuple[] {
     if (kind == null) continue;
     const shipId = e.shipId ?? 0;
     const attacker = e.attackerId ?? 0;
-    if (e.type === 'hit' || e.type === 'sink' || e.type === 'ram' || e.type === 'upgrade') {
+    if (e.type === 'hit' || e.type === 'sink' || e.type === 'ram' || e.type === 'upgrade' || e.type === 'kraken_hit' || e.type === 'kraken_die') {
       out.push([kind, q1(e.x), q1(e.y), shipId, attacker, e.value ?? 0]);
     } else {
       out.push([kind, q1(e.x), q1(e.y), shipId, attacker]);
@@ -391,6 +436,11 @@ const EVENT_TYPES: SimEvent['type'][] = [
   'nuke_launch',
   'nuke_blast',
   'teleport',
+  'kraken_rise',
+  'kraken_hit',
+  'kraken_slam',
+  'kraken_ink',
+  'kraken_die',
 ];
 
 export function simEventsFromTuples(tuples: EventTuple[]): SimEvent[] {

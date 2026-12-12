@@ -24,6 +24,7 @@ import {
   currentTuple,
   eventTuples,
   islandTuple,
+  krakenToWire,
   lootTuple,
   rosterTuple,
   shipTuple,
@@ -943,6 +944,7 @@ export class OnlineSession {
       for (const w of world.whirlpools ?? []) wx.push(Math.round(w.x), Math.round(w.y), Math.round(w.radius), w.spin);
       msg.wx = wx;
     }
+    if (world.kraken) msg.kr = krakenToWire(world.kraken);
     if (full || this.snapCount % NET.beaconEvery === 0) {
       msg.fb = world.ships.filter((s) => s.alive || s.sinking > 0).map(beaconTuple);
     }

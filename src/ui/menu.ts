@@ -11,6 +11,7 @@ import {
 } from '../game/difficulty';
 import { randomSailorName, sanitizeNickname } from '../game/names';
 import { shipClassTitle } from '../game/shipStats';
+import { challengeById, loadNextChallengeIds, type ChallengeState } from '../game/challenges';
 import type { GameStats } from '../game/types';
 import { TEAM_NAMES, teamName } from '../game/teams';
 import { MODE_KEY, type PlayMode } from '../net/config';
@@ -164,6 +165,23 @@ export class Menu {
     return `<div class="difficulty-readout" aria-label="Difficulty">Difficulty: <strong>${escapeAttr(label)}</strong></div>`;
   }
 
+  /** The three goals waiting for the next match, as a small inked card. */
+  private renderChallengesCard(): string {
+    const rows = loadNextChallengeIds()
+      .map((id) => challengeById(id))
+      .filter((d): d is NonNullable<typeof d> => !!d)
+      .map(
+        (d) =>
+          `<li><span class="chal-box" aria-hidden="true"></span><span class="chal-text">${escapeAttr(d.text)}</span><span class="chal-prog">+${d.coins}</span></li>`,
+      )
+      .join('');
+    return `
+      <section class="chal-card" aria-label="Match Challenges">
+        <h2 class="chal-card-title"><span>Match Challenges</span><em>paid in Shipwright coins</em></h2>
+        <ul class="chal-list">${rows}</ul>
+      </section>`;
+  }
+
   showTitle(
     mouseSteer: boolean,
     muted: boolean,
@@ -198,6 +216,7 @@ export class Menu {
           </label>
           <button type="button" class="primary-btn" id="btn-play">${mode === 'online' ? 'Play Online' : 'Play'}</button>
           <button type="button" class="ghost-btn" id="btn-shipwright">Shipwright</button>
+          ${this.renderChallengesCard()}
           ${this.renderDifficultySlider(loadDifficulty())}
           ${this.renderQualitySwitch(quality, effectiveQuality)}
           <div class="menu-toggles">
@@ -343,7 +362,26 @@ export class Menu {
     coinsEarned: CoinBreakdown,
     totalCoins: number,
     difficultyLabel?: string,
+    challenges?: { done: ChallengeState[]; total: number; coins: number },
   ): void {
+    const chalBlock =
+      challenges && challenges.total > 0
+        ? `<section class="chal-card chal-summary" aria-label="Match Challenges">
+          <h2 class="chal-card-title"><span>Challenges ${challenges.done.length}/${challenges.total}</span><em>${challenges.coins > 0 ? '+' + challenges.coins + ' coins banked' : 'none finished'}</em></h2>
+          ${
+            challenges.done.length
+              ? '<ul class="chal-list">' +
+                challenges.done
+                  .map(
+                    (c) =>
+                      `<li class="done"><span class="chal-box" aria-hidden="true"></span><span class="chal-text">${escapeAttr(c.def.text)}</span><span class="chal-prog">+${c.def.coins}</span></li>`,
+                  )
+                  .join('') +
+                '</ul>'
+              : ''
+          }
+        </section>`
+        : '';
     const vesselLabel = `${shipClassTitle(stats.highestTier, stats.path)} (Tier ${stats.highestTier + 1})`;
     const diffLabel = difficultyLabel ?? loadDifficulty().label;
     this.panel.classList.remove('hidden');
@@ -364,6 +402,7 @@ export class Menu {
             <li class="coins-earned"><span>Coins earned</span><strong>+${coinsEarned.total}</strong></li>
             <li><span>Total coins</span><strong>${totalCoins}</strong></li>
           </ul>
+          ${chalBlock}
           <button type="button" class="primary-btn" id="btn-respawn">Play Again</button>
           <button type="button" class="ghost-btn" id="btn-menu">Menu</button>
           <footer class="menu-footer">${GAME_TITLE_VERSIONED}</footer>

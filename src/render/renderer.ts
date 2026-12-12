@@ -22,6 +22,7 @@ import {
   drawWindCompassRose,
 } from './seaArt';
 import { NukeFx } from './nukeFx';
+import { KrakenFx } from './krakenArt';
 import { areTeammates } from '../game/teams';
 import { drawIcbmLock, drawIsland, drawLoot, drawShip } from './shipArt';
 import { clearIslandSprites, warmStartupSprites } from './sprites';
@@ -52,6 +53,7 @@ export class Renderer {
   /** /tp foam rings: world position, age 0..1, arrival or departure. */
   private tpRings: Array<{ x: number; y: number; t: number; arrive: boolean }> = [];
   private nukeFx = new NukeFx();
+  private krakenFx = new KrakenFx();
   reducedMotion = false;
   dpr = 1;
   w = 1;
@@ -195,6 +197,19 @@ export class Renderer {
             scale: 1.35,
           });
         }
+      } else if (ev.type === 'kraken_hit') {
+        if (this.inView(ev.x, ev.y, 90) && ev.value) {
+          this.pops.push({
+            x: ev.x + (Math.random() - 0.5) * 20,
+            y: ev.y - 16,
+            vy: -40,
+            text: `-${ev.value}`,
+            color: ev.heavy ? P.mustardLight : P.paper,
+            life: ev.heavy ? 1.1 : 0.8,
+            maxLife: ev.heavy ? 1.1 : 0.8,
+            scale: ev.heavy ? 1.3 : 1.0,
+          });
+        }
       } else if (ev.type === 'teleport') {
       this.tpRings.push({ x: ev.x, y: ev.y, t: 0, arrive: !!ev.heavy || ev.value === 1 });
       if (this.tpRings.length > 36) this.tpRings.shift();
@@ -220,6 +235,7 @@ export class Renderer {
       }
     }
     if (this.pops.length > 30) this.pops.splice(0, this.pops.length - 30);
+    this.krakenFx.ingest(world.events, this.cam, this.reducedMotion, (x, y, m) => this.inView(x, y, m), world.playerId);
   }
 
   private inView(x: number, y: number, margin: number): boolean {
@@ -277,6 +293,7 @@ export class Renderer {
       this.wakes = [];
       this.pops = [];
       this.nukeFx.clear();
+      this.krakenFx.clear();
       const player = simWorld.ships.find((s) => s.id === simWorld.playerId);
       if (player) {
         this.cam.x = player.x;
@@ -297,6 +314,7 @@ export class Renderer {
     const player = simWorld.ships.find((s) => s.id === simWorld.playerId);
     updateCamera(this.cam, player, dt, this.reducedMotion, this.w);
     this.updateWakes(simWorld, dt);
+    this.krakenFx.update(dt, simWorld.kraken);
     const world = this.viewOf(simWorld);
 
     for (const pop of this.pops) {
@@ -367,6 +385,17 @@ export class Renderer {
     for (const wp of simWorld.whirlpools ?? []) {
       if (!this.inView(wp.x, wp.y, wp.radius + 20)) continue;
       drawWhirlpool(ctx, { ...wp, x: this.unwrapX(wp.x), y: this.unwrapY(wp.y) }, world.time, this.reducedMotion);
+    }
+
+    // 3b. Kraken: foam rings, tentacle-fall ripples and the monster itself (under ships)
+    const kraken = simWorld.kraken ?? null;
+    const krUx = (x: number): number => this.unwrapX(x);
+    const krUy = (y: number): number => this.unwrapY(y);
+    const krakenSeen = !!kraken && this.inView(kraken.x, kraken.y, kraken.radius * 4.2);
+    this.krakenFx.drawRings(ctx, krUx, krUy);
+    if (kraken && krakenSeen) {
+      this.krakenFx.drawTelegraphs(ctx, kraken, krUx, krUy, world.time, this.reducedMotion);
+      this.krakenFx.drawBody(ctx, kraken, krUx(kraken.x), krUy(kraken.y), world.time, this.reducedMotion, isHigh);
     }
 
     // 4. Hand-illustrated Islands + animated surf rings
@@ -541,6 +570,12 @@ export class Renderer {
       );
     }
 
+    // 9a. Kraken tentacles mid-slam and its hull bar, over the ships
+    if (kraken && krakenSeen) {
+      this.krakenFx.drawSlammers(ctx, kraken, krUx(kraken.x), krUy(kraken.y), world.time, this.reducedMotion, isHigh, krUx, krUy);
+      this.krakenFx.drawBar(ctx, kraken, krUx(kraken.x), krUy(kraken.y));
+    }
+
     // 9b. ICBM lock reticles: on whichever ship has a lock on it (the locker's target, or you when you are the target)
     for (const ship of ships) {
       if (!ship.icbmLocked || !ship.alive || ship.sinking > 0) continue;
@@ -625,6 +660,10 @@ export class Renderer {
         const lbl = ev.kind === 'galleon' ? 'GALLEON' : ev.kind === 'whirlpool' ? 'WHIRLPOOL' : 'FOG BANK';
         const col = ev.kind === 'galleon' ? P.mustardLight : ev.kind === 'whirlpool' ? P.rust : P.paper;
         drawEventEdgeIndicator(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, ev.x, ev.y, lbl, col);
+      }
+      if (kraken && kraken.state !== 2) {
+        const pct = Math.max(1, Math.round((kraken.hp / kraken.maxHp) * 100));
+        drawEventEdgeIndicator(ctx, this.cam.x, this.cam.y, this.w, this.h, this.cam.zoom, kraken.x, kraken.y, `KRAKEN ${pct}%`, P.rust);
       }
       if (world.bountyShipId !== null && world.bountyShipId !== world.playerId) {
         const bShip = simWorld.ships.find((s) => s.id === world.bountyShipId && s.alive);

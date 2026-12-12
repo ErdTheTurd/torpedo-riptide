@@ -1,6 +1,7 @@
 import { WORLD_SIZE } from '../game/constants';
 import { pullLoot, syncEscorts, weatherFromCode } from '../game/commands';
-import type { Escort, WeatherKind, Whirlpool } from '../game/types';
+import type { CalloutBanner, Escort, KrakenState, WeatherKind, Whirlpool } from '../game/types';
+import { KRAKEN_RESPAWN } from '../game/kraken';
 import { SHIP_CANNON_SHIFT, SHIP_FLAG_FLEET, SHIP_FLAG_FROZEN, SHIP_FLAG_MAGNET } from './protocol';
 import { getDifficulty, type DifficultyId } from '../game/difficulty';
 import { sampleCurrent, windSpeedFactor } from '../game/currents';
@@ -23,6 +24,7 @@ import { emptyInput } from '../game/types';
 import { NET } from './config';
 import {
   cosmeticsFromCodes,
+  krakenFromWire,
   lootKindFromCode,
   pathFromCode,
   HOMING_SEARCHING,
@@ -191,6 +193,7 @@ export class RemoteMirror {
     this.bountyShipId = msg.bounty >= 0 ? msg.bounty : null;
     if (msg.fb) this.beacons = msg.fb;
     this.applyWeather(msg.wx);
+    this.kraken = krakenFromWire(msg.kr, this.kraken, () => this.krId--);
 
     if (msg.ev.length) {
       this.events.push(...msg.ev);
@@ -201,6 +204,9 @@ export class RemoteMirror {
 
   private weather: WeatherKind = 'calm';
   private whirlpools: Whirlpool[] = [];
+  private kraken: KrakenState | null = null;
+  private krId = -500000;
+  private callouts: CalloutBanner[] = [];
   private escorts: Escort[] = [];
   private escortIds = -1;
 
@@ -355,6 +361,15 @@ export class RemoteMirror {
     world.particles = [];
     world.weather = this.weather;
     world.whirlpools = this.whirlpools;
+    world.kraken = this.kraken;
+    if (this.kraken && dt > 0) {
+      this.kraken.stateT += dt;
+      this.kraken.pull = Math.max(0, this.kraken.pull - dt);
+      for (const sl of this.kraken.slams) sl.t += dt;
+    }
+    for (const c of this.callouts) c.timeLeft -= dt;
+    this.callouts = this.callouts.filter((c) => c.timeLeft > 0);
+    world.callouts = this.callouts;
     // Escorts and the loot magnet are rebuilt locally from ship flags so they move smoothly between snapshots.
     for (const s of ships) {
       if (s.cmdMagnet && s.alive && s.sinking === 0) pullLoot(world.loot, s, dt);
@@ -363,6 +378,18 @@ export class RemoteMirror {
     world.escorts = this.escorts;
     world.events = simEventsFromTuples(this.drainEvents());
     for (const e of world.events) {
+      if (e.type === 'kraken_rise' || (e.type === 'kraken_die' && e.value === 1)) {
+        const rise = e.type === 'kraken_rise';
+        this.callouts.push({
+          id: this.krId--,
+          title: rise ? 'The Kraken rises from the deep!' : 'The Kraken is slain!',
+          subtitle: rise ? 'Follow the compass mark. Sink it for the hoard.' : 'Its hoard spills across the water',
+          accent: rise ? 'rust' : 'mustard',
+          timeLeft: rise ? 4.2 : 3.6,
+          maxTime: rise ? 4.2 : 3.6,
+        });
+        if (this.callouts.length > 3) this.callouts.shift();
+      }
       // Host auto-grants in-run upgrades/paths; the value carries which one, for the local toast.
       if (e.type === 'upgrade' && e.shipId != null && e.value) {
         world.upgradeNotices.push({ shipId: e.shipId, code: e.value });
@@ -410,6 +437,8 @@ export class RemoteMirror {
     world.particles = [];
     world.events = [];
     world.callouts = [];
+    // A new host keeps the Kraken cycle going: it only counts down while none is afloat.
+    world.krakenTimer = KRAKEN_RESPAWN * 0.7;
     return structuredClone ? structuredClone(world) : JSON.parse(JSON.stringify(world));
   }
 
