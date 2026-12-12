@@ -441,6 +441,9 @@ export function eventTuples(events: SimEvent[]): EventTuple[] {
     const attacker = e.attackerId ?? 0;
     if (e.type === 'hit' || e.type === 'sink' || e.type === 'ram' || e.type === 'upgrade' || e.type === 'nuke_blast' || e.type === 'nuke_launch' || e.type === 'kraken_hit' || e.type === 'kraken_die') {
       out.push([kind, q1(e.x), q1(e.y), shipId, attacker, e.value ?? 0]);
+    } else if (e.type === 'teleport') {
+      // /tp and /swap: the arrival ring rides as value 1 (departure 0), so guests can tell the two rings apart.
+      out.push([kind, q1(e.x), q1(e.y), shipId, attacker, e.heavy ? 1 : 0]);
     } else {
       out.push([kind, q1(e.x), q1(e.y), shipId, attacker]);
     }
@@ -476,14 +479,17 @@ export function simEventsFromTuples(tuples: EventTuple[]): SimEvent[] {
   for (const t of tuples) {
     const type = EVENT_TYPES[t[0] | 0];
     if (!type) continue;
-    out.push({
+    const ev: SimEvent = {
       type,
       x: t[1],
       y: t[2],
       shipId: t[3] || undefined,
       attackerId: t[4] || undefined,
       value: t[5],
-    });
+    };
+    // Older hosts sent teleport tuples without the value slot; those stay departures.
+    if (type === 'teleport') ev.heavy = t[5] === 1;
+    out.push(ev);
   }
   return out;
 }

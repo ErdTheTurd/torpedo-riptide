@@ -169,10 +169,26 @@ function pushParticle(world: WorldState, kind: WorldState['particles'][number]['
   world.particles.push({ x, y, vx, vy, size, life, maxLife: life, kind, angle });
 }
 
-/** Nearest open water to (x, y): pushed out of any island shore, a few passes for close islands. */
+function insideIsland(x: number, y: number, pad: number, isl: WorldState['islands'][number]): boolean {
+  const dx = wrapDelta(x - isl.x, WORLD_SIZE);
+  const dy = wrapDelta(y - isl.y, WORLD_SIZE);
+  return Math.hypot(dx, dy) < isl.radius * 1.12 + pad;
+}
+
+function clearWater(world: Pick<WorldState, 'islands'>, x: number, y: number, pad: number): boolean {
+  return !world.islands.some((isl) => insideIsland(x, y, pad, isl));
+}
+
+/**
+ * Nearest open water to (x, y): pushed out of any island shore, a few passes for close islands.
+ * Pushing out of one island can land inside a neighbour, so the result is checked against every island;
+ * if it is still inside one, a spiral search around the requested point finds genuinely clear water.
+ */
 export function safeWaterSpot(world: WorldState, x: number, y: number, pad: number): { x: number; y: number } {
-  let px = wrapCoord(x, WORLD_SIZE);
-  let py = wrapCoord(y, WORLD_SIZE);
+  const ox = wrapCoord(x, WORLD_SIZE);
+  const oy = wrapCoord(y, WORLD_SIZE);
+  let px = ox;
+  let py = oy;
   for (let pass = 0; pass < 6; pass++) {
     let moved = false;
     for (const isl of world.islands) {
@@ -190,7 +206,31 @@ export function safeWaterSpot(world: WorldState, x: number, y: number, pad: numb
     }
     if (!moved) break;
   }
-  return { x: px, y: py };
+  if (clearWater(world, px, py, pad)) return { x: px, y: py };
+
+  // Spiral out from the requested point (the projected point can be far off after ping-ponging).
+  let best: { x: number; y: number; slack: number } | null = null;
+  const stepR = 24;
+  for (let ring = 0; ring <= 260; ring++) {
+    const R = ring * stepR;
+    const slots = ring === 0 ? 1 : Math.max(8, Math.ceil((Math.PI * 2 * R) / stepR));
+    for (let k = 0; k < slots; k++) {
+      const a = (k / slots) * Math.PI * 2 + ring * 0.618;
+      const cx = wrapCoord(ox + Math.cos(a) * R, WORLD_SIZE);
+      const cy = wrapCoord(oy + Math.sin(a) * R, WORLD_SIZE);
+      if (clearWater(world, cx, cy, pad)) return { x: cx, y: cy };
+      // Track the roomiest point in case the sea is packed (should not happen).
+      let slack = Infinity;
+      for (const isl of world.islands) {
+        const dd = Math.hypot(wrapDelta(cx - isl.x, WORLD_SIZE), wrapDelta(cy - isl.y, WORLD_SIZE)) - isl.radius * 1.12;
+        if (dd < slack) slack = dd;
+      }
+      if (!best || slack > best.slack) best = { x: cx, y: cy, slack };
+    }
+    if (R > WORLD_SIZE / 2) break;
+  }
+  // No clear water anywhere: keep the hull as far from every shore as possible.
+  return best ? { x: best.x, y: best.y } : { x: px, y: py };
 }
 
 function teleportShip(world: WorldState, ship: ShipState, x: number, y: number, keepMomentum = false): void {

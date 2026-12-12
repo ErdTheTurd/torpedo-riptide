@@ -8,6 +8,7 @@ import {
   parseMinesArgs,
   parseSwapArgs,
   parseWindArgs,
+  safeWaterSpot,
   WIND_CALM,
   WIND_GALE,
   WIND_HEADINGS,
@@ -422,6 +423,75 @@ const run = (w: WorldState, cmd: ShipCommand) => applyShipCommand(w, w.playerId,
   }
   check('new commands round-trip over the command channel', ok);
   check('bad wire text is rejected', decodeCommand('mn:99') === null && decodeCommand('mn:0') === null && decodeCommand('wd:sideways') === null && decodeCommand('mn:x') === null);
+}
+
+// ---------- teleport rings on the wire ----------
+{
+  const tuples = eventTuples([
+    { type: 'teleport', x: 10, y: 20, shipId: 3 },
+    { type: 'teleport', x: 30, y: 40, shipId: 3, heavy: true },
+  ]);
+  const back = simEventsFromTuples(JSON.parse(JSON.stringify(tuples)));
+  check('teleport departure tuple carries value 0', tuples[0]!.length === 6 && tuples[0]![5] === 0, JSON.stringify(tuples[0]));
+  check('teleport arrival tuple carries value 1', tuples[1]!.length === 6 && tuples[1]![5] === 1, JSON.stringify(tuples[1]));
+  check('guest decodes the departure ring as heavy false', back[0]?.type === 'teleport' && back[0].heavy === false && back[0].shipId === 3);
+  check('guest decodes the arrival ring as heavy true', back[1]?.type === 'teleport' && back[1].heavy === true && back[1].x === 30 && back[1].y === 40);
+  const legacy = simEventsFromTuples([[13, 5, 6, 2, 0]]);
+  check('older 5-slot teleport tuple still decodes as a departure', legacy[0]?.type === 'teleport' && legacy[0].heavy === false);
+  const other = simEventsFromTuples(eventTuples([{ type: 'splash', x: 1, y: 2 }]));
+  check('other 5-slot events are unchanged', other[0]?.type === 'splash' && !other[0].heavy);
+}
+
+// ---------- clear water between close islands ----------
+{
+  const mk = (id: number, x: number, y: number, radius: number) => ({ id, x, y, radius, seed: 1, verts: [] });
+  const inside = (w: WorldState, p: { x: number; y: number }, pad: number) =>
+    w.islands.some((i) => Math.hypot(wrapDelta(p.x - i.x, WORLD_SIZE), wrapDelta(p.y - i.y, WORLD_SIZE)) < i.radius * 1.12 + pad);
+  const cases: Array<{ name: string; islands: ReturnType<typeof mk>[]; pts: Array<[number, number]>; pad: number }> = [
+    {
+      name: 'two pinching islands',
+      islands: [mk(1, 1000, 1000, 200), mk(2, 1400, 1000, 200)],
+      pts: [[1150, 1000], [1200, 1000], [1100, 1000], [1200, 990], [1250, 1005], [1300, 1000]],
+      pad: 40,
+    },
+    {
+      name: 'three overlapping islands',
+      islands: [mk(1, 2000, 2000, 220), mk(2, 2320, 2080, 200), mk(3, 2160, 2300, 210)],
+      pts: [[2160, 2120], [2100, 2050], [2250, 2150], [2160, 2200]],
+      pad: 36,
+    },
+    {
+      name: 'islands across the world seam',
+      islands: [mk(1, WORLD_SIZE / 2 - 60, 500, 180), mk(2, -WORLD_SIZE / 2 + 220, 500, 180)],
+      pts: [[WORLD_SIZE / 2 - 10, 500], [-WORLD_SIZE / 2 + 10, 520], [WORLD_SIZE / 2 - 40, 480]],
+      pad: 30,
+    },
+  ];
+  for (const c of cases) {
+    const w = { islands: c.islands } as unknown as WorldState;
+    let bad = 0;
+    for (const [x, y] of c.pts) {
+      const p = safeWaterSpot(w, x, y, c.pad);
+      if (inside(w, p, c.pad) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+        bad++;
+        console.log('  inside island:', c.name, x, y, '->', p);
+      }
+    }
+    check('safeWaterSpot never returns a point inside an island (' + c.name + ')', bad === 0);
+  }
+  // /swap between ships parked beside pinching islands: both land in clear water.
+  const w = createWorld('Captain', 41, { applyShopMeta: false });
+  const me = w.ships.find((s) => s.id === w.playerId)!;
+  const foe = w.ships.find((s) => s.id !== me.id && s.alive)!;
+  w.islands = [mk(9001, 1000, 1000, 200), mk(9002, 1400, 1000, 200)] as WorldState['islands'];
+  me.x = 1200;
+  me.y = 1000;
+  foe.x = 1150;
+  foe.y = 1000;
+  freezeOthers(w, [me.id, foe.id]);
+  run(w, { k: 'swap' });
+  const clear = (s: ShipState) => !w.islands.some((i) => Math.hypot(wrapDelta(s.x - i.x, WORLD_SIZE), wrapDelta(s.y - i.y, WORLD_SIZE)) < i.radius * 1.12 + s.radius + 18);
+  check('/swap between pinching islands lands both ships in clear water', clear(me) && clear(foe), me.x.toFixed(0) + ',' + me.y.toFixed(0) + ' / ' + foe.x.toFixed(0) + ',' + foe.y.toFixed(0));
 }
 
 console.log(fails ? fails + ' FAILED' : 'ALL PASS');
