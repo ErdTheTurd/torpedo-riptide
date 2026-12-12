@@ -1,5 +1,5 @@
 import { chooseBotPath, computeBotInput } from './ai';
-import { fireEscortVolley, stepCommandEffects } from './commands';
+import { fireEscortVolley, safeWaterSpot, stepCommandEffects } from './commands';
 import {
   BASE_SHIP,
   BOUNTY_BONUS,
@@ -1285,6 +1285,120 @@ export function launchNuke(world: WorldState, ownerId: number, targetId: number)
   return true;
 }
 
+/** Seconds a /nuke can be used again. */
+export const NUKE_ALL_COOLDOWN = 3;
+/** How long the /nuke volley takes to ripple out from the caster to the farthest ship (seconds). */
+const NUKE_RIPPLE = 0.7;
+
+/**
+ * /nuke: marks every living ship that is not the caster and not a /friendly teammate with an ICBM.
+ * The warheads are announced in a ripple that spreads out from the caster, so the sea goes up in a wave.
+ * Needs no god mode. Returns how many ships were marked (0 = nothing to hit).
+ */
+export function launchNukeAll(world: WorldState, ownerId: number): number {
+  const owner = world.ships.find((s) => s.id === ownerId);
+  if (!owner || !owner.alive || owner.sinking > 0) return 0;
+  const nukes = (world.nukes ??= []);
+  const targets = world.ships
+    .filter((s) => s.id !== owner.id && s.alive && s.sinking === 0 && !friendlyFireBlocked(owner, s))
+    .filter((s) => !nukes.some((n) => n.ownerId === ownerId && n.targetId === s.id));
+  if (!targets.length) return 0;
+  const dist = (s: ShipState) => Math.hypot(wrapDelta(s.x - owner.x, WORLD_SIZE), wrapDelta(s.y - owner.y, WORLD_SIZE));
+  targets.sort((a, b) => dist(a) - dist(b));
+  const far = Math.max(1, dist(targets[targets.length - 1]!));
+  for (const t of targets) {
+    const delay = (dist(t) / far) * NUKE_RIPPLE;
+    nukes.push({ id: world.nextId++, ownerId, targetId: t.id, timer: NUKE_FLIGHT, x: t.x, y: t.y, delay, volley: true });
+  }
+  owner.nukeReadyAt = world.time + NUKE_ALL_COOLDOWN;
+  return targets.length;
+}
+
+export const MINE_MAX_TOTAL = 24;
+export const MINE_MAX_PER_OWNER = 12;
+export const MINE_LIFE = 45;
+/** Seconds after dropping before a mine can go off. */
+export const MINE_ARM = 0.8;
+export const MINE_TRIGGER = 54;
+export const MINE_BLAST_RADIUS = 150;
+export const MINE_COOLDOWN = 1.2;
+export const MINE_MAX_DROP = 8;
+
+/** Drops n keg-mines in a staggered cluster astern of the ship. Returns how many were laid. */
+export function dropMines(world: WorldState, ship: ShipState, n: number): number {
+  const mines = (world.mines ??= []);
+  const count = Math.max(1, Math.min(MINE_MAX_DROP, n | 0));
+  const fx = Math.cos(ship.angle);
+  const fy = Math.sin(ship.angle);
+  let laid = 0;
+  for (let i = 0; i < count; i++) {
+    const side = (i - (count - 1) / 2) * 38;
+    const back = ship.radius + 46 + (i % 2) * 24;
+    const spot = safeWaterSpot(world, ship.x - fx * back - fy * side, ship.y - fy * back + fx * side, 26);
+    // Make room: drop this owner's oldest mine first, then the oldest anywhere.
+    const mine = mines.filter((m) => m.ownerId === ship.id);
+    if (mine.length >= MINE_MAX_PER_OWNER) mines.splice(mines.indexOf(mine.reduce((a, b) => (a.life < b.life ? a : b))), 1);
+    if (mines.length >= MINE_MAX_TOTAL) mines.splice(mines.indexOf(mines.reduce((a, b) => (a.life < b.life ? a : b))), 1);
+    mines.push({ id: world.nextId++, ownerId: ship.id, x: spot.x, y: spot.y, life: MINE_LIFE });
+    laid++;
+  }
+  ship.mineReadyAt = world.time + MINE_COOLDOWN;
+  return laid;
+}
+
+/** Removes every mine this ship laid. Returns how many. */
+export function clearMines(world: WorldState, ownerId: number): number {
+  const before = world.mines?.length ?? 0;
+  if (!before) return 0;
+  world.mines = world.mines!.filter((m) => m.ownerId !== ownerId);
+  return before - world.mines.length;
+}
+
+/** Ages mines and blows up any that an enemy ship sails near. Owner, /friendly teammates and ghosts never trigger them. */
+function stepMines(world: WorldState, rng: Rng): void {
+  const mines = world.mines;
+  if (!mines || mines.length === 0) return;
+  const keep: typeof mines = [];
+  for (const m of mines) {
+    m.life -= DT;
+    const owner = world.ships.find((s) => s.id === m.ownerId);
+    if (!owner || m.life <= 0) continue;
+    const armed = MINE_LIFE - m.life >= MINE_ARM;
+    let tripped = false;
+    if (armed) {
+      for (const s of world.ships) {
+        if (s.id === m.ownerId || !s.alive || s.sinking > 0 || s.ghost || s.invuln > 0) continue;
+        if (friendlyFireBlocked(owner, s)) continue;
+        const d = Math.hypot(wrapDelta(s.x - m.x, WORLD_SIZE), wrapDelta(s.y - m.y, WORLD_SIZE));
+        if (d <= MINE_TRIGGER + s.radius * 0.8) {
+          tripped = true;
+          break;
+        }
+      }
+    }
+    if (!tripped) {
+      keep.push(m);
+      continue;
+    }
+    world.events.push({ type: 'mine_blast', x: m.x, y: m.y, attackerId: m.ownerId });
+    for (const s of world.ships) {
+      if (s.id === m.ownerId || !s.alive || s.sinking > 0 || s.ghost) continue;
+      if (friendlyFireBlocked(owner, s)) continue;
+      const dx = wrapDelta(s.x - m.x, WORLD_SIZE);
+      const dy = wrapDelta(s.y - m.y, WORLD_SIZE);
+      const d = Math.hypot(dx, dy);
+      if (d > MINE_BLAST_RADIUS + s.radius * 0.6) continue;
+      const fall = 1 - Math.min(1, d / (MINE_BLAST_RADIUS + s.radius * 0.6)) * 0.45;
+      const nx = d > 0.01 ? dx / d : 1;
+      const ny = d > 0.01 ? dy / d : 0;
+      s.vx += nx * 330 * fall;
+      s.vy += ny * 330 * fall;
+      damageShip(world, s, Math.max(55, s.maxHull * 0.4) * fall, m.ownerId, m.x, m.y, rng, { heavy: true });
+    }
+  }
+  world.mines = keep;
+}
+
 function stepNukes(world: WorldState, rng: Rng): void {
   const nukes = world.nukes;
   if (!nukes || nukes.length === 0) return;
@@ -1295,16 +1409,21 @@ function stepNukes(world: WorldState, rng: Rng): void {
       n.x = target.x;
       n.y = target.y;
     }
+    if (n.delay && n.delay > 0) {
+      n.delay -= DT;
+      live.push(n);
+      continue;
+    }
     if (!n.announced) {
       n.announced = true;
-      world.events.push({ type: 'nuke_launch', x: n.x, y: n.y, shipId: n.targetId, attackerId: n.ownerId });
+      world.events.push({ type: 'nuke_launch', x: n.x, y: n.y, shipId: n.targetId, attackerId: n.ownerId, value: n.volley ? 1 : undefined });
     }
     n.timer -= DT;
     if (n.timer > 0) {
       live.push(n);
       continue;
     }
-    world.events.push({ type: 'nuke_blast', x: n.x, y: n.y, shipId: n.targetId, attackerId: n.ownerId });
+    world.events.push({ type: 'nuke_blast', x: n.x, y: n.y, shipId: n.targetId, attackerId: n.ownerId, value: n.volley ? 1 : undefined });
     krakenNukeBlast(world, n.x, n.y, n.ownerId, rng);
     const nukeOwner = world.ships.find((s) => s.id === n.ownerId);
     if (target && target.alive && target.sinking === 0 && target.id !== n.ownerId && !friendlyFireBlocked(nukeOwner, target)) {
@@ -1487,7 +1606,8 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
   const rng = new Rng(world.seed ^ (world.tick * 2654435761));
   world.tick++;
   world.time += DT;
-  world.events = [];
+  world.events = world.queuedEvents?.length ? world.queuedEvents : [];
+  world.queuedEvents = undefined;
 
   // Wind gently shifts over time
   stepWind(world.wind, DT, rng);
@@ -1511,6 +1631,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
   // God-mode ICBMs in flight
   stepNukes(world, rng);
   updateIcbmLocks(world);
+  stepMines(world, rng);
   stepKraken(world, rng);
 
   // Step ships

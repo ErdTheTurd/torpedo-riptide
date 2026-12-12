@@ -22,6 +22,7 @@ import {
   drawWindCompassRose,
 } from './seaArt';
 import { NukeFx } from './nukeFx';
+import { MineBursts, drawMine } from './mineFx';
 import { KrakenFx } from './krakenArt';
 import { areTeammates } from '../game/teams';
 import { drawIcbmLock, drawIsland, drawLoot, drawShip } from './shipArt';
@@ -53,6 +54,7 @@ export class Renderer {
   /** /tp foam rings: world position, age 0..1, arrival or departure. */
   private tpRings: Array<{ x: number; y: number; t: number; arrive: boolean }> = [];
   private nukeFx = new NukeFx();
+  private mineBursts = new MineBursts();
   private krakenFx = new KrakenFx();
   reducedMotion = false;
   dpr = 1;
@@ -214,12 +216,17 @@ export class Renderer {
       this.tpRings.push({ x: ev.x, y: ev.y, t: 0, arrive: !!ev.heavy || ev.value === 1 });
       if (this.tpRings.length > 36) this.tpRings.shift();
     } else if (ev.type === 'nuke_launch') {
-        if (ev.shipId != null) this.nukeFx.launch(ev.x, ev.y, ev.shipId, ev.attackerId ?? -1);
+        if (ev.shipId != null) this.nukeFx.launch(ev.x, ev.y, ev.shipId, ev.attackerId ?? -1, ev.value === 1);
+      } else if (ev.type === 'mine_blast') {
+        this.mineBursts.burst(ev.x, ev.y);
+        if (ev.attackerId === world.playerId || this.inView(ev.x, ev.y, 260)) bumpShake(this.cam, 6.5, this.reducedMotion, undefined, 9);
       } else if (ev.type === 'nuke_blast') {
-        this.nukeFx.blast(ev.x, ev.y);
+        this.nukeFx.blast(ev.x, ev.y, ev.value === 1, ev.shipId, ev.attackerId ?? -1);
         const mine = ev.shipId === world.playerId || ev.attackerId === world.playerId;
-        // Strong first jolt, then aftershocks from NukeFx; the nuke may push shake past the usual cap.
-        if (mine) bumpShake(this.cam, 16, this.reducedMotion, undefined, 16);
+        // A /nuke volley sends many blasts in a ripple: each one nudges the camera a little instead of slamming it.
+        if (ev.value === 1) {
+          if (this.inView(ev.x, ev.y, 480)) bumpShake(this.cam, 3.4, this.reducedMotion, undefined, 12);
+        } else if (mine) bumpShake(this.cam, 16, this.reducedMotion, undefined, 16);
         else if (this.inView(ev.x, ev.y, 480)) bumpShake(this.cam, 11, this.reducedMotion, undefined, 13);
       } else if (ev.type === 'loot' && (ev.shipId === world.playerId || this.inView(ev.x, ev.y, 65))) {
         this.pops.push({
@@ -293,6 +300,7 @@ export class Renderer {
       this.wakes = [];
       this.pops = [];
       this.nukeFx.clear();
+      this.mineBursts.clear();
       this.krakenFx.clear();
       const player = simWorld.ships.find((s) => s.id === simWorld.playerId);
       if (player) {
@@ -323,6 +331,7 @@ export class Renderer {
       pop.vy *= 0.94;
     }
     this.pops = this.pops.filter((p) => p.life > 0);
+    if (this.mineBursts.active) this.mineBursts.update(dt);
     if (this.nukeFx.active) {
       for (const sh of this.nukeFx.update(dt, simWorld.ships)) {
         if (this.inView(sh.x, sh.y, 480)) bumpShake(this.cam, sh.amount, this.reducedMotion, undefined, 14);
@@ -424,6 +433,17 @@ export class Renderer {
     for (const loot of world.loot) {
       if (!loot.alive || !this.inView(loot.x, loot.y, 44)) continue;
       drawLoot(ctx, loot.x, loot.y, loot.kind, loot.bob, world.time, this.reducedMotion);
+    }
+
+    // 6b. /mines keg-mines afloat
+    if (simWorld.mines && simWorld.mines.length) {
+      const me = simWorld.ships.find((s) => s.id === world.playerId);
+      for (const mine of simWorld.mines) {
+        if (!this.inView(mine.x, mine.y, 60)) continue;
+        const owner = simWorld.ships.find((s) => s.id === mine.ownerId);
+        const ours = mine.ownerId === world.playerId || areTeammates(me, owner);
+        drawMine(ctx, { ...mine, x: this.unwrapX(mine.x), y: this.unwrapY(mine.y) }, world.time, this.reducedMotion, ours, isHigh);
+      }
     }
 
     // 7. Torpedoes with faint crisp wake line + copper warhead
@@ -603,6 +623,11 @@ export class Renderer {
       if (this.inView(ring.x, ring.y, 120)) drawTeleportRing(ctx, this.unwrapX(ring.x), this.unwrapY(ring.y), ring.t, ring.arrive);
     }
     this.tpRings = this.tpRings.filter((r) => r.t < 1);
+
+    // 10a2. /mines blasts
+    if (this.mineBursts.active) {
+      this.mineBursts.draw(ctx, (x, y) => ({ x: this.unwrapX(x), y: this.unwrapY(y) }), (x, y, m) => this.inView(x, y, m), isHigh, this.reducedMotion, world.time);
+    }
 
     // 10b. ICBM reticles, warheads and blasts
     if (this.nukeFx.active) {

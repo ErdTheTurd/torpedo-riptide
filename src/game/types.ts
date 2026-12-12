@@ -185,6 +185,10 @@ export interface ShipState {
   shopIslandDodge?: boolean;
   /** /freeze: seconds left frozen in place (no throttle, turning or firing). */
   freezeTimer?: number;
+  /** world.time at which /nuke, /mines and /swap may be used again (stops spamming). */
+  nukeReadyAt?: number;
+  mineReadyAt?: number;
+  swapReadyAt?: number;
   /** /magnet: pull nearby loot into the hull. */
   cmdMagnet?: boolean;
   /** /fleet: three mini escort ships sail in formation and fire with this ship. */
@@ -330,6 +334,10 @@ export interface WindState {
   targetAngle: number;
   strength: number;
   shiftTimer: number;
+  /** /wind: seconds of quick easing toward targetAngle left after a command. */
+  fast?: number;
+  /** /wind calm or gale: holds the strength here instead of the usual 1x (absent = automatic). */
+  strengthOverride?: number;
 }
 
 export interface MapEvent {
@@ -414,6 +422,7 @@ export interface SimEvent {
     | 'nuke_launch'
     | 'nuke_blast'
     | 'teleport'
+    | 'mine_blast'
     | 'kraken_rise'
     | 'kraken_hit'
     | 'kraken_slam'
@@ -454,6 +463,20 @@ export interface Nuke {
   /** Last known target position (the blast lands here if the target is already gone). */
   x: number;
   y: number;
+  /** /nuke volley: seconds to wait before this warhead is announced (the strike ripples outward). */
+  delay?: number;
+  /** Part of a /nuke volley (softer camera shake per blast). */
+  volley?: boolean;
+}
+
+/** /mines: a floating keg-mine. The host sim owns it; clients get it in snapshots and draw it. */
+export interface Mine {
+  id: number;
+  ownerId: number;
+  x: number;
+  y: number;
+  /** Seconds left before it sinks away on its own. */
+  life: number;
 }
 
 export interface WorldState {
@@ -478,8 +501,12 @@ export interface WorldState {
   sinkFeed: SinkFeedEntry[];
   callouts: CalloutBanner[];
   events: SimEvent[];
+  /** Events raised by slash commands between ticks (teleport rings); stepSim moves them into events so its reset cannot wipe them. */
+  queuedEvents?: SimEvent[];
   /** God-mode ICBMs in flight (host / offline sim only). */
   nukes?: Nuke[];
+  /** /mines keg-mines afloat (host / offline sim own them; clients mirror them). */
+  mines?: Mine[];
   /** /weather state (absent = calm). */
   weather?: WeatherKind;
   whirlpools?: Whirlpool[];
