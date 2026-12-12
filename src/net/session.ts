@@ -36,6 +36,7 @@ import {
   INPUT_FLAG_GHOST,
   INPUT_FLAG_ANGEL,
   INPUT_FLAG_GOD,
+  INPUT_FLAG_ICBM,
   multFromWire,
   multToWire,
   type InputMsg,
@@ -212,6 +213,8 @@ export class OnlineSession {
   private remoteSize = new Map<string, number>();
   private remoteSpeed = new Map<string, number>();
   private remoteLock = new Map<string, number | null>();
+  /** Last bought-ICBM permit each remote player reported. */
+  private remoteIcbm = new Map<string, boolean>();
   /** Team this tab picked in the waiting lobby (0 = Solo). Advertised in presence. */
   private localTeam = 0;
   /** This tab's /friendly toggle, sent in the input flags. */
@@ -225,6 +228,8 @@ export class OnlineSession {
   localSize = 1;
   localSpeed = 1;
   localLock: number | null = null;
+  /** This tab has bought ICBM uses left, sent in the input flags. */
+  localIcbmPermit = false;
   private actionQueue = new Map<string, ActionKind[]>();
   /** Host: ICBM requests from god-mode players, as (sid, target ship id). */
   private nukeRequests: Array<{ sid: string; targetId: number }> = [];
@@ -647,6 +652,7 @@ export class OnlineSession {
     this.remoteGod.set(msg.s, (msg.fl & INPUT_FLAG_GOD) !== 0);
     this.remoteFriendly.set(msg.s, (msg.fl & INPUT_FLAG_FRIENDLY) !== 0);
     this.remoteGhost.set(msg.s, (msg.fl & INPUT_FLAG_GHOST) !== 0);
+    this.remoteIcbm.set(msg.s, (msg.fl & INPUT_FLAG_ICBM) !== 0);
     this.remoteAngel.set(msg.s, (msg.fl & INPUT_FLAG_ANGEL) !== 0);
     // The host never trusts a client's numbers: clamp, and fall back to stock when they are missing.
     this.remoteSize.set(msg.s, clampCmdSize(multFromWire(msg.sz)));
@@ -763,6 +769,7 @@ export class OnlineSession {
     if (this.localGodMode) fl |= INPUT_FLAG_GOD;
     if (this.localFriendly) fl |= INPUT_FLAG_FRIENDLY;
     if (this.localGhost) fl |= INPUT_FLAG_GHOST;
+    if (this.localIcbmPermit) fl |= INPUT_FLAG_ICBM;
     if (this.localAngel) fl |= INPUT_FLAG_ANGEL;
     const sz = multToWire(this.localSize);
     const sp = multToWire(this.localSpeed);
@@ -860,6 +867,11 @@ export class OnlineSession {
   speedFor(sid: string): number | undefined {
     return this.remoteSpeed.get(sid);
   }
+  /** Host: whether a remote player reported bought ICBM uses. */
+  icbmPermitFor(sid: string): boolean | undefined {
+    return this.remoteIcbm.get(sid);
+  }
+
   lockFor(sid: string): number | null | undefined {
     return this.remoteLock.get(sid);
   }

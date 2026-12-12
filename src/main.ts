@@ -3,7 +3,9 @@ import {
   claimFirstSailBonus,
   computeCoinReward,
   grantCoins,
+  icbmUsesLeft,
   loadCosmetics,
+  spendIcbmUse,
   reloadCosmetics,
   type CoinBreakdown,
 } from './game/cosmetics';
@@ -86,6 +88,34 @@ let sizeMult = 1;
 /** Ship id locked in the ICBM chart right now (null = none). The chart owns it; this just mirrors it for the sim and the net. */
 let icbmLockId: number | null = null;
 let wasLockedOnMe = false;
+/** Bought ICBM uses left (1M Shipwright pack = 5). Mirrors localStorage; lets /icbm work without /god-mode. */
+let icbmUses = icbmUsesLeft();
+/** Set when the chart was opened through /icbm, so running out of uses closes it (the god-mode ICBM button leaves it open). */
+let icbmOpenedByCommand = false;
+
+/** True when this tab may use the ICBM chart: /god-mode, or bought ICBM uses left. */
+function icbmAllowed(): boolean {
+  return godMode || icbmUses > 0;
+}
+
+/** Re-read bought uses, and push the result to the HUD button, the chart and the online permit. */
+function refreshIcbmUses(): void {
+  icbmUses = icbmUsesLeft();
+  hud.setIcbmUses(playing ? icbmUses : 0);
+  online?.setIcbmPermit(icbmUses > 0);
+  icbm.setUses(godMode ? null : icbmUses);
+  applyLocalCommandState();
+}
+
+function openIcbmChart(byCommand: boolean): void {
+  if (!icbmAllowed() || !playing || paused || !world || shop.isOpen()) return;
+  if (commandBar.isOpen()) commandBar.close();
+  if (tpChart.isOpen()) tpChart.close();
+  icbmOpenedByCommand = byCommand;
+  refreshIcbmUses();
+  icbm.open(() => world);
+}
+
 const autoDrive = new AutoDrive();
 /** /magnet, /fleet and /cannon for the current run (they reset when a new run starts). */
 let magnetOn = false;
@@ -216,6 +246,7 @@ shop.onClose = () => {
 };
 shop.onChange = () => {
   // Purse / equipped loadout already persisted inside the shop helpers.
+  refreshIcbmUses();
 };
 
 hud.setSettingsHandler(() => {
@@ -250,9 +281,11 @@ function setGodMode(on: boolean): void {
   applyLocalGodMode();
   hud.setGodBadge(on && playing);
   if (!on) {
-    icbm.close();
+    // Bought ICBM uses keep the chart available after /god-mode goes off.
+    if (!(icbmUses > 0)) icbm.close();
     setAutoDrive(false);
   }
+  refreshIcbmUses();
 }
 
 icbm.isFriendly = () => friendlyMode;
@@ -267,16 +300,28 @@ icbm.onOpenChange = (open) => {
   input.clearHeld();
 };
 icbm.onLaunch = (targetId, name) => {
-  if (!godMode || !world || !playing) return;
+  if (!icbmAllowed() || !world || !playing) return;
+  // Outside /god-mode a launch spends one bought use, saved at once.
+  const spend = !godMode;
+  if (spend && icbmUsesLeft() <= 0) {
+    refreshIcbmUses();
+    hud.showToast('Out of ICBMs. Buy 5 more in the Shipwright shop for 1M coins.');
+    return;
+  }
   const ok =
     onlineActive && online ? online.launchNuke(targetId) : launchNuke(world, world.playerId, targetId);
-  hud.showToast(ok ? `ICBM launched at ${name}` : 'ICBM not launched');
+  if (ok && spend) {
+    spendIcbmUse();
+    refreshIcbmUses();
+  }
+  if (ok && spend && icbmUses <= 0) {
+    hud.showToast(`ICBM launched at ${name}. That was your last one: buy 5 more in the Shipwright shop for 1M.`);
+    if (icbmOpenedByCommand) icbm.close();
+    return;
+  }
+  hud.showToast(ok ? (spend ? `ICBM launched at ${name} (${icbmUses} left)` : `ICBM launched at ${name}`) : 'ICBM not launched');
 };
-hud.setIcbmHandler(() => {
-  if (!godMode || !playing || paused || !world || shop.isOpen()) return;
-  if (commandBar.isOpen()) commandBar.close();
-  icbm.open(() => world);
-});
+hud.setIcbmHandler(() => openIcbmChart(false));
 
 function setFriendlyMode(on: boolean): void {
   friendlyMode = on;
@@ -299,7 +344,8 @@ function applyLocalCommandState(): void {
   me.ghost = ghostMode;
   me.cmdSpeed = speedMult;
   me.cmdSize = sizeMult;
-  me.icbmLockId = godMode ? icbmLockId : null;
+  me.icbmPermit = icbmUses > 0;
+  me.icbmLockId = godMode || icbmUses > 0 ? icbmLockId : null;
 }
 
 function setGhostMode(on: boolean): void {
@@ -374,6 +420,7 @@ function depositCoins(amount: number): string {
   const next = Math.min(MAX_COIN_AMOUNT, before + amount);
   grantCoins(save, next - before);
   refreshCoinDisplays();
+  refreshIcbmUses();
   return 'Deposited ' + formatCoinsShort(next - before) + ' coins';
 }
 
@@ -390,6 +437,18 @@ const INVALID_AMOUNT = 'Enter a positive number';
 commandBar.onCommand = (cmd, args) => {
   if (cmd === 'help' || cmd === '?' || cmd === 'commands') {
     return { ok: true, message: '', prompt: 'help' };
+  }
+  if (cmd === 'icbm' || cmd === 'nuke') {
+    if (args.length) return { ok: false, message: 'Use /icbm' };
+    if (!playing || !world) return { ok: false, message: '/icbm works during a match' };
+    refreshIcbmUses();
+    if (!icbmAllowed()) {
+      return { ok: false, message: 'No ICBMs left. Buy 5 ICBM uses in the Shipwright shop for 1M coins, or enable /god-mode.' };
+    }
+    if (paused) return { ok: false, message: '/icbm works while sailing, not while paused' };
+    // Open after the command bar has closed so it does not undo the input pause.
+    window.setTimeout(() => openIcbmChart(true), 0);
+    return { ok: true, message: '' };
   }
   if (cmd === 'god-mode' || cmd === 'godmode' || cmd === 'god') {
     const next = parseGodModeArgs(args, godMode);
@@ -623,6 +682,7 @@ function startRun(name: string): void {
   hud.setGodBadge(godMode);
   hud.setAngelBadge(angelMode);
   hud.setGhostBadge(ghostMode);
+  refreshIcbmUses();
   paused = false;
   deathDelay = 0;
   accum = 0;
@@ -648,6 +708,7 @@ async function beginOnline(name: string): Promise<void> {
       hud.setGodBadge(godMode);
       hud.setAngelBadge(angelMode);
       hud.setGhostBadge(ghostMode);
+      refreshIcbmUses();
       wasLockedOnMe = false;
       playing = true;
       paused = false;
@@ -677,6 +738,7 @@ async function beginOnline(name: string): Promise<void> {
   game.setSpeed(speedMult);
   game.setSize(sizeMult);
   game.setIcbmLock(icbmLockId);
+  game.setIcbmPermit(icbmUsesLeft() > 0);
   // Tests can force a high room index so parallel clients share a quiet pool slot.
   try {
     await game.start(name);
@@ -836,6 +898,8 @@ document.addEventListener('visibilitychange', () => {
 function syncProgressFromStorage(): void {
   reloadCosmetics();
   refreshCoinDisplays();
+  // Bought ICBM uses may have changed in another tab too.
+  refreshIcbmUses();
 }
 window.addEventListener('pageshow', () => syncProgressFromStorage());
 window.addEventListener('focus', () => syncProgressFromStorage());
