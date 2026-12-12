@@ -10,6 +10,10 @@ import { drawInkSmokePuff } from './seaArt';
 const INCOMING_SEC = NUKE_FLIGHT;
 /** Seconds the blast stays on screen: the strike itself, then the cloud thinning and the foam settling. */
 const BLAST_SEC = 2.2;
+/** Most strikes drawn at once (a /nuke volley can have a dozen). */
+const MAX_FX = 30;
+/** A volley blast is drawn at this fraction of a lone ICBM's size, in the light style. */
+const VOLLEY_SCALE = 0.62;
 /** How far above the target the warhead starts, and how far to the side it swings in from. */
 const DROP_HEIGHT = 820;
 const DROP_SWING = 360;
@@ -26,6 +30,8 @@ interface Incoming {
   hasOwner: boolean;
   t: number;
   seed: number;
+  /** One of many warheads in a /nuke volley: drawn lighter so a whole sea of them stays smooth. */
+  volley?: boolean;
 }
 
 interface Blast {
@@ -34,6 +40,7 @@ interface Blast {
   y: number;
   t: number;
   seed: number;
+  volley?: boolean;
 }
 
 type Fx = Incoming | Blast;
@@ -76,17 +83,17 @@ export class NukeFx {
     this.pendingShakes = [];
   }
 
-  launch(x: number, y: number, targetId: number, ownerId = -1): void {
-    this.list.push({ kind: 'incoming', targetId, ownerId, x, y, ox: x, oy: y, hasOwner: false, t: 0, seed: this.nextSeed++ });
-    if (this.list.length > 16) this.list.shift();
+  launch(x: number, y: number, targetId: number, ownerId = -1, volley = false): void {
+    this.list.push({ kind: 'incoming', targetId, ownerId, x, y, ox: x, oy: y, hasOwner: false, t: 0, seed: this.nextSeed++, volley });
+    if (this.list.length > MAX_FX) this.list.shift();
   }
 
-  blast(x: number, y: number): void {
+  blast(x: number, y: number, volley = false): void {
     // The warhead for this target has landed.
     this.list = this.list.filter((f) => !(f.kind === 'incoming' && Math.hypot(wrapDelta(f.x - x, WORLD_SIZE), wrapDelta(f.y - y, WORLD_SIZE)) < 160));
-    this.list.push({ kind: 'blast', x, y, t: 0, seed: this.nextSeed++ });
-    if (this.list.length > 16) this.list.shift();
-    for (const [delay, amount] of AFTERSHOCKS) this.pendingShakes.push([delay, amount, x, y]);
+    this.list.push({ kind: 'blast', x, y, t: 0, seed: this.nextSeed++, volley });
+    if (this.list.length > MAX_FX) this.list.shift();
+    if (!volley) for (const [delay, amount] of AFTERSHOCKS) this.pendingShakes.push([delay, amount, x, y]);
   }
 
   /** Aftershocks that came due this frame, for the renderer to turn into camera shake. */
@@ -133,11 +140,11 @@ export class NukeFx {
         if (!inView(f.x, f.y - DROP_HEIGHT * 0.4, 700)) continue;
         const p = unwrap(f.x, f.y);
         const o = f.hasOwner && inView(f.ox, f.oy, 120) ? unwrap(f.ox, f.oy) : null;
-        this.drawIncoming(ctx, f, p.x, p.y, o, isHigh, reducedMotion);
+        this.drawIncoming(ctx, f, p.x, p.y, o, isHigh && !f.volley, reducedMotion);
       } else {
         if (!inView(f.x, f.y, 620)) continue;
         const p = unwrap(f.x, f.y);
-        this.drawBlast(ctx, f, p.x, p.y, isHigh, reducedMotion, time);
+        this.drawBlast(ctx, f, p.x, p.y, isHigh && !f.volley, reducedMotion, time);
       }
     }
   }
@@ -306,6 +313,7 @@ export class NukeFx {
     const fade = clamp01((BLAST_SEC - t) / 1.1);
     ctx.save();
     ctx.translate(x, y);
+    if (f.volley) ctx.scale(VOLLEY_SCALE, VOLLEY_SCALE);
 
     // Scorched patch on the water: spreads fast, then lingers and slowly fades
     ctx.globalAlpha = 0.4 * fade;

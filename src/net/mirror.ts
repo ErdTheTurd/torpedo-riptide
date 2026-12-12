@@ -1,6 +1,6 @@
 import { WORLD_SIZE } from '../game/constants';
 import { pullLoot, syncEscorts, weatherFromCode } from '../game/commands';
-import type { Escort, WeatherKind, Whirlpool } from '../game/types';
+import type { Escort, Mine, WeatherKind, Whirlpool } from '../game/types';
 import { SHIP_CANNON_SHIFT, SHIP_FLAG_FLEET, SHIP_FLAG_FROZEN, SHIP_FLAG_MAGNET } from './protocol';
 import { getDifficulty, type DifficultyId } from '../game/difficulty';
 import { sampleCurrent, windSpeedFactor } from '../game/currents';
@@ -191,6 +191,11 @@ export class RemoteMirror {
     this.bountyShipId = msg.bounty >= 0 ? msg.bounty : null;
     if (msg.fb) this.beacons = msg.fb;
     this.applyWeather(msg.wx);
+    this.mines = [];
+    for (const t of msg.mn ?? []) {
+      if (this.mines.length >= 32 || !Array.isArray(t) || t.length < 5 || !t.every((n) => Number.isFinite(n))) continue;
+      this.mines.push({ id: t[0], ownerId: t[1], x: t[2], y: t[3], life: t[4] / 10 });
+    }
 
     if (msg.ev.length) {
       this.events.push(...msg.ev);
@@ -202,6 +207,7 @@ export class RemoteMirror {
   private weather: WeatherKind = 'calm';
   private whirlpools: Whirlpool[] = [];
   private escorts: Escort[] = [];
+  private mines: Mine[] = [];
   private escortIds = -1;
 
   private applyWeather(wx: number[] | undefined): void {
@@ -355,6 +361,7 @@ export class RemoteMirror {
     world.particles = [];
     world.weather = this.weather;
     world.whirlpools = this.whirlpools;
+    world.mines = this.mines;
     // Escorts and the loot magnet are rebuilt locally from ship flags so they move smoothly between snapshots.
     for (const s of ships) {
       if (s.cmdMagnet && s.alive && s.sinking === 0) pullLoot(world.loot, s, dt);

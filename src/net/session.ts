@@ -23,6 +23,7 @@ import {
   cannonTuple,
   currentTuple,
   eventTuples,
+  mineTuple,
   islandTuple,
   lootTuple,
   rosterTuple,
@@ -117,7 +118,7 @@ function snapshotIsValid(msg: SnapshotMsg): boolean {
   if (!msg.sh.every((s) => Array.isArray(s) && s.length >= 16 && typeof s[0] === 'number')) return false;
   if (!msg.r.every((r) => Array.isArray(r) && typeof r[0] === 'number')) return false;
   if (!Array.isArray(msg.wind) || msg.wind.length < 2) return false;
-  for (const key of ['cb', 'tp', 'lo', 'sm', 'ev'] as const) {
+  for (const key of ['cb', 'tp', 'lo', 'sm', 'ev', 'mn'] as const) {
     if (msg[key] !== undefined && !Array.isArray(msg[key])) return false;
   }
   if (msg.full && (!Array.isArray(msg.full.islands) || !Array.isArray(msg.full.currents) || !Array.isArray(msg.full.loot))) return false;
@@ -943,6 +944,7 @@ export class OnlineSession {
       for (const w of world.whirlpools ?? []) wx.push(Math.round(w.x), Math.round(w.y), Math.round(w.radius), w.spin);
       msg.wx = wx;
     }
+    if (world.mines && world.mines.length) msg.mn = world.mines.map(mineTuple);
     if (full || this.snapCount % NET.beaconEvery === 0) {
       msg.fb = world.ships.filter((s) => s.alive || s.sinking > 0).map(beaconTuple);
     }

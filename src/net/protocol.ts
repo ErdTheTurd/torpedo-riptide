@@ -2,6 +2,7 @@ import { COSMETIC_CATALOG, type EquippedCosmetics } from '../game/cosmetics';
 import type { DifficultyId } from '../game/difficulty';
 import { clampTeam } from '../game/teams';
 import type {
+  Mine,
   Cannonball,
   Island,
   LootItem,
@@ -68,6 +69,7 @@ export type SmokeTuple = [id: number, ownerId: number, x: number, y: number, rad
 export type IslandTuple = [id: number, x: number, y: number, radius: number, seed: number];
 export type CurrentTuple = [id: number, width: number, strength: number, phase: number, points: number[]];
 export type BeaconTuple = [shipId: number, x: number, y: number, score: number];
+export type MineTuple = [id: number, ownerId: number, x: number, y: number, lifeTenths: number];
 export type EventTuple =
   | [kind: number, x: number, y: number, shipId: number]
   | [kind: number, x: number, y: number, shipId: number, attackerId: number]
@@ -108,6 +110,7 @@ export const EVENT_KIND = {
   nuke_launch: 11,
   nuke_blast: 12,
   teleport: 13,
+  mine_blast: 14,
 } as const;
 
 export interface SnapshotMsg {
@@ -128,6 +131,8 @@ export interface SnapshotMsg {
   fb?: BeaconTuple[];
   /** /weather: [weatherCode, then x, y, radius, spin per whirlpool]. Absent = calm. */
   wx?: number[];
+  /** /mines: keg-mines afloat, [id, ownerId, x, y, lifeTenths]. Absent = none. */
+  mn?: MineTuple[];
   full?: {
     islands: IslandTuple[];
     currents: CurrentTuple[];
@@ -344,6 +349,10 @@ export function smokeTuple(s: SmokeCloud): SmokeTuple {
   return [s.id, s.ownerId, q1(s.x), q1(s.y), q1(s.radius), tenths(s.life)];
 }
 
+export function mineTuple(m: Mine): MineTuple {
+  return [m.id, m.ownerId, q1(m.x), q1(m.y), Math.max(0, Math.round(m.life * 10))];
+}
+
 export function islandTuple(i: Island): IslandTuple {
   return [i.id, q1(i.x), q1(i.y), q1(i.radius), i.seed | 0];
 }
@@ -367,7 +376,7 @@ export function eventTuples(events: SimEvent[]): EventTuple[] {
     if (kind == null) continue;
     const shipId = e.shipId ?? 0;
     const attacker = e.attackerId ?? 0;
-    if (e.type === 'hit' || e.type === 'sink' || e.type === 'ram' || e.type === 'upgrade') {
+    if (e.type === 'hit' || e.type === 'sink' || e.type === 'ram' || e.type === 'upgrade' || e.type === 'nuke_blast' || e.type === 'nuke_launch') {
       out.push([kind, q1(e.x), q1(e.y), shipId, attacker, e.value ?? 0]);
     } else {
       out.push([kind, q1(e.x), q1(e.y), shipId, attacker]);
@@ -391,6 +400,7 @@ const EVENT_TYPES: SimEvent['type'][] = [
   'nuke_launch',
   'nuke_blast',
   'teleport',
+  'mine_blast',
 ];
 
 export function simEventsFromTuples(tuples: EventTuple[]): SimEvent[] {

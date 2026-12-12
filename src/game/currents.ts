@@ -147,7 +147,10 @@ export function stepWind(wind: WindState, dt: number, rng: Rng): void {
   let diff = wind.targetAngle - wind.angle;
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
-  wind.angle += diff * Math.min(1, dt * 0.22);
+  // After a /wind command the compass swings round quickly for a few seconds, then settles back to the slow drift.
+  const rate = wind.fast && wind.fast > 0 ? 1.7 : 0.22;
+  if (wind.fast && wind.fast > 0) wind.fast = Math.max(0, wind.fast - dt);
+  wind.angle += diff * Math.min(1, dt * rate);
 }
 
 /** Gentle sailing speed multiplier from wind alignment (0.89 upwind .. 1.14 downwind). */
