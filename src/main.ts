@@ -72,6 +72,8 @@ let online: OnlineGame | null = null;
 let onlineActive = false;
 /** /god-mode toggle for this tab. Applies to the local ship offline and online (sent in input flags). */
 let godMode = false;
+/** /angel toggle for this tab: stronger than regular, weaker than /god-mode. Never on together with /god-mode. */
+let angelMode = false;
 /** /friendly toggle: your shots, rams, homing and ICBMs spare your lobby teammates. */
 let friendlyMode = false;
 /** /god-mode Auto Drive: the ship hunts hands-free. Always off outside god mode and outside a match. */
@@ -242,6 +244,8 @@ hud.setAutoDriveHandler(() => {
 
 function setGodMode(on: boolean): void {
   godMode = on;
+  // /god-mode and /angel never sail together.
+  if (on && angelMode) setAngelMode(false);
   online?.setGodMode(on);
   applyLocalGodMode();
   hud.setGodBadge(on && playing);
@@ -348,6 +352,22 @@ function applyLocalGodMode(): void {
   if (me) me.godMode = godMode;
 }
 
+function setAngelMode(on: boolean): void {
+  angelMode = on;
+  // Turning /angel on puts /god-mode away (and its ICBM chart and Auto Drive with it).
+  if (on && godMode) setGodMode(false);
+  online?.setAngelMode(on);
+  applyLocalAngelMode();
+  hud.setAngelBadge(on && playing);
+}
+
+/** Offline: flag the local ship with /angel. The sim adds or removes the hull bonus on its next tick. */
+function applyLocalAngelMode(): void {
+  if (!world || onlineActive) return;
+  const me = world.ships.find((s) => s.id === world!.playerId);
+  if (me) me.angelMode = angelMode && !godMode;
+}
+
 function depositCoins(amount: number): string {
   const save = loadCosmetics();
   const before = Math.max(0, Math.floor(save.coins));
@@ -376,6 +396,15 @@ commandBar.onCommand = (cmd, args) => {
     if (next === null) return { ok: false, message: 'Use /god-mode, /god-mode on, or /god-mode off' };
     setGodMode(next);
     return { ok: true, message: next ? 'God mode on' : 'God mode off' };
+  }
+  if (cmd === 'angel') {
+    const next = parseGodModeArgs(args, angelMode);
+    if (next === null) return { ok: false, message: 'Use /angel, /angel on, or /angel off' };
+    setAngelMode(next);
+    return {
+      ok: true,
+      message: (next ? 'Angel mode on: tougher hull, swifter sails, heavier guns' : 'Angel mode off') + nextMatchNote(),
+    };
   }
   if (cmd === 'friendly') {
     const next = parseFriendlyArgs(args, friendlyMode);
@@ -587,10 +616,12 @@ function startRun(name: string): void {
   setAutoDrive(false);
   resetRunCommands();
   applyLocalGodMode();
+  applyLocalAngelMode();
   applyLocalFriendly();
   applyLocalCommandState();
   wasLockedOnMe = false;
   hud.setGodBadge(godMode);
+  hud.setAngelBadge(angelMode);
   hud.setGhostBadge(ghostMode);
   paused = false;
   deathDelay = 0;
@@ -615,6 +646,7 @@ async function beginOnline(name: string): Promise<void> {
       setAutoDrive(false);
       resetRunCommands();
       hud.setGodBadge(godMode);
+      hud.setAngelBadge(angelMode);
       hud.setGhostBadge(ghostMode);
       wasLockedOnMe = false;
       playing = true;
@@ -639,6 +671,7 @@ async function beginOnline(name: string): Promise<void> {
   });
   online = game;
   game.setGodMode(godMode);
+  game.setAngelMode(angelMode);
   game.setFriendly(friendlyMode);
   game.setGhost(ghostMode);
   game.setSpeed(speedMult);
@@ -896,6 +929,7 @@ function frame(now: number): void {
       accum += rawDt;
       let steps = 0;
       if (godMode) applyLocalGodMode();
+      if (angelMode) applyLocalAngelMode();
       if (friendlyMode) applyLocalFriendly();
       applyLocalCommandState();
       while (accum >= DT && steps < 5) {
@@ -971,6 +1005,7 @@ declare global {
       leaveOnline: () => Promise<void>;
       setGodMode: (on: boolean) => void;
       godMode: () => boolean;
+      angelMode: () => boolean;
       autoDrive: () => boolean;
       icbmLock: () => number | null;
       runCommand: (text: string) => string;
@@ -1045,6 +1080,7 @@ window.__TR = {
   },
   setGodMode: (on) => setGodMode(on),
   godMode: () => godMode,
+  angelMode: () => angelMode,
   autoDrive: () => autoDriveOn,
   icbmLock: () => icbmLockId,
   runCommand: (text) => {

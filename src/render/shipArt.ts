@@ -217,6 +217,8 @@ export function drawShip(
     ctx.restore();
   }
 
+  // /angel: hand-inked ivory compass-halo with gold-leaf ticks, and feathered wing pennants off the stern.
+
   // /ghost: a hand-inked parchment outline and a few drifting wisps, so a phantom hull reads at a glance (no glow).
   if (ship.ghost && sinkT === 0) drawGhostMarks(ctx, ship, L, W, time, reducedMotion);
 
@@ -618,6 +620,9 @@ export function drawShip(
 
   ctx.restore();
 
+  // /angel: feathered ivory wing pennants off the stern quarters and an inked ivory compass-halo, over the hull so they read.
+  if (ship.angelMode && !ship.godMode && sinkT === 0) drawAngelMarks(ctx, ship, L, W, time, reducedMotion, alpha);
+
   // 7. Brief Subtle Hit Marker X on damaged ships
   if (ship.hitMarkerTimer > 0) {
     const hmAlpha = Math.min(1, ship.hitMarkerTimer * 3.5);
@@ -730,6 +735,111 @@ function drawChargeAimArc(
 
   drawSide('port', ship.portCharge);
   drawSide('starboard', ship.starCharge);
+}
+
+/**
+ * /angel marks, drawn like a chart illuminator's gold leaf: a thin ivory compass-halo ringed round the
+ * hull with inked gold-ochre ticks at the compass points, and a pair of feathered ivory wing pennants
+ * streaming from the stern quarters. Plain ink lines, no glow.
+ */
+function drawAngelMarks(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  L: number,
+  W: number,
+  time: number,
+  reducedMotion: boolean,
+  alpha = 1,
+): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(ship.x, ship.y);
+  ctx.rotate(ship.angle);
+
+  // Wing pennants: a pair of ivory feathered wings springing from the stern quarters and swept back and
+  // outward, with scalloped flight feathers along the trailing edge and fine bronze quill lines.
+  const flap = reducedMotion ? 0 : Math.sin(time * 3.4 + ship.bobPhase) * 0.05;
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.scale(1, side);
+    ctx.rotate(flap * 0.6);
+    ctx.beginPath();
+    ctx.moveTo(-L * 0.42, W * 0.62);
+    // Leading edge, curving out to the wingtip.
+    ctx.quadraticCurveTo(-L * 0.62, W * 2.35, -L * 1.18, W * 3.25);
+    // Trailing edge: flight feathers stepping back in toward the stern, each a rounded scallop.
+    const tipX = -L * 1.18;
+    const tipY = W * 3.25;
+    const backX = -L * 0.98;
+    const backY = W * 0.5;
+    const feathers = 6;
+    for (let i = 1; i <= feathers; i++) {
+      const f0 = (i - 1) / feathers;
+      const f1 = i / feathers;
+      const ax = tipX + (backX - tipX) * f0;
+      const ay = tipY + (backY - tipY) * f0;
+      const bx = tipX + (backX - tipX) * f1;
+      const by = tipY + (backY - tipY) * f1;
+      const back = i === feathers ? 0.02 : 0.2;
+      ctx.quadraticCurveTo((ax + bx) / 2 - L * back, (ay + by) / 2 + W * back * 0.7, bx, by);
+    }
+    ctx.quadraticCurveTo(-L * 0.66, W * 0.42, -L * 0.42, W * 0.62);
+    ctx.closePath();
+    ctx.fillStyle = P.paperWarm;
+    ctx.globalAlpha = 0.94 * alpha;
+    ctx.fill();
+    ctx.globalAlpha = alpha;
+    inkStroke(ctx, P.ink, 1.5, 0.92);
+    ctx.stroke();
+    // Quill lines from the leading edge back into each flight feather, plus a gold-leaf covert line.
+    inkStroke(ctx, P.bronze, 1.0, 0.8);
+    ctx.beginPath();
+    for (let i = 1; i < feathers; i++) {
+      const f = i / feathers;
+      const bx = tipX + (backX - tipX) * f;
+      const by = tipY + (backY - tipY) * f;
+      ctx.moveTo(bx + L * 0.2, by + W * 0.42);
+      ctx.quadraticCurveTo(bx + L * 0.1, by + W * 0.2, bx, by);
+    }
+    ctx.moveTo(-L * 0.5, W * 1.05);
+    ctx.quadraticCurveTo(-L * 0.62, W * 1.95, -L * 0.98, W * 2.62);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  // Compass halo in world space (it does not heel with the hull), slowly turning.
+  const R = ship.radius * 1.78;
+  const spin = reducedMotion ? 0 : time * 0.18;
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+  inkStroke(ctx, P.ink, 3.0, 0.38);
+  ctx.beginPath();
+  ctx.arc(0, 0, R, 0, Math.PI * 2);
+  ctx.stroke();
+  inkStroke(ctx, P.paperWarm, 1.5, 0.95);
+  ctx.stroke();
+  // Inner dotted ring, like the degree marks on an old compass rose.
+  ctx.setLineDash([2.2, 5.5]);
+  inkStroke(ctx, P.mustard, 1.2, 0.8);
+  ctx.beginPath();
+  ctx.arc(0, 0, R * 0.86, spin, spin + Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Gold-leaf ticks: long at the four cardinal points, short in between.
+  for (let i = 0; i < 8; i++) {
+    const a = spin + (i / 8) * Math.PI * 2;
+    const len = i % 2 === 0 ? R * 0.2 : R * 0.1;
+    inkStroke(ctx, P.ink, 3.0, 0.45);
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * (R + 1), Math.sin(a) * (R + 1));
+    ctx.lineTo(Math.cos(a) * (R + len), Math.sin(a) * (R + len));
+    ctx.stroke();
+    inkStroke(ctx, i % 2 === 0 ? P.mustardLight : P.mustard, 1.5, 0.95);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** Dashed parchment outline around a /ghost hull plus short ink wisps trailing astern. */
