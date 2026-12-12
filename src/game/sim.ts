@@ -36,6 +36,13 @@ import {
 } from './metaProgress';
 import { Rng } from './rng';
 import { friendlyFireBlocked } from './teams';
+import {
+  damageKraken,
+  krakenFirstTimer,
+  krakenNukeBlast,
+  projectileHitsKraken,
+  stepKraken,
+} from './kraken';
 import { ANGEL, applyTierToShip, computeStats, GOD, isAngel, PATH_INFOS, shipClassTitle, syncAngelBonuses, UPGRADE_LABELS } from './shipStats';
 import type {
   InputState,
@@ -273,7 +280,7 @@ function lootValueForKind(kind: LootKind, rng: Rng): number {
   return 12; // torpedo crate
 }
 
-function makeLoot(id: number, x: number, y: number, rng: Rng, forcedKind?: LootKind, forcedVal?: number): LootItem {
+export function makeLoot(id: number, x: number, y: number, rng: Rng, forcedKind?: LootKind, forcedVal?: number): LootItem {
   const kind = forcedKind ?? rollLootKind(rng);
   return {
     id,
@@ -342,7 +349,7 @@ function spawnBotShip(
 export function createWorld(
   playerName: string,
   seed = Date.now() & 0xfffffff,
-  opts: { applyShopMeta?: boolean; difficulty?: DifficultyDef } = {},
+  opts: { applyShopMeta?: boolean; difficulty?: DifficultyDef; kraken?: boolean } = {},
 ): WorldState {
   const applyShopMeta = opts.applyShopMeta !== false;
   const diff = opts.difficulty ?? loadDifficulty();
@@ -449,6 +456,8 @@ export function createWorld(
       shiftTimer: 26,
     },
     activeEvent: null,
+    kraken: null,
+    krakenTimer: opts.kraken === false ? undefined : krakenFirstTimer(seed),
     nextEventTimer: 36, // First map event early so matches feel dynamic!
     particles: [],
     sinkFeed: [],
@@ -548,7 +557,7 @@ function grantRandomUpgrade(world: WorldState, ship: ShipState, rng: Rng): void 
   noteAutoGrant(world, ship, UPGRADE_NOTICE_CODES[kind]);
 }
 
-function pushCallout(
+export function pushCallout(
   world: WorldState,
   title: string,
   subtitle: string | undefined,
@@ -566,7 +575,7 @@ function pushCallout(
   if (world.callouts.length > 3) world.callouts.shift();
 }
 
-function addSinkFeed(world: WorldState, text: string, isBounty: boolean, isPlayer: boolean): void {
+export function addSinkFeed(world: WorldState, text: string, isBounty: boolean, isPlayer: boolean): void {
   world.sinkFeed.unshift({
     id: world.nextId++,
     text,
@@ -577,7 +586,7 @@ function addSinkFeed(world: WorldState, text: string, isBounty: boolean, isPlaye
   if (world.sinkFeed.length > 4) world.sinkFeed.pop();
 }
 
-function spawnParticle(
+export function spawnParticle(
   world: WorldState,
   kind: WorldState['particles'][number]['kind'],
   x: number,
@@ -764,7 +773,7 @@ function retuneBotHull(world: WorldState, ship: ShipState): void {
   if (ship.isBot) applyBotHullMult(ship, world.runMods.botHullMult);
 }
 
-function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng): void {
+export function awardScore(world: WorldState, ship: ShipState, amount: number, rng: Rng): void {
   ship.score += amount;
   const oldTier = ship.tier;
   applyTierToShip(ship);
@@ -1041,7 +1050,7 @@ function steerAroundIslands(
   turnTorpedo(t, want, turn);
 }
 
-function damageShip(
+export function damageShip(
   world: WorldState,
   ship: ShipState,
   rawDmg: number,
@@ -1049,7 +1058,7 @@ function damageShip(
   hitX: number,
   hitY: number,
   rng: Rng,
-  opts: { heavy?: boolean; sternCrit?: boolean; chainShot?: boolean; isRam?: boolean } = {},
+  opts: { heavy?: boolean; sternCrit?: boolean; chainShot?: boolean; isRam?: boolean; weapon?: number } = {},
 ): void {
   if (!ship.alive || ship.sinking > 0 || ship.invuln > 0) return;
   // /friendly: a shooter never hurts a teammate, by any weapon.
@@ -1064,6 +1073,7 @@ function damageShip(
 
   ship.hull -= dmg;
   ship.lastHitBy = attackerId;
+  ship.lastHitWeapon = opts.weapon ?? (opts.isRam ? 3 : 4);
   ship.sinceHit = 0;
   ship.hitFlash = 1;
   ship.hitMarkerTimer = opts.heavy || opts.sternCrit ? 0.48 : 0.3;
@@ -1231,6 +1241,7 @@ function sinkShip(
     shipId: ship.id,
     attackerId: attackerId ?? undefined,
     heavy: wasBounty || isGalleon,
+    value: ship.lastHitWeapon ?? 4,
   });
 
   const useShipLives = !!world.online || ship.id !== world.playerId;
@@ -1294,8 +1305,10 @@ function stepNukes(world: WorldState, rng: Rng): void {
       continue;
     }
     world.events.push({ type: 'nuke_blast', x: n.x, y: n.y, shipId: n.targetId, attackerId: n.ownerId });
+    krakenNukeBlast(world, n.x, n.y, n.ownerId, rng);
     const nukeOwner = world.ships.find((s) => s.id === n.ownerId);
     if (target && target.alive && target.sinking === 0 && target.id !== n.ownerId && !friendlyFireBlocked(nukeOwner, target)) {
+      target.lastHitWeapon = 4;
       sinkShip(world, target, n.ownerId, rng, true);
     }
   }
@@ -1498,6 +1511,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
   // God-mode ICBMs in flight
   stepNukes(world, rng);
   updateIcbmLocks(world);
+  stepKraken(world, rng);
 
   // Step ships
   for (const ship of world.ships) {
@@ -1822,11 +1836,16 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
           damageShip(world, ship, b.damage, b.ownerId, b.x, b.y, rng, {
             heavy: b.charged,
             chainShot: b.chainShot,
+            weapon: 1,
           });
           remove = true;
           break;
         }
       }
+    }
+    if (!remove && world.kraken && projectileHitsKraken(world, b.x, b.y, 0)) {
+      damageKraken(world, b.damage * (b.charged ? 1.25 : 1), b.ownerId, b.x, b.y, rng, b.charged);
+      remove = true;
     }
     if (remove) {
       if (b.life <= 0 || b.z <= 0) {
@@ -1912,6 +1931,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
           damageShip(world, ship, finalDmg, t.ownerId, t.x, t.y, rng, {
             heavy: true,
             sternCrit: isSternCrit,
+            weapon: 2,
           });
           if (isSternCrit && t.ownerId === world.playerId) {
             pushCallout(world, 'Stern hit', `-${Math.round(finalDmg)} hull`, 'mustard', 1.8);
@@ -1920,6 +1940,11 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
           break;
         }
       }
+    }
+    if (!remove && world.kraken && projectileHitsKraken(world, t.x, t.y, 6)) {
+      damageKraken(world, t.damage, t.ownerId, t.x, t.y, rng, true);
+      spawnParticle(world, 'plume', t.x, t.y, 0, -24, 26, 0.6, 0);
+      remove = true;
     }
     if (remove) world.torpedoes.splice(i, 1);
   }

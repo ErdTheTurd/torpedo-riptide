@@ -2939,3 +2939,180 @@ body:not(.in-game) .command-bar {
     padding: 1px 4px;
   }
 }
+
+/* ===== Match Challenges ===== */
+.chal-hud {
+  position: absolute;
+  left: 12px;
+  top: 54px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.chal-hud.hidden,
+.chal-drawer.hidden {
+  display: none;
+}
+
+.chal-pill {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  color: var(--ink);
+  padding: 3px 10px 3px 9px;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 2px 2px 0 rgba(13, 43, 54, 0.34);
+}
+
+.chal-pill:hover {
+  border-color: var(--rust);
+}
+
+.chal-drawer {
+  width: min(280px, 76vw);
+  padding: 7px 10px 6px;
+  pointer-events: none;
+  font-size: 0.8rem;
+  text-align: left;
+}
+
+.chal-row,
+.chal-list li {
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+  color: var(--ink);
+}
+
+.chal-box {
+  position: relative;
+  width: 11px;
+  height: 11px;
+  border: 1.6px solid var(--ink);
+  border-radius: 1px 3px 1px 2px;
+  background: rgba(255, 255, 255, 0.3);
+  transform: rotate(-3deg);
+}
+
+.chal-row.done .chal-box::after,
+.chal-list li.done .chal-box::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: -4px;
+  width: 5px;
+  height: 11px;
+  border-right: 2.4px solid var(--rust);
+  border-bottom: 2.4px solid var(--rust);
+  transform: rotate(38deg);
+}
+
+.chal-row.done .chal-text,
+.chal-list li.done .chal-text {
+  color: var(--ink-soft);
+  text-decoration: line-through;
+  text-decoration-color: rgba(168, 75, 58, 0.7);
+}
+
+.chal-prog {
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.chal-row.done .chal-prog,
+.chal-list li.done .chal-prog {
+  color: var(--rust);
+}
+
+.chal-card {
+  position: relative;
+  margin: 12px 0 4px;
+  padding: 7px 10px 6px;
+  text-align: left;
+  border: 1.5px solid rgba(13, 43, 54, 0.62);
+  border-radius: 2px;
+  background: rgba(255, 252, 240, 0.28);
+  box-shadow: inset 0 0 0 3px rgba(214, 196, 158, 0.55), inset 0 0 0 4px rgba(13, 43, 54, 0.16);
+}
+
+.chal-card-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 3px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(13, 43, 54, 0.3);
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.chal-card-title em {
+  font-family: var(--font-body);
+  font-style: italic;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.chal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.86rem;
+}
+
+.chal-card .chal-prog {
+  color: var(--rust);
+}
+
+.chal-summary {
+  margin: 10px 0 12px;
+}
+
+@media (max-width: 760px) {
+  .chal-hud {
+    left: 8px;
+    top: 8px;
+  }
+
+  .chal-pill {
+    font-size: 0.7rem;
+    padding: 2px 8px;
+  }
+
+  .chal-drawer {
+    /* Stay left of the (collapsed) Rankings card. */
+    width: calc(100vw - min(232px, 44vw) - 34px);
+    min-width: 168px;
+    font-size: 0.74rem;
+  }
+
+  .chal-card {
+    margin: 8px 0 2px;
+    padding: 5px 8px 4px;
+  }
+
+  .chal-list {
+    font-size: 0.78rem;
+  }
+
+  .chal-card-title em {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chal-pill,
+  .chal-drawer {
+    transition: none;
+  }
+}
