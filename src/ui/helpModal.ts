@@ -16,7 +16,7 @@ export const HELP_COMMANDS: readonly HelpEntry[] = [
   {
     label: '/god-mode [on|off]',
     fill: '/god-mode',
-    desc: 'Invincibility, rapid broadsides, heat-seeking island-dodging torpedoes, and ICBM chart.',
+    desc: 'Invincibility, rapid broadsides, heat-seeking island-dodging torpedoes, and ICBM chart. Also burns enemy ships within 50m (your /fleet escorts and /friendly teammates are spared).',
   },
   {
     label: '/angel [on|off]',

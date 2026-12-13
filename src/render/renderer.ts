@@ -1,6 +1,10 @@
 import { resolveCosmetics } from '../game/cosmetics';
 import { drawEscort, drawFrozenRing, drawStormOverlay, drawTeleportRing, drawWhirlpool } from './commandFx';
 import { WORLD_SIZE } from '../game/constants';
+import { GOD_AURA_RADIUS } from '../game/sim';
+
+/** View margin for a god-mode aura ring (50m plus its ink wobble). */
+const GOD_AURA_RING_REACH = GOD_AURA_RADIUS + 40;
 import { wrapDelta } from '../game/math';
 import type { Particle, ShipState, WorldState } from '../game/types';
 import { bumpShake, createCamera, updateCamera, type Camera } from './camera';
@@ -23,6 +27,7 @@ import {
 } from './seaArt';
 import { NukeFx } from './nukeFx';
 import { MineBursts, drawMine } from './mineFx';
+import { drawGodAuraRing, drawGodAuraScorch } from './godAuraFx';
 import { KrakenFx } from './krakenArt';
 import { areTeammates } from '../game/teams';
 import { drawIcbmLock, drawIsland, drawLoot, drawShip } from './shipArt';
@@ -564,6 +569,13 @@ export class Renderer {
       }
     }
 
+    // 8c. /god-mode 50m damage aura rings, inked on the water under the ships
+    for (const god of simWorld.ships) {
+      if (!god.godMode || !god.alive || god.sinking > 0) continue;
+      if (!this.inView(god.x, god.y, GOD_AURA_RING_REACH)) continue;
+      drawGodAuraRing(ctx, god, this.unwrapX(god.x), this.unwrapY(god.y), world.time, this.reducedMotion);
+    }
+
     // 9. Ships sorted by y (labels deconflicted so they never stack near smoke/events)
     const ships = world.ships.filter((s) => s.alive || s.sinking > 0).sort((a, b) => a.y - b.y);
     const labelLift = resolveShipLabelLifts(ships);
@@ -589,6 +601,9 @@ export class Renderer {
         areTeammates(localShip, ship) ? (ship.team ?? 0) : 0,
       );
     }
+
+    // 9-aura. Ink-scorch and ember flecks on ships burning in a /god-mode aura
+    drawGodAuraScorch(ctx, simWorld, ships, world.time, this.reducedMotion);
 
     // 9a. Kraken tentacles mid-slam and its hull bar, over the ships
     if (kraken && krakenSeen) {
