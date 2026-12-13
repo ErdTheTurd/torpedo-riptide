@@ -1354,6 +1354,109 @@ export function clearMines(world: WorldState, ownerId: number): number {
   return before - world.mines.length;
 }
 
+/**
+ * /god-mode damage aura. The HUD distance labels read meters as world units / 10 ("BOUNTY · 140m"),
+ * so 50m is 500 world units.
+ */
+export const GOD_AURA_METERS = 50;
+export const GOD_AURA_UNITS_PER_METER = 10;
+export const GOD_AURA_RADIUS = GOD_AURA_METERS * GOD_AURA_UNITS_PER_METER;
+/** Hull per second at the rim of the aura. A normal 120-hull ship just inside it sinks in about 3.5s. */
+export const GOD_AURA_DPS_RIM = 34;
+/** Extra damage fraction at the god ship's hull, ramping linearly in toward the center. */
+export const GOD_AURA_CENTER_BOOST = 0.45;
+/** Seconds between aura hit marks (splinters, scorch decals) on a ship, so the tick-by-tick burn stays quiet. */
+const GOD_AURA_MARK_EVERY = 0.45;
+/** Seconds between Kraken aura bites, so kraken hit numbers don't pop every tick. */
+const GOD_AURA_KRAKEN_EVERY = 0.3;
+
+type AuraShip = ShipState & { auraMarkT?: number };
+type AuraKraken = NonNullable<WorldState['kraken']> & { auraAcc?: number; auraT?: number };
+
+/** Aura damage per second at distance d from the god ship (rim rate at 50m, up to +45% at the center). */
+export function godAuraDps(d: number): number {
+  const t = clamp(1 - d / GOD_AURA_RADIUS, 0, 1);
+  return GOD_AURA_DPS_RIM * (1 + GOD_AURA_CENTER_BOOST * t);
+}
+
+/**
+ * Ships the aura of a god ship burns: living enemies inside 50m. Spares the god ship itself, /friendly teammates,
+ * /ghost phantom hulls (which mines and bots also pass by), other god-mode ships, and spawn-shielded ships.
+ * /fleet escorts are not ships, so they are never touched.
+ */
+export function godAuraVictims(world: WorldState, god: ShipState): ShipState[] {
+  if (!god.godMode || !god.alive || god.sinking > 0) return [];
+  const out: ShipState[] = [];
+  for (const s of world.ships) {
+    if (s.id === god.id || !s.alive || s.sinking > 0 || s.godMode || s.ghost || s.invuln > 0) continue;
+    if (friendlyFireBlocked(god, s)) continue;
+    const d = Math.hypot(wrapDelta(s.x - god.x, WORLD_SIZE), wrapDelta(s.y - god.y, WORLD_SIZE));
+    if (d <= GOD_AURA_RADIUS) out.push(s);
+  }
+  return out;
+}
+
+/**
+ * Steady burn that skips damageShip's splinter bursts and hit events every tick (they would flood the wire).
+ * Same damage rules as damageShip otherwise: /angel takes less, bracing cuts it. Hit marks land every so often.
+ */
+function auraBurnShip(world: WorldState, ship: AuraShip, god: ShipState, raw: number, rng: Rng): void {
+  if (isAngel(ship)) raw *= ANGEL.damageTaken;
+  const dmg = raw * (ship.braceTimer > 0 ? 0.45 : 1);
+  ship.hull -= dmg;
+  ship.lastHitBy = god.id;
+  ship.lastHitWeapon = 4;
+  ship.sinceHit = 0;
+  ship.hitFlash = Math.max(ship.hitFlash, 0.22);
+  const mark = (ship.auraMarkT ?? GOD_AURA_MARK_EVERY) + DT;
+  if (mark >= GOD_AURA_MARK_EVERY) {
+    ship.auraMarkT = 0;
+    const a = rng.range(0, Math.PI * 2);
+    ship.damageMarks.push({
+      lx: Math.cos(a) * ship.radius * 0.5,
+      ly: Math.sin(a) * ship.radius * 0.25,
+      rot: rng.range(0, Math.PI * 2),
+      size: 5.4 * rng.range(0.85, 1.15),
+      scorch: true,
+    });
+    if (ship.damageMarks.length > 10) ship.damageMarks.shift();
+    for (let i = 0; i < 2; i++) {
+      const b = rng.range(0, Math.PI * 2);
+      spawnParticle(world, 'splinter', ship.x, ship.y, Math.cos(b) * rng.range(40, 90), Math.sin(b) * rng.range(40, 90), rng.range(4, 8), 0.6, b);
+    }
+    spawnParticle(world, 'smoke', ship.x + rng.range(-10, 10), ship.y + rng.range(-10, 10), rng.range(-8, 8), -14, 11, 0.7, 0);
+  } else {
+    ship.auraMarkT = mark;
+  }
+  if (ship.hull <= 0) sinkShip(world, ship, god.id, rng);
+}
+
+/** Every tick: each /god-mode ship burns enemies within 50m, and the Kraken if it is in range. */
+function stepGodAura(world: WorldState, rng: Rng): void {
+  for (const god of world.ships) {
+    if (!god.godMode || !god.alive || god.sinking > 0) continue;
+    for (const s of godAuraVictims(world, god)) {
+      const d = Math.hypot(wrapDelta(s.x - god.x, WORLD_SIZE), wrapDelta(s.y - god.y, WORLD_SIZE));
+      auraBurnShip(world, s, god, godAuraDps(d) * DT, rng);
+    }
+    const k = world.kraken as AuraKraken | null | undefined;
+    if (k && k.state === 1) {
+      const d = Math.hypot(wrapDelta(k.x - god.x, WORLD_SIZE), wrapDelta(k.y - god.y, WORLD_SIZE));
+      const edge = Math.max(0, d - k.radius);
+      if (edge <= GOD_AURA_RADIUS) {
+        k.auraAcc = (k.auraAcc ?? 0) + godAuraDps(edge) * DT;
+        k.auraT = (k.auraT ?? 0) + DT;
+        if (k.auraT >= GOD_AURA_KRAKEN_EVERY) {
+          const amt = k.auraAcc;
+          k.auraAcc = 0;
+          k.auraT = 0;
+          if (amt >= 0.5) damageKraken(world, amt, god.id, k.x, k.y, rng);
+        }
+      }
+    }
+  }
+}
+
 /** Ages mines and blows up any that an enemy ship sails near. Owner, /friendly teammates and ghosts never trigger them. */
 function stepMines(world: WorldState, rng: Rng): void {
   const mines = world.mines;
@@ -1632,6 +1735,7 @@ export function stepSim(world: WorldState, playerInput: InputState | Map<number,
   stepNukes(world, rng);
   updateIcbmLocks(world);
   stepMines(world, rng);
+  stepGodAura(world, rng);
   stepKraken(world, rng);
 
   // Step ships
